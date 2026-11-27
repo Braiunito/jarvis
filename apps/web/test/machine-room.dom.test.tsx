@@ -172,8 +172,10 @@ it('groups messages by local day and places recipient and time inside each bubbl
   const rows = host.querySelectorAll('.machine-message');
   expect(rows[0]?.querySelector('.chat-bubble .machine-message-footer')?.textContent).toMatch(/Todos.*\d{2}:\d{2} [AP]M/);
   expect(rows[2]?.querySelector('.chat-user .machine-message-footer')).toBeTruthy();
-  expect([...rows[0]!.querySelector('.machine-agent-header')!.children].map((element) => element.tagName)).toEqual(['SPAN', 'STRONG', 'SPAN']);
-  expect([...rows[1]!.querySelector('.machine-agent-header')!.children].map((element) => element.tagName)).toEqual(['SPAN', 'STRONG', 'SPAN']);
-  expect(rows[0]?.querySelector('.machine-agent-header')?.firstElementChild?.classList.contains('machine-dot')).toBe(true);
+  expect([...rows[0]!.querySelector('.machine-agent-header')!.children].map((element) => element.tagName)).toEqual(['SPAN', 'SPAN', 'STRONG']);
+  expect([...rows[1]!.querySelector('.machine-agent-header')!.children].map((element) => element.tagName)).toEqual(['SPAN', 'SPAN', 'STRONG']);
+  expect(rows[0]?.querySelector('.machine-agent-header')?.firstElementChild?.classList.contains('machine-robot')).toBe(true);
+  expect(rows[0]?.querySelector('.machine-agent-header')?.children[1]?.classList.contains('machine-dot')).toBe(true);
+  expect(rows[1]?.querySelector('.machine-agent-header')?.children[1]?.classList.contains('machine-dot')).toBe(true);
   expect(rows[1]?.querySelector('.machine-agent-header')?.firstElementChild?.classList.contains('machine-robot')).toBe(true);
 });
