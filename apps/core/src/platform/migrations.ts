@@ -771,4 +771,14 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX machine_room_events_room ON machine_room_events(room_id, id);
     `,
   },
+  {
+    version: 23,
+    name: 'machine_room_receiver_telemetry',
+    sql: `
+      ALTER TABLE machine_members ADD COLUMN receiver_seen_at TEXT;
+      ALTER TABLE machine_members ADD COLUMN receiver_provider TEXT;
+      ALTER TABLE machine_members ADD COLUMN receiver_version TEXT;
+      ALTER TABLE machine_message_receipts ADD COLUMN queued_at TEXT;
+    `,
+  },
 ];

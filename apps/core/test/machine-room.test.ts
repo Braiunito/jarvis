@@ -27,12 +27,16 @@ describe('machine room protocol', () => {
     const initial = (await call('GET', `/${room}`)).json();
     const seq = initial.messages[0].seq as number;
     expect(initial.receipts).toMatchObject([{ member_id: a.id, received_at: null, read_at: null }]);
-    await call('GET', '/agent/poll', undefined, agent(a.token));
+    await call('GET', '/agent/poll?receiver=1&provider=codex&version=2.1', undefined, agent(a.token));
+    expect((await call('GET', `/${room}`)).json().members.find((member: { id: string }) => member.id === a.id)).toMatchObject({ receiver_provider: 'codex', receiver_version: '2.1', receiver_seen_at: expect.any(String) });
     expect((await call('GET', `/${room}`)).json().receipts[0].read_at).toBeNull();
     expect((await call('POST', '/agent/receipt', { seq, state: 'read' }, agent(b.token))).statusCode).toBe(404);
     expect((await call('POST', '/agent/receipt', { seq, state: 'received' }, agent(a.token))).statusCode).toBe(200);
     let receipt = (await call('GET', `/${room}`)).json().receipts[0];
     expect(receipt.received_at).toBeTruthy(); expect(receipt.read_at).toBeNull();
+    await call('POST', '/agent/receipt', { seq, state: 'queued' }, agent(a.token));
+    receipt = (await call('GET', `/${room}`)).json().receipts[0];
+    expect(receipt.queued_at).toBeTruthy(); expect(receipt.read_at).toBeNull();
     await call('POST', '/agent/receipt', { seq, state: 'read' }, agent(a.token));
     receipt = (await call('GET', `/${room}`)).json().receipts[0];
     expect(receipt.read_at).toBeTruthy();

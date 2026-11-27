@@ -20,6 +20,7 @@ import urllib.request
 
 ROOT = Path.home() / '.local/share/jarvis-machine-room'
 RUNNING = True
+RECEIVER_VERSION = '2.1'
 
 
 def directory(profile):
@@ -128,7 +129,8 @@ def run(profile):
     try:
         while RUNNING and not stop_file.exists():
             try:
-                result = request(config, '/agent/poll?after=' + str(cursor['seq']))
+                query = urllib.parse.urlencode({'after': cursor['seq'], 'receiver': '1', 'provider': config['provider'], 'version': RECEIVER_VERSION})
+                result = request(config, '/agent/poll?' + query)
                 if result.get('closed'):
                     status(folder, 'closed')
                     break
@@ -142,7 +144,11 @@ def run(profile):
                         break
                     seq = int(item['seq'])
                     if item['sender'] != result['memberId']:
-                        request(config, '/agent/receipt', {'seq': seq, 'state': 'received'})
+                        try:
+                            request(config, '/agent/receipt', {'seq': seq, 'state': 'received'})
+                        except urllib.error.HTTPError as error:
+                            if error.code != 404:  # Old messages may have no receipt record.
+                                raise
                         names = {m['id']: m['name'] for m in result['members']}
                         sender = 'Usuario' if item['sender'] == 'user' else names.get(item['sender'], 'Participante')
                         client = str(ROOT / 'receiver.py')
@@ -159,6 +165,11 @@ def run(profile):
                         cursor['seq'] = seq
                         save(folder / 'cursor.json', cursor)
                         (folder / 'inflight.json').unlink()
+                        try:
+                            request(config, '/agent/receipt', {'seq': seq, 'state': 'queued'})
+                        except urllib.error.HTTPError as error:
+                            if error.code not in (400, 404):  # Older cores and historical messages.
+                                raise
                         status(folder, 'listening', cursor=seq, last_delivery={'state': result_name, 'message_seq': seq})
                         last = time.monotonic()
                     else:

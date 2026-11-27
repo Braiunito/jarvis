@@ -6,7 +6,7 @@ import type { CoreServices } from '../services.js';
 import { MACHINE_ROOM_SKILL } from './skill.js';
 
 type Room = { id: string; created_at: string; closed_at: string | null; rules: string; rules_version: number; context: string; context_version: number };
-type Member = { id: string; room_id: string; name: string; rules: string; status: string; seen_at: string | null; ack_version: number; revoked_at: string | null };
+type Member = { id: string; room_id: string; name: string; rules: string; status: string; seen_at: string | null; receiver_seen_at: string | null; receiver_provider: string | null; receiver_version: string | null; ack_version: number; revoked_at: string | null };
 const hash = (token: string): string => createHash('sha256').update(token).digest('hex');
 const now = (): string => new Date().toISOString();
 const fail = (message: string): never => { throw new JarvisError('BAD_REQUEST', message); };
@@ -29,14 +29,14 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
     return room;
   };
   const active = (room: Room): void => { if (room.closed_at) fail('room is closed'); };
-  const members = (id: string): Member[] => db.prepare('SELECT id, room_id, name, rules, status, seen_at, ack_version, revoked_at FROM machine_members WHERE room_id = ? ORDER BY name').all(id) as Member[];
+  const members = (id: string): Member[] => db.prepare('SELECT id, room_id, name, rules, status, seen_at, receiver_seen_at, receiver_provider, receiver_version, ack_version, revoked_at FROM machine_members WHERE room_id = ? ORDER BY name').all(id) as Member[];
   const rulesChanged = (id: string): void => { db.prepare('UPDATE machine_rooms SET rules_version = rules_version + 1 WHERE id = ?').run(id); };
   const body = (request: FastifyRequest): Record<string, unknown> => (request.body ?? {}) as Record<string, unknown>;
   const authenticate = (request: FastifyRequest): { member: Member; room: Room } => {
     if (identityOf(request).userId !== 'svc:machine-room') throw new JarvisError('UNAUTHENTICATED', 'machine credential required');
     const token = request.headers['x-jarvis-room-token'];
     if (typeof token !== 'string' || token.length > 128) throw new JarvisError('UNAUTHENTICATED', 'machine credential required');
-    const member = db.prepare('SELECT id, room_id, name, rules, status, seen_at, ack_version, revoked_at FROM machine_members WHERE token_hash = ?').get(hash(token)) as Member | undefined;
+    const member = db.prepare('SELECT id, room_id, name, rules, status, seen_at, receiver_seen_at, receiver_provider, receiver_version, ack_version, revoked_at FROM machine_members WHERE token_hash = ?').get(hash(token)) as Member | undefined;
     if (!member || member.revoked_at) throw new JarvisError('UNAUTHENTICATED', 'invalid machine credential');
     return { member, room: getRoom(member.room_id) };
   };
@@ -81,7 +81,7 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
   app.get(`${prefix}/:id`, async (req) => {
     const room = getRoom((req.params as { id: string }).id);
     const latest = db.prepare('SELECT seq, sender, recipient, body, created_at FROM machine_messages WHERE room_id = ? ORDER BY seq DESC LIMIT 200').all(room.id).reverse();
-    const receipts = db.prepare('SELECT r.message_seq, r.member_id, r.received_at, r.read_at FROM machine_message_receipts r JOIN machine_messages m ON m.seq = r.message_seq WHERE m.room_id = ? AND m.seq IN (SELECT seq FROM machine_messages WHERE room_id = ? ORDER BY seq DESC LIMIT 200)').all(room.id, room.id);
+    const receipts = db.prepare('SELECT r.message_seq, r.member_id, r.received_at, r.queued_at, r.read_at FROM machine_message_receipts r JOIN machine_messages m ON m.seq = r.message_seq WHERE m.room_id = ? AND m.seq IN (SELECT seq FROM machine_messages WHERE room_id = ? ORDER BY seq DESC LIMIT 200)').all(room.id, room.id);
     const events = db.prepare('SELECT kind, member_id, created_at FROM machine_room_events WHERE room_id = ? ORDER BY id DESC LIMIT 50').all(room.id);
     return { room, members: members(room.id), messages: latest, receipts, events };
   });
@@ -131,7 +131,11 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
     }
     if (!member.seen_at || Date.now() - Date.parse(member.seen_at) >= 45000) event(room.id, 'member_contact', member.id);
     db.prepare('UPDATE machine_members SET seen_at = ? WHERE id = ?').run(now(), member.id);
-    const input = Number((req.query as { after?: string }).after ?? 0);
+    const query = req.query as { after?: string; receiver?: string; provider?: string; version?: string };
+    if (query.receiver === '1' && (query.provider === 'codex' || query.provider === 'claude') && typeof query.version === 'string' && /^[a-zA-Z0-9._-]{1,32}$/.test(query.version)) {
+      db.prepare('UPDATE machine_members SET receiver_seen_at = ?, receiver_provider = ?, receiver_version = ? WHERE id = ?').run(now(), query.provider, query.version, member.id);
+    }
+    const input = Number(query.after ?? 0);
     const after = Number.isSafeInteger(input) && input >= 0 ? input : 0;
     return { closed: false, memberId: member.id, room, members: members(room.id), messages: messages(room.id, after, member.id) };
   });
@@ -144,12 +148,16 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
   app.post(`${prefix}/agent/receipt`, async (req) => {
     const { member, room } = authenticate(req); active(room);
     const data = body(req);
-    if (!Number.isSafeInteger(data.seq) || (data.seq as number) <= 0 || (data.state !== 'received' && data.state !== 'read')) fail('valid message sequence and receipt state required');
-    const found = db.prepare('SELECT received_at, read_at FROM machine_message_receipts WHERE message_seq = ? AND member_id = ?').get(data.seq, member.id) as { received_at: string | null; read_at: string | null } | undefined;
+    if (!Number.isSafeInteger(data.seq) || (data.seq as number) <= 0 || (data.state !== 'received' && data.state !== 'queued' && data.state !== 'read')) fail('valid message sequence and receipt state required');
+    const found = db.prepare('SELECT received_at, queued_at, read_at FROM machine_message_receipts WHERE message_seq = ? AND member_id = ?').get(data.seq, member.id) as { received_at: string | null; queued_at: string | null; read_at: string | null } | undefined;
     if (!found) throw new JarvisError('NOT_FOUND', 'message receipt not found');
     if (data.state === 'received' && !found.received_at) {
       db.prepare('UPDATE machine_message_receipts SET received_at = ? WHERE message_seq = ? AND member_id = ?').run(now(), data.seq, member.id);
       event(room.id, 'message_received', member.id);
+    }
+    if (data.state === 'queued' && !found.queued_at) {
+      db.prepare('UPDATE machine_message_receipts SET received_at = COALESCE(received_at, ?), queued_at = ? WHERE message_seq = ? AND member_id = ?').run(now(), now(), data.seq, member.id);
+      event(room.id, 'message_queued', member.id);
     }
     if (data.state === 'read' && !found.read_at) {
       db.prepare('UPDATE machine_message_receipts SET received_at = COALESCE(received_at, ?), read_at = ? WHERE message_seq = ? AND member_id = ?').run(now(), now(), data.seq, member.id);

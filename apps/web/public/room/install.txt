@@ -14,10 +14,11 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 curl --fail --silent --show-error --location "$origin/room/receiver.txt" -o "$tmp/receiver.py"
 curl --fail --silent --show-error --location "$origin/room/skill.txt" -o "$tmp/SKILL.md"
 python3 -m py_compile "$tmp/receiver.py"
-install -m 700 "$tmp/receiver.py" "$base/receiver.py"
+install -m 700 "$tmp/receiver.py" "$tmp/receiver.new"
+mv -f "$tmp/receiver.new" "$base/receiver.py"
 for kind in claude codex; do
   target="${HOME}/.${kind}/skills/jarvis-machine-room"
   mkdir -p "$target"
   install -m 600 "$tmp/SKILL.md" "$target/SKILL.md"
 done
-printf '%s\n' "Installed at $base/receiver.py; read the installed skill for configuration."
+printf '%s\n' "Installed at $base/receiver.py; existing profiles were preserved. Running receivers keep their current version until stopped and restarted."
