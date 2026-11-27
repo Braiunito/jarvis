@@ -123,13 +123,14 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }): JSX.E
   const deadSession = transcript.data?.resumable === false;
 
   return (
-    <div className="page narrow workspace-page">
-      <Header workspace={workspace} runs={runs} attachments={detail.data.attachments}
+    <div className={`page narrow workspace-page ${details ? 'details-open' : ''}`}>
+      <Header workspace={workspace} model={transcript.data?.model ?? null} details={details} setDetails={setDetails} />
+      {details ? <DetailsPanel workspace={workspace} runs={runs} attachments={detail.data.attachments}
         messageCount={transcript.data?.messageCount ?? null} model={transcript.data?.model ?? null}
-        details={details} setDetails={setDetails} onExpandAll={() => setExpandAll((value) => value + 1)} />
+        onClose={() => setDetails(false)} onExpandAll={() => setExpandAll((value) => value + 1)} /> : null}
 
       {/* Por sesión: lo abierto a mano en una no tiene nada que ver con otra. */}
-      <Thread
+      <div className="workspace-thread"><Thread
         key={workspaceId}
         workspace={workspace}
         expandAll={expandAll}
@@ -140,7 +141,7 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }): JSX.E
         error={transcript.error}
         truncated={Boolean(transcript.data?.truncated)}
         onRetry={() => void transcript.refetch()}
-      />
+      /></div>
 
       {deadSession ? (
         <Empty
@@ -167,27 +168,27 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }): JSX.E
 
 // ---- cabecera -----------------------------------------------------------------
 
-function Header({ workspace, runs, attachments, messageCount, model, details, setDetails, onExpandAll }: {
+function Header({ workspace, model, details, setDetails }: {
+  workspace: Workspace;
+  model: string | null;
   details: boolean;
   setDetails: (value: boolean | ((previous: boolean) => boolean)) => void;
-  onExpandAll: () => void;
-  workspace: Workspace;
-  runs: Run[];
-  attachments: Attachment[];
-  messageCount: number | null;
-  /** El último con el que trabajó la sesión, según el índice. Sólo informa. */
-  model: string | null;
 }): JSX.Element {
   const usage = useUsage(workspace);
   const rename = useRenameWorkspace(workspace.id);
   const [editing, setEditing] = useState<string | null>(null);
+  const headRef = useRef<HTMLElement>(null);
   const [scrollingDown, setScrollingDown] = useState(false);
   useEffect(() => {
     const bar = document.querySelector<HTMLElement>('.topbar');
-    const updateTop = () => document.documentElement.style.setProperty('--session-top', `${bar?.offsetHeight ?? 0}px`);
+    const updateTop = () => {
+      document.documentElement.style.setProperty('--session-top', `${bar?.offsetHeight ?? 0}px`);
+      document.documentElement.style.setProperty('--session-head-height', `${headRef.current?.offsetHeight ?? 0}px`);
+    };
     updateTop();
     const observer = new ResizeObserver(updateTop);
     if (bar) observer.observe(bar);
+    if (headRef.current) observer.observe(headRef.current);
     let lastY = window.scrollY;
     const onScroll = () => {
       const y = window.scrollY;
@@ -196,11 +197,8 @@ function Header({ workspace, runs, attachments, messageCount, model, details, se
       lastY = y;
     };
     window.addEventListener('scroll', onScroll, { passive: true });
-    return () => { window.removeEventListener('scroll', onScroll); observer.disconnect(); document.documentElement.style.removeProperty('--session-top'); };
+    return () => { window.removeEventListener('scroll', onScroll); observer.disconnect(); document.documentElement.style.removeProperty('--session-top'); document.documentElement.style.removeProperty('--session-head-height'); };
   }, []);
-  // El destino de los detalles es el del perfil por defecto: el del compositor se ve en el compositor.
-  const target = useTarget(details ? workspace.id : null, 'safe');
-
   const terminal = terminalHref({
     host: workspace.ref.host,
     provider: workspace.ref.provider,
@@ -209,7 +207,7 @@ function Header({ workspace, runs, attachments, messageCount, model, details, se
   });
 
   return (
-    <header className={`ws-head ${scrollingDown && editing === null && !details ? 'ws-head-hidden' : ''}`}>
+    <header ref={headRef} className={`ws-head ${scrollingDown && editing === null && !details ? 'ws-head-hidden' : ''}`}>
       <div className="ws-head-main">
         {editing === null ? (
           <h2 className="ws-title">
@@ -273,9 +271,25 @@ function Header({ workspace, runs, attachments, messageCount, model, details, se
         </button>
       </div>
 
-      {details ? (
+      <ErrorNote error={rename.error} />
+    </header>
+  );
+}
+
+function DetailsPanel({ workspace, runs, attachments, messageCount, model, onClose, onExpandAll }: {
+  workspace: Workspace;
+  runs: Run[];
+  attachments: Attachment[];
+  messageCount: number | null;
+  model: string | null;
+  onClose: () => void;
+  onExpandAll: () => void;
+}): JSX.Element {
+  const usage = useUsage(workspace);
+  const target = useTarget(workspace.id, 'safe');
+  return (
         <aside className="ws-details" aria-label="Detalles de la sesión">
-          <div className="ws-details-heading"><h2>Detalles de la sesión</h2><button type="button" className="btn small ghost" onClick={() => setDetails(false)} aria-label="Cerrar detalles">✕</button></div>
+          <div className="ws-details-heading"><h2>Detalles de la sesión</h2><button type="button" className="btn small ghost" onClick={onClose} aria-label="Cerrar detalles" title="Cerrar detalles"><Glyph icon={ACTION_ICON.reject} /><span>Cerrar</span></button></div>
           <DataRow label="Servidor">{workspace.ref.host}</DataRow>
           <DataRow label="Agente">{workspace.ref.provider}</DataRow>
           <UsageBadge query={usage} />
@@ -320,9 +334,6 @@ function Header({ workspace, runs, attachments, messageCount, model, details, se
             <Link to="/runs">ver todo el trabajo</Link>
           </p>
         </aside>
-      ) : null}
-      <ErrorNote error={rename.error} />
-    </header>
   );
 }
 

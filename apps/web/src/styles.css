@@ -2435,3 +2435,48 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
   .machine-room-count { margin-left: auto; }
   .machine-close { margin-left: 0; }
 }
+
+/* La actividad sigue el flujo; no debe superponerse al compositor. */
+.live-run-status { position: static; z-index: auto; }
+.workspace-thread { min-width: 0; }
+
+/* Los detalles tienen espacio propio y su cabecera permanece visible al desplazarlos. */
+.workspace-page .ws-details {
+  position: relative;
+  inset: auto;
+  width: auto;
+  min-width: 0;
+  max-height: min(45dvh, 420px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  z-index: auto;
+  padding: 0 14px 14px;
+  border-radius: var(--radius-lg);
+  box-shadow: none;
+}
+.workspace-page .ws-details-heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  gap: 8px;
+  margin: 0 -14px 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-card);
+}
+.ws-details-heading h2 { min-width: 0; }
+.ws-details-heading .btn { flex: 0 0 auto; }
+@media (min-width: 901px) {
+  .workspace-page.details-open { grid-template-columns: minmax(0, 1fr) minmax(250px, 310px); align-items: start; }
+  .workspace-page.details-open > .ws-head { grid-column: 1 / -1; grid-row: 1; }
+  .workspace-page.details-open > .workspace-thread { grid-column: 1; grid-row: 2; }
+  .workspace-page.details-open > .ws-composer { grid-column: 1; grid-row: 3; }
+  .workspace-page.details-open > .ws-details {
+    grid-column: 2;
+    grid-row: 2 / span 2;
+    align-self: start;
+    position: sticky;
+    top: calc(var(--session-top, 65px) + var(--session-head-height, 80px) + 8px);
+    max-height: max(180px, calc(100dvh - var(--session-top, 65px) - var(--session-head-height, 80px) - 24px));
+  }
+}
