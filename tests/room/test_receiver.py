@@ -1,0 +1,236 @@
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from functools import partial
+from http.server import BaseHTTPRequestHandler, SimpleHTTPRequestHandler, ThreadingHTTPServer
+from unittest import mock
+
+FILE = Path(__file__).resolve().parents[2] / 'apps/web/public/room/receiver.txt'
+loader = importlib.machinery.SourceFileLoader('room_receiver', str(FILE))
+spec = importlib.util.spec_from_loader(loader.name, loader)
+receiver = importlib.util.module_from_spec(spec)
+loader.exec_module(receiver)
+
+
+class Handler(BaseHTTPRequestHandler):
+    calls = []
+    def log_message(self, *_args):
+        pass
+    def do_GET(self):
+        self.calls.append((self.path, self.headers.get('Authorization')))
+        data = {'closed': False, 'memberId': 'me', 'room': {'id': 'room', 'rules': 'regla', 'rules_version': 1}, 'members': [], 'messages': []}
+        body = json.dumps(data).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def do_POST(self):
+        payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        self.calls.append((self.path, payload))
+        body = b'{"ok":true}'
+        self.send_response(200)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class ReceiverTests(unittest.TestCase):
+    def test_installer_downloads_and_self_tests_without_room(self):
+        public = FILE.parents[1]
+        handler = partial(SimpleHTTPRequestHandler, directory=str(public))
+        server = ThreadingHTTPServer(('127.0.0.1', 0), handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                env = dict(os.environ, HOME=temp, PYTHONDONTWRITEBYTECODE='1')
+                installer = FILE.parent / 'install.txt'
+                result = subprocess.run(['sh', str(installer), f'http://127.0.0.1:{server.server_port}'], env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                client = Path(temp) / '.local/share/jarvis-machine-room/receiver.py'
+                self.assertTrue(client.exists())
+                self.assertTrue((Path(temp) / '.claude/skills/jarvis-machine-room/SKILL.md').exists())
+                self.assertTrue((Path(temp) / '.codex/skills/jarvis-machine-room/SKILL.md').exists())
+                checked = subprocess.run([sys.executable, str(client), 'self-test'], env=env, capture_output=True, text=True)
+                self.assertEqual(checked.returncode, 0, checked.stderr)
+                self.assertEqual(json.loads(checked.stdout)['local_socket'], 'ok')
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+    def test_real_http_authentication_and_room_identity(self):
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            result = receiver.request({'origin': f'http://127.0.0.1:{server.server_port}', 'token': 'private'}, '/agent/poll?after=0')
+            self.assertEqual(result['room']['id'], 'room')
+            self.assertEqual(Handler.calls[-1][1], 'Bearer private')
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+    def test_rule_confirmation_and_reply_go_through_room_api(self):
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                env = dict(os.environ, HOME=temp, PYTHONDONTWRITEBYTECODE='1')
+                config = json.dumps({'origin': f'http://127.0.0.1:{server.server_port}', 'token': 'private', 'room_id': 'room', 'provider': 'codex', 'thread': 'thread'})
+                subprocess.run([sys.executable, str(FILE), 'configure'], input=config, text=True, env=env, check=True, capture_output=True)
+                rules = subprocess.run([sys.executable, str(FILE), 'rules'], env=env, check=True, capture_output=True, text=True)
+                self.assertEqual(json.loads(rules.stdout)['rules_version'], 1)
+                subprocess.run([sys.executable, str(FILE), 'ack'], input='1', text=True, env=env, check=True, capture_output=True)
+                subprocess.run([sys.executable, str(FILE), 'reply'], input='respuesta', text=True, env=env, check=True, capture_output=True)
+                self.assertIn(('/api/machine-room/agent/ack', {'version': 1}), Handler.calls)
+                self.assertIn(('/api/machine-room/agent/messages', {'body': 'respuesta', 'recipient': None}), Handler.calls)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+    def test_refuses_redirect_without_forwarding_credentials(self):
+        class Redirect(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header('Location', '/other')
+                self.end_headers()
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Redirect)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with self.assertRaises(receiver.urllib.error.HTTPError):
+                receiver.request({'origin': f'http://127.0.0.1:{server.server_port}', 'token': 'private'}, '/agent/poll')
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+    def test_claude_socket_uses_auth_and_text_not_shell(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = str(Path(temp) / 'inbox.sock')
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            server.bind(path)
+            server.listen()
+            result = []
+            def read():
+                with server.accept()[0] as conn:
+                    with conn.makefile('r') as stream:
+                        result.extend(json.loads(line) for line in stream)
+            thread = threading.Thread(target=read)
+            thread.start()
+            try:
+                self.assertEqual(receiver.inject({'provider': 'claude', 'socket': path, 'socket_token': 'secret'}, 'hola'), 'sent_to_socket')
+                thread.join(timeout=5)
+                self.assertEqual(result[0], {'type': 'auth', 'token': 'secret'})
+                self.assertEqual(result[1]['message']['content'], 'hola')
+            finally:
+                server.close()
+
+    def test_codex_warning_is_not_reported_as_delivered(self):
+        with mock.patch.object(receiver.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, 'queued', 'could not resume')):
+            self.assertEqual(receiver.inject({'provider': 'codex', 'thread': 'abc'}, 'hola'), 'queued_with_warning')
+
+    def test_receiver_injects_once_and_stops_on_room_closure(self):
+        class RoomHandler(BaseHTTPRequestHandler):
+            closed = False
+            def log_message(self, *_args):
+                pass
+            def do_GET(self):
+                data = {'closed': True} if self.closed else {
+                    'closed': False, 'memberId': 'me', 'room': {'id': 'room', 'rules': '', 'rules_version': 1},
+                    'members': [{'id': 'other', 'name': 'Otra máquina'}],
+                    'messages': [{'seq': 1, 'sender': 'other', 'body': 'hola desde la sala'}] if 'after=0' in self.path else [],
+                }
+                body = json.dumps(data).encode()
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+        server = ThreadingHTTPServer(('127.0.0.1', 0), RoomHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                fakebin = Path(temp) / 'bin'
+                fakebin.mkdir()
+                log = Path(temp) / 'received'
+                codex = fakebin / 'codex'
+                codex.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$RECEIVER_TEST_LOG"\n')
+                codex.chmod(0o700)
+                env = dict(os.environ, HOME=temp, PATH=str(fakebin) + os.pathsep + os.environ['PATH'], RECEIVER_TEST_LOG=str(log), PYTHONDONTWRITEBYTECODE='1')
+                config = json.dumps({'origin': f'http://127.0.0.1:{server.server_port}', 'token': 'private', 'room_id': 'room', 'provider': 'codex', 'thread': 'thread', 'interval': 3})
+                subprocess.run([sys.executable, str(FILE), 'configure'], input=config, text=True, env=env, check=True, capture_output=True)
+                proc = subprocess.Popen([sys.executable, str(FILE), 'run'], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                try:
+                    until = time.monotonic() + 8
+                    while time.monotonic() < until and not log.exists():
+                        time.sleep(.05)
+                    self.assertTrue(log.exists(), 'no injection')
+                    self.assertIn('hola desde la sala', log.read_text())
+                    cursor = Path(temp) / '.local/share/jarvis-machine-room/default/cursor.json'
+                    while time.monotonic() < until and not cursor.exists():
+                        time.sleep(.05)
+                    self.assertEqual(json.loads(cursor.read_text())['seq'], 1)
+                    RoomHandler.closed = True
+                    proc.wait(timeout=8)
+                    self.assertEqual(proc.returncode, 0)
+                    self.assertEqual(len(log.read_text().split('--resume')), 2)
+                    state = Path(temp) / '.local/share/jarvis-machine-room/default/status.json'
+                    self.assertEqual(json.loads(state.read_text())['state'], 'closed')
+                finally:
+                    if proc.poll() is None:
+                        proc.terminate()
+                        proc.wait(timeout=5)
+                    proc.communicate(timeout=5)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+    def test_uncertain_delivery_is_not_resent_after_restart(self):
+        with tempfile.TemporaryDirectory() as temp:
+            env = dict(os.environ, HOME=temp, PYTHONDONTWRITEBYTECODE='1')
+            config = json.dumps({'origin': 'https://example.com', 'token': 'private', 'room_id': 'room', 'provider': 'codex', 'thread': 'thread'})
+            subprocess.run([sys.executable, str(FILE), 'configure'], input=config, text=True, env=env, check=True, capture_output=True)
+            folder = Path(temp) / '.local/share/jarvis-machine-room/default'
+            (folder / 'inflight.json').write_text(json.dumps({'message_seq': 9}))
+            run = subprocess.run([sys.executable, str(FILE), 'run'], text=True, env=env, capture_output=True, timeout=5)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(json.loads((folder / 'status.json').read_text())['state'], 'delivery_uncertain')
+            self.assertFalse((folder / 'cursor.json').exists())
+            resolved = subprocess.run([sys.executable, str(FILE), 'resolve'], input='skip', text=True, env=env, capture_output=True)
+            self.assertEqual(resolved.returncode, 0, resolved.stderr)
+            self.assertEqual(json.loads((folder / 'cursor.json').read_text())['seq'], 9)
+
+    def test_private_configuration_and_no_overwrite(self):
+        with tempfile.TemporaryDirectory() as temp:
+            env = dict(os.environ, HOME=temp, PYTHONDONTWRITEBYTECODE='1')
+            config = json.dumps({'origin': 'https://example.com', 'token': 'private', 'room_id': 'room', 'provider': 'codex', 'thread': 'thread'})
+            command = [sys.executable, str(FILE), 'configure', '--profile', 'one']
+            first = subprocess.run(command, input=config, text=True, env=env, capture_output=True)
+            self.assertEqual(first.returncode, 0, first.stderr)
+            saved = Path(temp) / '.local/share/jarvis-machine-room/one/config.json'
+            self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+            again = subprocess.run(command, input=config, text=True, env=env, capture_output=True)
+            self.assertNotEqual(again.returncode, 0)
+            self.assertNotIn('private', again.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -48,11 +48,11 @@ it('copies the public skill URL and lets the user copy it manually if needed', a
   await act(async () => { root.render(<MachineRoomScreen />); });
   await settle();
   await act(async () => { button('Copiar enlace de la skill').click(); });
-  expect(copy).toHaveBeenCalledWith(`${window.location.origin}/api/machine-room/skill`);
+  expect(copy).toHaveBeenCalledWith(`${window.location.origin}/room/skill.txt`);
   expect(host.textContent).toContain('Enlace copiado');
   copy.mockRejectedValue(new Error('denied'));
   await act(async () => { button('Copiar enlace de la skill').click(); });
-  expect((host.querySelector('input[readonly]') as HTMLInputElement).value).toBe(`${window.location.origin}/api/machine-room/skill`);
+  expect((host.querySelector('input[readonly]') as HTMLInputElement).value).toBe(`${window.location.origin}/room/skill.txt`);
 });
 
 it('copies a room-specific installation prompt and provides numbered instructions', async () => {
@@ -63,8 +63,8 @@ it('copies a room-specific installation prompt and provides numbered instruction
   const prompt = copy.mock.calls[0]?.[0] as string;
   expect(prompt).toContain('room-a');
   expect(prompt).toContain('secret-room-a');
-  expect(prompt).toContain('/api/machine-room/agent/skill');
-  expect(prompt).toContain('/api/machine-room/agent/ack');
+  expect(prompt).toContain('/room/install.txt');
+  expect(prompt).toContain('confirma la versión exacta');
   expect(host.textContent).toContain('Prompt copiado');
 });
 
