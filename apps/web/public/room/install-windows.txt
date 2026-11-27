@@ -18,4 +18,5 @@ try {
     Copy-Item -Force (Join-Path $temp 'SKILL.md') (Join-Path $target 'SKILL.md')
   }
   Write-Output "Installed Windows client in $base. Existing configurations and running listeners were not changed."
+  Write-Output "Version 2.1: listen is bounded; use watch only as a Claude Code background task. Read the updated skill before restarting a listener."
 } finally { Remove-Item -Recurse -Force $temp }

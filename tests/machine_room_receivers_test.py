@@ -24,6 +24,31 @@ def load_script(name, path):
 
 
 class ReceiverTests(unittest.TestCase):
+    def test_injected_room_message_encourages_useful_coordination(self):
+        receiver = load_script('instructions_room_receiver', 'apps/web/public/room/receiver.txt')
+        message = receiver.room_message('Otra máquina', 42, 'Aquí está el resultado', 'ejemplo')
+        self.assertIn('Mensaje #42', message)
+        self.assertIn('coordina y responde lo necesario', message)
+        self.assertIn('quién sigue', message)
+        self.assertNotIn('No respondas si no hace falta', message)
+
+    def test_linux_presence_sets_only_allowed_room_status_without_stopping_receiver(self):
+        receiver = load_script('presence_room_receiver', 'apps/web/public/room/receiver.txt')
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            (folder / 'config.json').write_text(json.dumps({'room_id': 'room', 'token': 'secret'}))
+            calls = []
+            def request(_config, path, data=None):
+                calls.append((path, data))
+                return {'closed': False, 'room': {'id': 'room', 'rules_version': 1}, 'memberId': 'self'}
+            receiver.request = request
+            with patch.object(receiver, 'directory', return_value=folder), patch.object(sys, 'argv', ['receiver.py', 'presence', '--profile', 'test']), patch.object(sys, 'stdin', io.StringIO('working\n')), contextlib.redirect_stdout(io.StringIO()):
+                receiver.main()
+            self.assertIn(('/agent/status', {'status': 'working'}), calls)
+            with patch.object(receiver, 'directory', return_value=folder), patch.object(sys, 'argv', ['receiver.py', 'presence']), patch.object(sys, 'stdin', io.StringIO('busy\n')):
+                with self.assertRaisesRegex(ValueError, 'working or idle'):
+                    receiver.main()
+
     def test_linux_retries_transport_receipt_without_reinjecting(self):
         receiver = load_script('linux_room_receiver', 'apps/web/public/room/receiver.txt')
         with tempfile.TemporaryDirectory() as temp:
@@ -49,7 +74,7 @@ class ReceiverTests(unittest.TestCase):
             (Path(temp) / 'test.json').write_text(json.dumps({'origin': 'https://example.invalid', 'room_id': 'test', 'token': 'test'}))
             client = load_script('windows_room_client', 'apps/web/public/room/windows-client.txt')
             calls, failing = [], [True]
-            def request(path, data=None):
+            def request(path, data=None, timeout=20):
                 calls.append((path, data))
                 if path.startswith('poll?'):
                     return {'closed': False, 'memberId': 'self', 'room': {'id': 'test', 'rules_version': 1}, 'members': [{'id': 'self', 'ack_version': 1}], 'messages': [{'seq': 7, 'sender': 'other', 'recipient': None}, {'seq': 8, 'sender': 'other', 'recipient': None}]}
@@ -67,6 +92,93 @@ class ReceiverTests(unittest.TestCase):
             self.assertEqual(client.load_state()['seq'], 7)
             self.assertTrue(any('receiver=1' in path for path, _ in calls))
             self.assertFalse(any(data and data.get('seq') == 8 and data.get('state') == 'read' for _, data in calls))
+
+    def test_windows_listen_stops_when_idle_and_keeps_later_messages_pending(self):
+        fake = types.ModuleType('msvcrt')
+        fake.LK_NBLCK, fake.LK_UNLCK = 1, 2
+        fake.locking = lambda *_: None
+        with tempfile.TemporaryDirectory() as temp, patch.dict(sys.modules, {'msvcrt': fake}), patch.dict(os.environ, {'JARVIS_ROOM_CONFIG': str(Path(temp) / 'test.json')}):
+            (Path(temp) / 'test.json').write_text(json.dumps({'origin': 'https://example.invalid', 'room_id': 'test', 'token': 'test'}))
+            client = load_script('bounded_windows_client', 'apps/web/public/room/windows-client.txt')
+            current = [0]
+            incoming = []
+            def request(path, data=None, timeout=20):
+                if path.startswith('poll?'):
+                    return {'closed': False, 'memberId': 'self', 'room': {'id': 'test', 'rules_version': 1}, 'members': [{'id': 'self', 'ack_version': 1}], 'messages': incoming}
+                return {'ok': True}
+            client.request = request
+            with patch.object(client.time, 'monotonic', side_effect=lambda: current[0]), patch.object(client.time, 'sleep', side_effect=lambda n: current.__setitem__(0, current[0] + n)):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    client.listen(15)
+                self.assertEqual(json.loads(out.getvalue())['event'], 'idle')
+                self.assertEqual(current[0], 15)
+                self.assertEqual(client.load_state()['seq'], 0)
+                incoming.append({'seq': 7, 'sender': 'other', 'recipient': None})
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    client.listen(15)
+                self.assertEqual(json.loads(out.getvalue())['messages'][0]['seq'], 7)
+                self.assertEqual(client.load_state()['seq'], 0)
+
+    def test_windows_listen_reports_connection_failure_instead_of_empty_room(self):
+        fake = types.ModuleType('msvcrt')
+        fake.LK_NBLCK, fake.LK_UNLCK = 1, 2
+        fake.locking = lambda *_: None
+        with tempfile.TemporaryDirectory() as temp, patch.dict(sys.modules, {'msvcrt': fake}), patch.dict(os.environ, {'JARVIS_ROOM_CONFIG': str(Path(temp) / 'test.json')}):
+            (Path(temp) / 'test.json').write_text(json.dumps({'origin': 'https://example.invalid', 'room_id': 'test', 'token': 'test'}))
+            client = load_script('offline_windows_client', 'apps/web/public/room/windows-client.txt')
+            current = [0]
+            client.request = lambda *_, **_kwargs: (_ for _ in ()).throw(OSError('offline'))
+            with patch.object(client.time, 'monotonic', side_effect=lambda: current[0]), patch.object(client.time, 'sleep', side_effect=lambda n: current.__setitem__(0, current[0] + n)):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    client.listen(15)
+                self.assertEqual(json.loads(out.getvalue())['event'], 'unavailable')
+
+    def test_windows_watch_waits_in_background_until_a_message_arrives(self):
+        fake = types.ModuleType('msvcrt')
+        fake.LK_NBLCK, fake.LK_UNLCK = 1, 2
+        fake.locking = lambda *_: None
+        with tempfile.TemporaryDirectory() as temp, patch.dict(sys.modules, {'msvcrt': fake}), patch.dict(os.environ, {'JARVIS_ROOM_CONFIG': str(Path(temp) / 'test.json')}):
+            (Path(temp) / 'test.json').write_text(json.dumps({'origin': 'https://example.invalid', 'room_id': 'test', 'token': 'test'}))
+            client = load_script('watch_windows_client', 'apps/web/public/room/windows-client.txt')
+            calls = [0]
+            def request(path, data=None, timeout=20):
+                if path.startswith('poll?'):
+                    calls[0] += 1
+                    incoming = [{'seq': 8, 'sender': 'other', 'recipient': None}] if calls[0] == 3 else []
+                    return {'closed': False, 'memberId': 'self', 'room': {'id': 'test', 'rules_version': 1}, 'members': [{'id': 'self', 'ack_version': 1}], 'messages': incoming}
+                return {'ok': True}
+            client.request = request
+            out = io.StringIO()
+            with patch.object(client.time, 'sleep'), contextlib.redirect_stdout(out):
+                client.listen(None)
+            self.assertEqual(calls[0], 3)
+            self.assertEqual(json.loads(out.getvalue())['messages'][0]['seq'], 8)
+            self.assertEqual(client.load_state()['seq'], 0)
+
+    def test_windows_bounded_listen_checks_again_at_deadline(self):
+        fake = types.ModuleType('msvcrt')
+        fake.LK_NBLCK, fake.LK_UNLCK = 1, 2
+        fake.locking = lambda *_: None
+        with tempfile.TemporaryDirectory() as temp, patch.dict(sys.modules, {'msvcrt': fake}), patch.dict(os.environ, {'JARVIS_ROOM_CONFIG': str(Path(temp) / 'test.json')}):
+            (Path(temp) / 'test.json').write_text(json.dumps({'origin': 'https://example.invalid', 'room_id': 'test', 'token': 'test'}))
+            client = load_script('deadline_windows_client', 'apps/web/public/room/windows-client.txt')
+            clock, polls = [0], [0]
+            def request(path, data=None, timeout=20):
+                if path.startswith('poll?'):
+                    polls[0] += 1
+                    incoming = [{'seq': 9, 'sender': 'other', 'recipient': None}] if polls[0] > 1 else []
+                    return {'closed': False, 'memberId': 'self', 'room': {'id': 'test', 'rules_version': 1}, 'members': [{'id': 'self', 'ack_version': 1}], 'messages': incoming}
+                return {'ok': True}
+            client.request = request
+            with patch.object(client.time, 'monotonic', side_effect=lambda: clock[0]), patch.object(client.time, 'sleep', side_effect=lambda n: clock.__setitem__(0, clock[0] + n)):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    client.listen(15)
+                self.assertEqual(json.loads(out.getvalue())['messages'][0]['seq'], 9)
+                self.assertEqual(clock[0], 15)
 
 
 if __name__ == '__main__':

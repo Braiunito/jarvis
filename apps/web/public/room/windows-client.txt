@@ -1,4 +1,4 @@
-"""Windows room client. Usage: room.py poll | ack N | status S | send (stdin) | done SEQ [SEQ ...] | listen
+"""Windows room client. Usage: room.py poll | ack N | status S | send (stdin) | done SEQ [SEQ ...] | listen [--wait SECONDS] | watch
 
 listen reports "received". done reports "read" for exactly the listed messages, so
 list only messages you actually read. The cursor never passes an unread message or
@@ -19,9 +19,11 @@ INITIAL_CONFIG = json.loads(CONFIG_PATH.read_text(encoding='utf-8'))
 ROOM = INITIAL_CONFIG.get('room_id') or CONFIG_PATH.stem
 if not isinstance(ROOM, str) or not ROOM or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-' for c in ROOM):
     raise SystemExit('Invalid room ID in config or config filename.')
-CLIENT_VERSION = 'windows-2.0'
+CLIENT_VERSION = 'windows-2.1'
 INTERVAL = 15
 MAX_FAILURES = 20
+DEFAULT_LISTEN_SECONDS = 15
+MAX_LISTEN_SECONDS = 60
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -33,7 +35,7 @@ def config():
     return json.loads(CONFIG_PATH.read_text(encoding='utf-8'))
 
 
-def request(path, data=None):
+def request(path, data=None, timeout=20):
     settings = config()
     headers = {'Authorization': 'Bearer ' + settings['token'], 'User-Agent': 'jarvis-room-client'}
     payload = None
@@ -41,7 +43,7 @@ def request(path, data=None):
         payload = json.dumps(data).encode()
         headers['Content-Type'] = 'application/json'
     req = urllib.request.Request(settings['origin'] + '/api/machine-room/agent/' + path, payload, headers)
-    with urllib.request.build_opener(NoRedirect()).open(req, timeout=20) as response:
+    with urllib.request.build_opener(NoRedirect()).open(req, timeout=timeout) as response:
         return json.load(response)
 
 
@@ -99,11 +101,11 @@ def update_state():
         save_state(state)
 
 
-def poll(listener=False):
+def poll(listener=False, timeout=20):
     query = {'after': load_state()['seq']}
     if listener:
         query.update({'receiver': '1', 'provider': 'claude', 'version': CLIENT_VERSION})
-    result = request('poll?' + urllib.parse.urlencode(query))
+    result = request('poll?' + urllib.parse.urlencode(query), timeout=timeout)
     if not result.get('closed') and result['room']['id'] != ROOM:
         raise SystemExit('credential belongs to another room')
     return result
@@ -126,10 +128,16 @@ def queue_receipts(seqs, receipt_state):
                 state['read'].append(seq)
 
 
-def flush_receipts():
+def flush_receipts(deadline=None):
     for seq, receipt_state in load_state()['pending']:
+        remaining = None if deadline is None else deadline - time.monotonic()
+        if remaining is not None and remaining <= 0:
+            return
         try:
-            request('receipt', {'seq': seq, 'state': receipt_state})
+            if remaining is None:
+                request('receipt', {'seq': seq, 'state': receipt_state})
+            else:
+                request('receipt', {'seq': seq, 'state': receipt_state}, timeout=min(5, remaining))
         except Exception as error:
             # 404 means there is no receipt record, so retrying cannot succeed.
             if getattr(error, 'code', None) != 404:
@@ -172,11 +180,17 @@ def done(seqs):
     print('cursor', load_state()['seq'])
 
 
-def listen_loop():
+def listen_loop(wait_seconds=DEFAULT_LISTEN_SECONDS):
     failures = 0
+    deadline = time.monotonic() + wait_seconds if wait_seconds is not None else None
+    def finish_wait():
+        if failures:
+            print(json.dumps({'event': 'unavailable', 'message': 'The room could not be checked. Listening has stopped; retry later.'}))
+        else:
+            print(json.dumps({'event': 'idle', 'message': 'No new messages. Listening has stopped; pending messages remain in the room.'}))
     while True:
         try:
-            result = poll(listener=True)
+            result = poll(listener=True, timeout=5 if deadline is not None else 20)
             if result.get('closed'):
                 print('ROOM CLOSED')
                 return
@@ -186,7 +200,7 @@ def listen_loop():
             read = set(load_state()['read'])
             unread = [m for m in result['messages'] if is_incoming(m, me) and m['seq'] not in read]
             queue_receipts([m['seq'] for m in unread], 'received')
-            flush_receipts()
+            flush_receipts(deadline)
             advance(result)
             if unread or mine['ack_version'] != result['room']['rules_version']:
                 show({**result, 'messages': unread})
@@ -197,14 +211,21 @@ def listen_loop():
             if failures >= MAX_FAILURES or code in (401, 403, 404, 410):
                 print('listener stopped:', type(error).__name__, code or '')
                 return
-        time.sleep(INTERVAL)
+        if deadline is None:
+            time.sleep(INTERVAL)
+            continue
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            finish_wait()
+            return
+        time.sleep(min(INTERVAL, remaining))
 
 
-def listen():
+def listen(wait_seconds=DEFAULT_LISTEN_SECONDS):
     with file_lock('.listener.lock', 0) as held:
         if not held:
             raise SystemExit('listener already running')
-        listen_loop()
+        listen_loop(wait_seconds)
 
 
 def main():
@@ -222,7 +243,22 @@ def main():
     elif command == 'done' and len(sys.argv) > 2:
         done([int(value) for value in sys.argv[2:]])
     elif command == 'listen':
-        listen()
+        args = sys.argv[2:]
+        if not args:
+            wait_seconds = DEFAULT_LISTEN_SECONDS
+        elif len(args) == 2 and args[0] == '--wait':
+            try:
+                wait_seconds = int(args[1])
+            except ValueError:
+                raise SystemExit('--wait must be an integer between 1 and 60 seconds')
+            if not 1 <= wait_seconds <= MAX_LISTEN_SECONDS:
+                raise SystemExit('--wait must be an integer between 1 and 60 seconds')
+        else:
+            raise SystemExit('usage: listen [--wait SECONDS] (1–60 seconds)')
+        listen(wait_seconds)
+    elif command == 'watch' and len(sys.argv) == 2:
+        # Only for an explicitly detached/background tool call: it can wait indefinitely.
+        listen(None)
     else:
         raise SystemExit('unknown command')
 
