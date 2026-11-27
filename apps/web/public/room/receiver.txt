@@ -20,7 +20,7 @@ import urllib.request
 
 ROOT = Path.home() / '.local/share/jarvis-machine-room'
 RUNNING = True
-RECEIVER_VERSION = '2.1'
+RECEIVER_VERSION = '2.2'
 
 
 def directory(profile):
@@ -85,6 +85,33 @@ def status(folder, state, **extra):
     save(folder / 'status.json', {'state': state, 'at': int(time.time()), **extra})
 
 
+def queue_transport_receipt(folder, seq):
+    path = folder / 'pending-receipts.json'
+    pending = load(path, {'queued': []})
+    if seq not in pending['queued']:
+        pending['queued'].append(seq)
+        save(path, pending)
+
+
+def flush_transport_receipts(folder, config):
+    path = folder / 'pending-receipts.json'
+    pending = load(path, {'queued': []})
+    for seq in list(pending['queued']):
+        try:
+            request(config, '/agent/receipt', {'seq': seq, 'state': 'queued'})
+        except urllib.error.HTTPError as error:
+            if error.code in (401, 403):
+                raise
+            if error.code == 400:  # The core has not been upgraded yet.
+                break
+            if error.code != 404:  # A missing historical receipt cannot be recorded.
+                break
+        except (OSError, urllib.error.URLError):
+            break
+        pending['queued'].remove(seq)
+        save(path, pending)
+
+
 def is_running(folder):
     path = folder / 'receiver.lock'
     if not path.exists():
@@ -137,6 +164,7 @@ def run(profile):
                 room = result['room']
                 if room['id'] != config['room_id']:
                     raise RuntimeError('credential belongs to another room')
+                flush_transport_receipts(folder, config)
                 previous = load(folder / 'status.json', {})
                 status(folder, 'listening', cursor=cursor['seq'], last_delivery=previous.get('last_delivery'))
                 for item in result['messages']:
@@ -162,14 +190,11 @@ def run(profile):
                         save(folder / 'inflight.json', {'message_seq': seq})
                         status(folder, 'sending', message_seq=seq)
                         result_name = inject(config, message)
+                        queue_transport_receipt(folder, seq)
                         cursor['seq'] = seq
                         save(folder / 'cursor.json', cursor)
                         (folder / 'inflight.json').unlink()
-                        try:
-                            request(config, '/agent/receipt', {'seq': seq, 'state': 'queued'})
-                        except urllib.error.HTTPError as error:
-                            if error.code not in (400, 404):  # Older cores and historical messages.
-                                raise
+                        flush_transport_receipts(folder, config)
                         status(folder, 'listening', cursor=seq, last_delivery={'state': result_name, 'message_seq': seq})
                         last = time.monotonic()
                     else:

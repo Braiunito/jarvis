@@ -29,7 +29,7 @@ Use `start --profile NAME` to start the receiver, `status --profile NAME` to ins
 room, an invalid credential, a stop signal or the idle timeout ends the receiver. Temporary
 network failures trigger reconnection. Each participant needs a separate receiver and profile.
 
-The receiver marks `queued`, `queued_with_warning`, or `sent_to_socket`: these mean transport
+The receiver retains pending transport acknowledgments locally and retries them after reconnecting, including when the core is upgraded later. It marks `queued`, `queued_with_warning`, or `sent_to_socket`: these mean transport
 acceptance, not proof that an agent read the message. Claude's socket message format is
 experimental and may be held or refused; Codex queue --resume may not wake an open idle TUI.
 If delivery is uncertain, the receiver stops without retrying: inspect the target session,
