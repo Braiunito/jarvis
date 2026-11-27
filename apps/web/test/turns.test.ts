@@ -14,6 +14,14 @@ it('oculta las instrucciones de canvas agregadas al prompt de la sesión', () =>
   expect(parsePrompt('Crea un gráfico\n\n<jarvis_canvas_instructions>Instrucciones internas</jarvis_canvas_instructions>').text).toBe('Crea un gráfico');
 });
 
+it('oculta ambas instrucciones internas sin borrar el mensaje ni etiquetas intermedias', () => {
+  const canvas = '<jarvis_canvas_instructions>Canvas</jarvis_canvas_instructions>';
+  const room = '<jarvis_room_instructions>Sala</jarvis_room_instructions>';
+  expect(parsePrompt(`Hola\n\n${canvas}\n\n${room}`).text).toBe('Hola');
+  expect(parsePrompt(`Hola\n\n${room}`).text).toBe('Hola');
+  expect(parsePrompt(`Ejemplo ${room} en medio`).text).toBe(`Ejemplo ${room} en medio`);
+});
+
 const msg = (role: TranscriptMessage['role'], text: string, at: string | null, kind: TranscriptMessage['kind'] = 'text'): TranscriptMessage => ({
   role, text, at, kind, label: kind === 'text' ? null : text, provenance: 'remote-transcript',
 });
