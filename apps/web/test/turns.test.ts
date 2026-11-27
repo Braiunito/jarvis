@@ -10,6 +10,10 @@ import { describe, expect, it } from 'vitest';
 import type { Run, TranscriptMessage } from '@jarvis/contracts';
 import { buildTurns, fullAnswer, oneLine, parsePrompt, RESULT_SUMMARY_MAX, transcriptTurns } from '../src/ui/turns.js';
 
+it('oculta las instrucciones de canvas agregadas al prompt de la sesión', () => {
+  expect(parsePrompt('Crea un gráfico\n\n<jarvis_canvas_instructions>Instrucciones internas</jarvis_canvas_instructions>').text).toBe('Crea un gráfico');
+});
+
 const msg = (role: TranscriptMessage['role'], text: string, at: string | null, kind: TranscriptMessage['kind'] = 'text'): TranscriptMessage => ({
   role, text, at, kind, label: kind === 'text' ? null : text, provenance: 'remote-transcript',
 });

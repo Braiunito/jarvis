@@ -42,7 +42,7 @@ import {
   ACTION_ICON, Glyph, NAV_ICON, PERMISSION_ICON, PROVIDER_ICON, STATUS_ICON,
 } from '../ui/icons.jsx';
 import { EventTimeline } from '../ui/event-log.jsx';
-import { Markdown } from '../ui/markdown.jsx';
+import { Markdown, MessageCanvases } from '../ui/markdown.jsx';
 import { openNewSession } from '../ui/new-session.jsx';
 import { usePageMeta } from '../ui/page-meta.jsx';
 import { UsageBadge } from '../ui/usage.jsx';
@@ -476,7 +476,8 @@ function TurnCard({ turn, attachments, active, open, onToggle, onFork, forking }
       <div className="chat-user"><strong>Tú</strong>{when ? <time>{when}</time> : null}{files.length ? <div className="chat-attachments">{files.map((file, index) => <span className="chat-attachment" key={`${file.name}-${index}`}><Glyph icon={ACTION_ICON.attach} size={16} /><span><strong>{file.name}</strong><small>{file.mime.startsWith('image/') ? 'Imagen' : 'Archivo'}{file.size !== null ? ` · ${formatBytes(file.size)}` : ''}</small></span></span>)}</div> : null}{turn.prompt?.trim() ? <div>{turn.prompt.trim()}</div> : files.length ? null : <div>(continúa de antes)</div>}<div className="chat-message-actions">{turn.prompt ? <CopyButton text={turn.prompt} label="Copiar mensaje" /> : null}<ForkButton disabled={forking} onClick={() => onFork('user')} /></div></div>
       <div className="chat-assistant"><span className="rail-mark chat-avatar" aria-hidden="true"><Glyph icon={NAV_ICON.brand} size={17} /></span><div className="chat-answer-column"><strong>Jarvis</strong>
         {turn.kind === 'run' && (active || isRunLive(turn.run.status)) ? <><ActiveRun run={turn.run} fallback={turn.answer} forking={forking} onFork={(answers) => onFork('answer', answers)} /><button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>Ver flujo del turno</button>{isRunLive(turn.run.status) ? <LiveRunStatus run={turn.run} /> : null}{open ? <div className="chat-flow"><RunTurnBody run={turn.run} forking={forking} onFork={(answers) => onFork('answer', answers)} /></div> : null}</> : active && turn.kind === 'transcript' ? <>{turn.messages.filter((message) => message.role === 'assistant' && message.kind === 'text').map((message, index, all) => <div className="chat-bubble active-bubble" key={index}><Markdown source={message.text} /><div className="chat-message-actions"><CopyButton text={message.text} /><ForkButton disabled={forking} onClick={() => onFork('answer', all.slice(0, index + 1).map((item) => item.text))} /></div></div>)}<button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>Ver flujo del turno</button>{open ? <div className="chat-flow"><TranscriptTurnBody messages={turn.messages} prompt={turn.prompt} forking={forking} onFork={(answers) => onFork('answer', answers)} /></div> : null}</> : <>
-          <div className="chat-bubble historical-bubble"><div>{turn.answer ? oneLine(turn.answer, 260) : 'Sin respuesta'}</div>
+          <div className="chat-bubble historical-bubble"><div>{turn.answer ? oneLine(turn.answer.replace(/```jarvis-canvas[^]*?```/g, '[Canvas interactivo]'), 260) : 'Sin respuesta'}</div>
+            <MessageCanvases source={[...(turn.messages ?? [])].reverse().find((message) => message.role === 'assistant' && message.text.includes('```jarvis-canvas'))?.text ?? turn.answer ?? ''} />
             <button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>{open ? '⌄' : '›'} &nbsp; Ver flujo del turno</button>
           </div>
           <div className="chat-message-actions">{copyable ? <CopyButton text={copyable} label="Copiar la última respuesta" /> : null}{turn.answer ? <ForkButton disabled={forking} onClick={() => onFork('answer')} /> : null}</div>

@@ -26,7 +26,7 @@ export type PromptAttachment = { name: string; mime: string; size: number | null
 /** Separa únicamente el preámbulo de adjuntos generado por Jarvis, no el texto del usuario. */
 export function parsePrompt(input: string): { text: string; attachments: PromptAttachment[] } {
   const attachments: PromptAttachment[] = [];
-  const withoutEnvironment = stripForkContext(input).replace(/<environment_context>[^]*?<\/environment_context>/gi, '');
+  const withoutEnvironment = stripForkContext(input.replace(/\s*<jarvis_canvas_instructions>[^]*?<\/jarvis_canvas_instructions>\s*$/i, '')).replace(/<environment_context>[^]*?<\/environment_context>/gi, '');
   const text = withoutEnvironment.replace(/^\s*\[jarvis attachments\] The core staged these user-provided files on this execution host\.\r?\n(?:[^\n]*\n)*?(?=\s*\n|$)/i, (block) => {
     for (const line of block.split('\n')) {
       const match = line.match(/^\s*- "([^"]+)" \(([^,()]+),\s*(\d+) bytes\):/);

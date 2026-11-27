@@ -473,7 +473,10 @@ export class RunService {
       provider: run.provider,
       sessionId: run.sessionId,
     });
-    const finalPrompt = [preamble, attachmentContext, prompt].filter(Boolean).join('\n\n');
+    const canvasInstructions = `<jarvis_canvas_instructions>
+Jarvis puede mostrar visuales HTML interactivos como canvas dentro del chat. Cuando un visual ayude o el usuario lo solicite, inclúyelo en tu respuesta dentro de un bloque Markdown con lenguaje jarvis-canvas: empieza con \`\`\`jarvis-canvas y termina con \`\`\`. Incluye HTML autocontenido con CSS y JavaScript en línea. El canvas corre aislado, sin acceso a red ni a archivos de Jarvis. El contenido se conserva en la conversación.
+</jarvis_canvas_instructions>`;
+    const finalPrompt = [preamble, attachmentContext, prompt, canvasInstructions].filter(Boolean).join('\n\n');
 
     // Bajo estrategia A el agente corre en el bastión y la sesión pertenece a otra máquina: su
     // transcript no está aquí, así que `--resume` fallaría y `sourceRoot` apuntaría a un path del

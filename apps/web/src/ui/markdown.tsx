@@ -20,6 +20,7 @@
  */
 import type { JSX, ReactNode } from 'react';
 import { Link } from './bits.jsx';
+import { CanvasPreview } from './canvas-preview.jsx';
 
 /**
  * Lo que no entra, y por qué.
@@ -191,7 +192,7 @@ export function parseMarkdown(source: string): Block[] {
    * El tope se mide en bytes y no en caracteres porque lo que se quiere acotar es el trabajo, y
    * una respuesta llena de acentos o de CJK pesa el doble de lo que mide.
    */
-  if (new TextEncoder().encode(source).length > MAX_MARKDOWN_BYTES) {
+  if (new TextEncoder().encode(source).length > (source.includes('```jarvis-canvas') ? 512 * 1024 : MAX_MARKDOWN_BYTES)) {
     return [{ kind: 'raw', text: source }];
   }
 
@@ -365,6 +366,7 @@ function BlockView({ block }: { block: Block }): JSX.Element {
     case 'heading':
       return <Heading level={block.level} spans={block.spans} />;
     case 'code':
+      if (block.lang === 'jarvis-canvas') return <CanvasPreview html={block.text} />;
       return (
         // La valla quiere lo contrario que el texto: scroll horizontal, nunca partir por cualquier
         // sitio. Romper un identificador a mitad hace el código ilegible, que es justo lo que no
@@ -421,4 +423,11 @@ function BlockView({ block }: { block: Block }): JSX.Element {
 export function Markdown({ source }: { source: string }): JSX.Element {
   const blocks = parseMarkdown(source);
   return <div className="md">{blocks.map((block, index) => <BlockView key={index} block={block} />)}</div>;
+}
+
+/** Recupera los canvas completos de respuestas históricas sin desplegar el flujo técnico. */
+export function MessageCanvases({ source }: { source: string }): JSX.Element | null {
+  if (!source.includes('```jarvis-canvas')) return null;
+  const canvases = parseMarkdown(source).filter((block): block is Extract<Block, { kind: 'code' }> => block.kind === 'code' && block.lang === 'jarvis-canvas');
+  return canvases.length ? <>{canvases.map((block, index) => <CanvasPreview key={index} html={block.text} />)}</> : null;
 }
