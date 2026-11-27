@@ -29,6 +29,8 @@ import { CopyButton, Empty, ErrorNote, Link, Loading, RunStatusBadge, TargetChip
 import { useAnnounceOnChange } from '../ui/announce.jsx';
 import { Boundary } from '../ui/boundary.jsx';
 import { Composer } from '../ui/composer.jsx';
+import { useChatFollow } from '../ui/chat-follow.js';
+import { RunToast } from '../ui/run-toast.jsx';
 import { readPermissionPreference, savePermissionPreference } from '../ui/permission-preference.js';
 import { PERMISSION, RUN_STATUS, isRunLive, modelLabel } from '../ui/labels.js';
 import { ModelPicker, isUsableModel } from '../ui/model-picker.jsx';
@@ -80,6 +82,7 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }): JSX.E
   const detail = useWorkspace(workspaceId);
   const workspace = detail.data?.workspace;
   const transcript = useTranscript(workspace);
+  const { thread, scrollToLatest } = useChatFollow(workspaceId, Boolean(workspace) && !transcript.isLoading);
 
   /*
    * Arriba, dónde está: «Sesiones › app», y la miga lleva al grupo abierto. El nombre de la sesión
@@ -130,7 +133,7 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }): JSX.E
         onClose={() => setDetails(false)} onExpandAll={() => setExpandAll((value) => value + 1)} /> : null}
 
       {/* Por sesión: lo abierto a mano en una no tiene nada que ver con otra. */}
-      <div className="workspace-thread"><Thread
+      <div className="workspace-thread" ref={thread}><Thread
         key={workspaceId}
         workspace={workspace}
         expandAll={expandAll}
@@ -160,8 +163,9 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }): JSX.E
       ) : (
         <WorkspaceComposer key={workspaceId} workspaceId={workspaceId} draftBody={detail.data.draft.body}
           draftVersion={detail.data.draft.version} attachments={detail.data.attachments}
-          provider={workspace.ref.provider} lastModel={runs[0]?.model ?? null} />
+          provider={workspace.ref.provider} lastModel={runs[0]?.model ?? null} onSend={scrollToLatest} />
       )}
+      <RunToast key={workspaceId} runs={runs} />
     </div>
   );
 }
@@ -554,7 +558,8 @@ function TranscriptTurnBody({ messages, prompt }: { messages: TranscriptMessage[
 
 // ---- el compositor --------------------------------------------------------------
 
-function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, provider, lastModel }: {
+function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, provider, lastModel, onSend }: {
+  onSend: () => void;
   workspaceId: string;
   draftBody: string;
   draftVersion: number;
@@ -628,7 +633,7 @@ function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, 
       <Composer
         value={body}
         onChange={onChangeBody}
-        onSubmit={() => void send()}
+        onSubmit={() => { onSend(); void send(); }}
         placeholder="¿Qué quieres que haga?"
         label="Qué quieres que haga el agente"
         submitLabel="Enviar"

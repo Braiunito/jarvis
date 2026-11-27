@@ -2480,3 +2480,8 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
     max-height: max(180px, calc(100dvh - var(--session-top, 65px) - var(--session-head-height, 80px) - 24px));
   }
 }
+
+.run-toast { position: fixed; z-index: 45; right: 20px; bottom: 20px; display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 13px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--bg-elevated); box-shadow: var(--shadow); color: var(--text); }
+.run-toast.ok { border-color: var(--ok); }
+.run-toast.danger { border-color: var(--danger); }
+@media (max-width: 1024px) { .run-toast { right: 12px; bottom: calc(72px + env(safe-area-inset-bottom)); } }
