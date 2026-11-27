@@ -21,7 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Attachment, PermissionProfile, Provider, Run, RunEvent, TranscriptMessage, Workspace } from '@jarvis/contracts';
 import {
   useCancelRun, useCreateRun, useRenameWorkspace, useSaveDraft, useTarget, useTranscript,
-  useUploadAttachment, useUsage, useWorkspace,
+  useUploadAttachment, useUsage, useWorkspace, awaitingTranscriptIndex,
 } from '../api/queries.js';
 import { useRunStream } from '../api/run-stream.js';
 import { terminalHref } from '../api/links.js';
@@ -85,7 +85,7 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }): JSX.E
   }, []);
   const detail = useWorkspace(workspaceId);
   const workspace = detail.data?.workspace;
-  const transcript = useTranscript(workspace);
+  const transcript = useTranscript(workspace, detail.data?.runs ?? []);
   const { thread, scrollToLatest } = useChatFollow(workspaceId, Boolean(workspace) && !transcript.isLoading);
 
   /*
@@ -145,7 +145,7 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }): JSX.E
         attachments={detail.data.attachments}
         messages={messages}
         loading={transcript.isLoading}
-        error={transcript.error}
+        error={awaitingTranscriptIndex(workspace, runs, transcript.error) ? null : transcript.error}
         truncated={Boolean(transcript.data?.truncated)}
         onRetry={() => void transcript.refetch()}
       /></div>

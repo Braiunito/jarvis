@@ -13,7 +13,7 @@ import type {
   Attachment, Draft, Health, HostCapabilities, ModelCatalog, Run, RunEvent, SessionSearchResult,
   TargetPlan, TerminalSession, TranscriptMessage, UsageSnapshot, Workspace,
 } from '@jarvis/contracts';
-import { api, get, post, put } from './client.js';
+import { api, ApiError, get, post, put } from './client.js';
 
 export interface MetricsSnapshot {
   window: { hours: number; from: string; to: string };
@@ -182,7 +182,17 @@ export const useWorkspace = (id: string | null): UseQueryResult<WorkspaceDetail>
 /** Cuántos mensajes finales se piden. La cabecera lo dice cuando la sesión tiene más. */
 export const TRANSCRIPT_PAGE = 40;
 
-export const useTranscript = (workspace: Workspace | undefined) => useQuery({
+export function awaitingTranscriptIndex(workspace: Workspace | undefined, runs: Run[], error: unknown, now = Date.now()): boolean {
+  if (!workspace || !(error instanceof ApiError) || error.code !== 'NOT_FOUND'
+    || !error.message.startsWith('the index does not know session ')) return false;
+  if (workspace.sessionLaunched === false) return true;
+  const first = runs.find((run) => run.startsSession);
+  const started = first?.startedAt ?? first?.createdAt;
+  const age = started ? now - Date.parse(started) : NaN;
+  return age >= 0 && age < 5 * 60_000;
+}
+
+export const useTranscript = (workspace: Workspace | undefined, runs: Run[] = []) => useQuery({
   queryKey: workspace
     ? keys.transcript(workspace.ref.host, workspace.ref.provider, workspace.ref.sessionId)
     : ['transcript', 'none'],
@@ -210,6 +220,7 @@ export const useTranscript = (workspace: Workspace | undefined) => useQuery({
   enabled: Boolean(workspace),
   staleTime: 60_000,
   retry: 0,
+  refetchInterval: (query) => awaitingTranscriptIndex(workspace, runs, query.state.error) ? 5_000 : false,
 });
 
 /** El destino efectivo. Se pide por perfil porque el perfil puede cambiar la estrategia. */
