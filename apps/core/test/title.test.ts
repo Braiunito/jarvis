@@ -473,6 +473,13 @@ describe('el ruido de la CLI no titula', () => {
  * decide que un trabajo arranca el agente limpio, y que adoptar el id del agente ocurra una vez.
  */
 describe('empezar una sesión desde cero', () => {
+  it.each(['claude', 'codex'] as const)('devuelve un transcript vacío antes de estrenar %s', async (provider) => {
+    const workspace = services.workspaces.startSession({ host: 'bastion', provider }, user);
+    expect(await services.sessions.transcript(workspace.ref)).toEqual({
+      messages: [], truncated: false, messageCount: 0, preview: null, model: null, resumable: true,
+    });
+  });
+
   it('Claude nace con el identificador puesto por Jarvis', () => {
     const workspace = services.workspaces.startSession(
       { host: 'bastion', provider: 'claude', cwd: '/srv/app' }, user,

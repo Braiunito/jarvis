@@ -121,6 +121,10 @@ export class SessionService {
     ref: SessionRef,
     options: { last?: number } = {},
   ): Promise<{ messages: TranscriptMessage[]; truncated: boolean; messageCount: number | null; preview: string | null; model: string | null; resumable: boolean }> {
+    // Una sesión creada por Jarvis aún no existe en el índice hasta su primer trabajo.
+    if (this.#deps.workspaces.findByRef(ref)?.sessionLaunched === false) {
+      return { messages: [], truncated: false, messageCount: 0, preview: null, model: null, resumable: true };
+    }
     try {
       const payload = await this.#deps.index.transcript(ref, options);
       return {
