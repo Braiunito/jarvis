@@ -2543,3 +2543,13 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
   .machine-color-7 { --participant-color: #932e9b; }
 }
 @media (max-width: 600px) { .machine-message.machine-agent { width: 94%; } }
+
+/* Separadores y metadatos de la conversación de sala. */
+.machine-day-divider { display: flex; align-items: center; gap: 12px; align-self: stretch; color: var(--text-muted); font-size: 11px; text-align: center; }
+.machine-day-divider::before, .machine-day-divider::after { content: ''; flex: 1; height: 1px; background: var(--border-strong); }
+.machine-agent-layout { display: grid; gap: 6px; }
+.machine-agent-header { display: flex; align-items: center; justify-content: flex-start; gap: 7px; min-height: 28px; color: var(--participant-color); font-size: 12px; }
+.machine-agent.right .machine-agent-header { justify-content: flex-end; }
+.machine-agent-header .chat-avatar { flex: 0 0 28px; }
+.machine-message-footer { display: flex; justify-content: flex-end; align-items: center; gap: 4px; margin-top: 9px; color: var(--text-muted); font-size: 10px; line-height: 1.4; }
+.machine-message-footer time, .machine-message .chat-user .machine-message-footer time { float: none; margin: 0; color: inherit; font-size: inherit; }

@@ -155,3 +155,25 @@ it('keeps participant colors and sides stable while placing your messages on the
   expect(rows[3]?.classList.contains('mine')).toBe(true);
   expect(rows[0]?.querySelector('img')?.getAttribute('src')).toContain('robohash.org/a.png');
 });
+
+it('groups messages by local day and places recipient and time inside each bubble', async () => {
+  const member = (id: string, name: string) => ({ id, name, status: 'idle', seen_at: null, rules: '', revoked_at: null });
+  messages = [
+    { seq: 1, sender: 'a', recipient: null, body: 'Uno', created_at: '2026-01-01T12:10:04Z' },
+    { seq: 2, sender: 'b', recipient: null, body: 'Dos', created_at: '2026-01-01T13:11:05Z' },
+    { seq: 3, sender: 'user', recipient: null, body: 'Tres', created_at: '2026-01-02T13:12:06Z' },
+  ];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => String(input).endsWith('/room-a')
+    ? json({ room, members: [member('a', 'Ana'), member('b', 'Braian')], messages }) : json({ rooms: [room] })));
+  window.history.replaceState({}, '', '/machine-room/room-a');
+  await act(async () => { root.render(<MachineRoomScreen />); });
+  await settle();
+  expect(host.querySelectorAll('.machine-day-divider')).toHaveLength(2);
+  const rows = host.querySelectorAll('.machine-message');
+  expect(rows[0]?.querySelector('.chat-bubble .machine-message-footer')?.textContent).toMatch(/Todos.*\d{2}:\d{2} [AP]M/);
+  expect(rows[2]?.querySelector('.chat-user .machine-message-footer')).toBeTruthy();
+  expect([...rows[0]!.querySelector('.machine-agent-header')!.children].map((element) => element.tagName)).toEqual(['SPAN', 'STRONG', 'SPAN']);
+  expect([...rows[1]!.querySelector('.machine-agent-header')!.children].map((element) => element.tagName)).toEqual(['SPAN', 'STRONG', 'SPAN']);
+  expect(rows[0]?.querySelector('.machine-agent-header')?.firstElementChild?.classList.contains('machine-dot')).toBe(true);
+  expect(rows[1]?.querySelector('.machine-agent-header')?.firstElementChild?.classList.contains('machine-robot')).toBe(true);
+});

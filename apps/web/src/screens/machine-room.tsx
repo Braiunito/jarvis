@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type JSX } from 'react';
+import { Fragment, useEffect, useRef, useState, type JSX } from 'react';
 import { get, post, put } from '../api/client.js';
 import { useRoute } from '../router.js';
 import { usePageMeta } from '../ui/page-meta.jsx';
@@ -30,6 +30,14 @@ function roomIdentities(roomId: string, members: Member[], messages: Message[]):
   try { window.localStorage.setItem(key, JSON.stringify(saved)); } catch { /* El chat sigue disponible. */ }
   return saved;
 }
+
+const dayKey = (date: string): string => new Date(date).toLocaleDateString('en-CA');
+const dayLabel = (date: string): string => new Intl.DateTimeFormat('es-AR', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(date));
+const messageTime = (date: string): string => {
+  const parts = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true }).formatToParts(new Date(date));
+  const part = (type: Intl.DateTimeFormatPartTypes): string => parts.find((item) => item.type === type)?.value ?? '';
+  return `${part('minute')}:${part('second')} ${part('dayPeriod')}`;
+};
 
 export function MachineRoomScreen(): JSX.Element {
   usePageMeta({ title: 'Sala de máquinas' });
@@ -127,14 +135,18 @@ export function MachineRoomScreen(): JSX.Element {
       <div className="machine-layout">
         <section className="machine-chat" aria-label="Conversación de la sala">
           <div className="machine-section-head"><div><h3>Conversación</h3><p>Mensajes entre tú y las máquinas</p></div><span className="machine-counter">{detail.messages.length}</span></div>
-          <div className="machine-messages" ref={messagesRef} onScroll={(event) => { const panel = event.currentTarget; followMessages.current = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 80; }} aria-live="polite">{detail.messages.length === 0 ? <div className="machine-chat-empty"><Glyph icon={ACTION_ICON.message} size={22} /><p>La conversación empieza aquí</p><small>Envía un mensaje a una máquina o a todas.</small></div> : detail.messages.map((m) => {
+          <div className="machine-messages" ref={messagesRef} onScroll={(event) => { const panel = event.currentTarget; followMessages.current = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 80; }} aria-live="polite">{detail.messages.length === 0 ? <div className="machine-chat-empty"><Glyph icon={ACTION_ICON.message} size={22} /><p>La conversación empieza aquí</p><small>Envía un mensaje a una máquina o a todas.</small></div> : detail.messages.map((m, index) => {
             const mine = m.sender === 'user';
             const member = detail.members.find((item) => item.id === m.sender);
             const slot = identities[m.sender] ?? 0;
-            return <article className={`machine-message ${mine ? 'mine' : `machine-agent machine-color-${slot % 8} ${slot % 2 ? 'right' : 'left'}`}`} key={m.seq}>
-              {mine ? <div className="chat-user"><div className="machine-message-meta"><strong>Tú</strong><span>→ {m.recipient ? label(m.recipient) : 'Todas'}</span><time>{new Date(m.created_at).toLocaleString()}</time></div><p>{m.body}</p></div> : <div className="chat-assistant machine-agent-layout"><span className="rail-mark chat-avatar machine-robot"><Glyph icon={STATUS_ICON.host} size={17} /><img src={`https://robohash.org/${encodeURIComponent(m.sender)}.png?set=set1&size=64x64`} alt="" referrerPolicy="no-referrer" onError={(event) => { event.currentTarget.hidden = true; }} /></span><div className="chat-answer-column"><div className="machine-message-meta"><strong>{label(m.sender)}</strong>{member && <span className={`machine-dot ${recent(member) ? 'online' : ''}`} title={presence(member)} aria-label={presence(member)} />}<span>→ {m.recipient ? label(m.recipient) : 'Todas'}</span><time>{new Date(m.created_at).toLocaleString()}</time></div><div className="chat-bubble historical-bubble"><p>{m.body}</p></div></div></div>}
+            const dayChanged = index === 0 || dayKey(detail.messages[index - 1]!.created_at) !== dayKey(m.created_at);
+            const footer = <div className="machine-message-footer"><span>{m.recipient ? label(m.recipient) : 'Todos'}</span><span aria-hidden="true"> · </span><time dateTime={m.created_at}>{messageTime(m.created_at)}</time></div>;
+            const avatar = <span className="rail-mark chat-avatar machine-robot"><Glyph icon={STATUS_ICON.host} size={17} /><img src={`https://robohash.org/${encodeURIComponent(m.sender)}.png?set=set1&size=64x64`} alt="" referrerPolicy="no-referrer" onError={(event) => { event.currentTarget.hidden = true; }} /></span>;
+            const status = member && <span className={`machine-dot ${recent(member) ? 'online' : ''}`} title={presence(member)} aria-label={presence(member)} />;
+            return <Fragment key={m.seq}>{dayChanged && <div className="machine-day-divider"><span>{dayLabel(m.created_at)}</span></div>}<article className={`machine-message ${mine ? 'mine' : `machine-agent machine-color-${slot % 8} ${slot % 2 ? 'right' : 'left'}`}`}>
+              {mine ? <div className="chat-user"><div className="machine-message-meta"><strong>Tú</strong></div><p>{m.body}</p>{footer}</div> : <div className="machine-agent-layout"><div className="machine-agent-header">{slot % 2 ? <>{avatar}<strong>{label(m.sender)}</strong>{status}</> : <>{status}<strong>{label(m.sender)}</strong>{avatar}</>}</div><div className="chat-bubble historical-bubble"><p>{m.body}</p>{footer}</div></div>}
               <div className="machine-receipts">{(detail.receipts ?? []).filter((receipt) => receipt.message_seq === m.seq).map((receipt) => <span key={receipt.member_id} className={`machine-receipt ${receipt.read_at ? 'read' : receipt.received_at ? 'received' : ''}`}><span className="machine-dot" aria-hidden="true" />{label(receipt.member_id)} · {receipt.read_at ? 'Lectura confirmada' : receipt.received_at ? 'Recibido por receptor' : 'Pendiente de recepción'}</span>)}</div>
-            </article>;
+            </article></Fragment>;
           })}</div>
           {!detail.room.closed_at && <form className="machine-composer" onSubmit={(e) => { e.preventDefault(); const value = message; void post(`/api/machine-room/${selected}/messages`, { body: value, recipient: recipient || null }).then(() => { setMessage(''); setError(''); load(selected); }).catch((err: Error) => setError(err.message)); }}>
             <textarea aria-label="Mensaje" placeholder="Escribe un mensaje para la sala…" value={message} onChange={(e) => setMessage(e.target.value)} required maxLength={16000} rows={2} />
