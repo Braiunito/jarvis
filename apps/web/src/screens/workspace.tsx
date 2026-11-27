@@ -158,7 +158,7 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }): JSX.E
       ) : (
         <WorkspaceComposer key={workspaceId} workspaceId={workspaceId} draftBody={detail.data.draft.body}
           draftVersion={detail.data.draft.version} attachments={detail.data.attachments}
-          provider={workspace.ref.provider} lastModel={runs[0]?.model ?? null} liveRun={runs.find((run) => isRunLive(run.status))} />
+          provider={workspace.ref.provider} lastModel={runs[0]?.model ?? null} />
       )}
     </div>
   );
@@ -420,7 +420,7 @@ function TurnCard({ turn, attachments, active, open, onToggle }: { turn: Turn; a
       {active ? <div className="current-divider"><span>Turno actual</span></div> : null}
       <div className="chat-user"><strong>Tú</strong>{when ? <time>{when}</time> : null}{files.length ? <div className="chat-attachments">{files.map((file, index) => <span className="chat-attachment" key={`${file.name}-${index}`}><Glyph icon={ACTION_ICON.attach} size={16} /><span><strong>{file.name}</strong><small>{file.mime.startsWith('image/') ? 'Imagen' : 'Archivo'}{file.size !== null ? ` · ${formatBytes(file.size)}` : ''}</small></span></span>)}</div> : null}{turn.prompt?.trim() ? <div>{turn.prompt.trim()}</div> : files.length ? null : <div>(continúa de antes)</div>}</div>
       <div className="chat-assistant"><div className="chat-avatar" aria-hidden="true">✦</div><div className="chat-answer-column"><strong>Jarvis</strong>
-        {active && turn.kind === 'run' ? <><ActiveRun run={turn.run} fallback={turn.answer} /><button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>Ver flujo del turno</button>{open ? <div className="chat-flow"><RunTurnBody run={turn.run} /></div> : null}</> : active && turn.kind === 'transcript' ? <>{turn.messages.filter((message) => message.role === 'assistant' && message.kind === 'text').map((message, index) => <div className="chat-bubble active-bubble" key={index}><Markdown source={message.text} /></div>)}<button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>Ver flujo del turno</button>{open ? <div className="chat-flow"><TranscriptTurnBody messages={turn.messages} prompt={turn.prompt} /></div> : null}</> : <>
+        {turn.kind === 'run' && (active || isRunLive(turn.run.status)) ? <><ActiveRun run={turn.run} fallback={turn.answer} />{isRunLive(turn.run.status) ? <LiveRunStatus run={turn.run} /> : null}<button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>Ver flujo del turno</button>{open ? <div className="chat-flow"><RunTurnBody run={turn.run} /></div> : null}</> : active && turn.kind === 'transcript' ? <>{turn.messages.filter((message) => message.role === 'assistant' && message.kind === 'text').map((message, index) => <div className="chat-bubble active-bubble" key={index}><Markdown source={message.text} /></div>)}<button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>Ver flujo del turno</button>{open ? <div className="chat-flow"><TranscriptTurnBody messages={turn.messages} prompt={turn.prompt} /></div> : null}</> : <>
           <div className="chat-bubble historical-bubble"><div>{turn.answer ? oneLine(turn.answer, 260) : 'Sin respuesta'}</div>
             <button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>{open ? '⌄' : '›'} &nbsp; Ver flujo del turno</button>
           </div>
@@ -466,7 +466,6 @@ function LiveRunStatus({ run }: { run: Run }): JSX.Element {
 /** El turno de un trabajo de Jarvis: su línea de eventos, en directo si sigue vivo. */
 function RunTurnBody({ run }: { run: Run }): JSX.Element {
   const stream = useRunStream(run.id);
-  const cancel = useCancelRun();
   const live = isRunLive(run.status);
 
   const toolbar = (
@@ -477,12 +476,6 @@ function RunTurnBody({ run }: { run: Run }): JSX.Element {
         {PERMISSION[run.permissionProfile].name}
       </span>
       {live && !stream.connected && !stream.ended ? <span className="badge warn">reconectando…</span> : null}
-      {['queued', 'preparing', 'running', 'waiting'].includes(run.status) ? (
-        <button type="button" className="btn small danger" onClick={() => cancel.mutate(run.id)}>
-          <Glyph icon={ACTION_ICON.stop} />
-          Parar
-        </button>
-      ) : null}
       <Link to={`/runs/${run.id}`} className="btn small icon ghost" title="Abrir en Trabajo" aria-label="Abrir este trabajo en Trabajo">
         <Glyph icon={ACTION_ICON.external} />
       </Link>
@@ -491,7 +484,6 @@ function RunTurnBody({ run }: { run: Run }): JSX.Element {
 
   return (
     <>
-      <ErrorNote error={cancel.error} />
       {/*
         * Lo que se pidió ya está en la cabecera del turno: repetirlo como primera fila del hilo era
         * leerlo dos veces. Cambiar de trabajo empieza de cero: compacto y todo plegado.
@@ -551,8 +543,7 @@ function TranscriptTurnBody({ messages, prompt }: { messages: TranscriptMessage[
 
 // ---- el compositor --------------------------------------------------------------
 
-function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, provider, lastModel, liveRun }: {
-  liveRun?: Run;
+function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, provider, lastModel }: {
   workspaceId: string;
   draftBody: string;
   draftVersion: number;
@@ -622,7 +613,6 @@ function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, 
 
   return (
     <section className="ws-composer" aria-label="Mandar trabajo">
-      {liveRun ? <LiveRunStatus run={liveRun} /> : null}
       <Composer
         value={body}
         onChange={onChangeBody}

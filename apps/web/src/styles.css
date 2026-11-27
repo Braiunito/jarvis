@@ -2325,3 +2325,115 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
   .ws-head { margin: -6px -8px 0; padding: 6px 8px 10px; }
 }
 @media (prefers-reduced-motion: reduce) { .ws-head { transition: none; } }
+
+/* Densidad de escritorio: más contenido visible sin reducir objetivos táctiles. */
+:root { font-size: 13px; --rail: 182px; --radius: 8px; --radius-lg: 11px; }
+@media (min-width: 1025px) {
+  :root { --touch: 38px; }
+  .shell.collapsed { --rail: 60px; }
+  .rail { gap: 9px; padding: 10px 8px; }
+  .rail-brand { padding: 5px 7px 8px; font-size: 15px; }
+  .rail-mark { width: 27px; height: 27px; }
+  .nav a { gap: 9px; padding: 0 10px; }
+  .topbar { gap: 11px; padding: 8px 15px; padding-top: max(8px, env(safe-area-inset-top)); }
+  .topbar-search { min-height: 34px; }
+  .crumb { font-size: 15px; }
+  .page-heading h1 { font-size: 17px; }
+  .page { padding: 15px; gap: 12px; }
+}
+.ws-title { font-size: 16px; }
+.ws-meta { font-size: 11.5px; }
+.ws-details-heading h2 { font-size: 16px; }
+.thread { gap: 16px; padding: 16px 0 22px; }
+.chat-turn { gap: 9px; }
+.chat-turn + .chat-turn { padding-top: 13px; }
+.chat-user, .chat-bubble { padding: 8px 11px; }
+.chat-avatar { flex-basis: 28px; height: 28px; }
+.chat-assistant { gap: 9px; }
+.chat-answer-column { gap: 6px; }
+.ws-composer { padding: 9px; }
+.live-run-status { display: flex; align-items: center; gap: 9px; padding: 2px 0; background: transparent; }
+
+/* Sala: conversación principal, controles de participantes y ajustes secundarios. */
+.machine-room.page { max-width: 1420px; width: 100%; margin: 0 auto; gap: 14px; }
+.machine-room section { margin: 0; }
+.machine-header { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.machine-header h2 { margin: 2px 0; color: var(--text-strong); font-size: 19px; letter-spacing: -.02em; }
+.machine-header p, .machine-section-head p { margin: 2px 0 0; color: var(--text-muted); font-size: 12px; }
+.machine-eyebrow { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); font-size: 10px; letter-spacing: .08em; font-weight: 700; }
+.machine-toolbar { gap: 8px; }
+.machine-toolbar .select { min-width: 190px; }
+.machine-room-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-card); }
+.machine-room-state { color: var(--text-muted); font-weight: 600; }
+.machine-room-state.online { color: var(--ok); }
+.machine-room-id, .machine-room-count { color: var(--text-muted); font-size: 12px; }
+.machine-close { margin-left: auto; }
+.machine-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 350px); align-items: start; gap: 12px; }
+.machine-chat, .machine-panel { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-card); }
+.machine-chat { display: grid; gap: 0; overflow: hidden; }
+.machine-section-head { display: flex; align-items: start; justify-content: space-between; gap: 10px; }
+.machine-section-head h3 { margin: 0; color: var(--text-strong); font-size: 14px; }
+.machine-chat > .machine-section-head { padding: 13px 15px; border-bottom: 1px solid var(--border); }
+.machine-counter { color: var(--text-muted); border: 1px solid var(--border-strong); padding: 2px 8px; border-radius: 999px; font-size: 11px; }
+.machine-messages { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; min-height: 320px; max-height: 55vh; overflow-y: auto; padding: 16px; border: 0; background: var(--bg-sunken); }
+.machine-message { max-width: 85%; min-width: min(220px, 100%); padding: 9px 11px; border: 1px solid var(--border-strong); border-radius: 4px 12px 12px 12px; background: var(--bg-card); }
+.machine-messages article.machine-message { border-bottom: 1px solid var(--border-strong); }
+.machine-message.mine { align-self: flex-end; background: color-mix(in srgb, var(--accent) 13%, var(--bg-card)); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); border-radius: 12px 12px 4px 12px; }
+.machine-message-meta { display: flex; flex-wrap: wrap; gap: 5px 8px; align-items: center; font-size: 11px; color: var(--text-muted); }
+.machine-message-meta strong { color: var(--running); font-size: 12px; }
+.machine-message.mine .machine-message-meta strong { color: var(--accent); }
+.machine-message-meta time { margin-left: auto; font-size: 10px; }
+.machine-messages .machine-message p { margin: 5px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.machine-chat-empty, .machine-empty { display: grid; place-items: center; align-content: center; text-align: center; gap: 6px; color: var(--text-muted); }
+.machine-chat-empty { flex: 1; align-self: center; }
+.machine-chat-empty p, .machine-chat-empty small { margin: 0; }
+.machine-empty { min-height: 300px; padding: 24px; border: 1px dashed var(--border-strong); border-radius: var(--radius-lg); }
+.machine-empty h3, .machine-empty p { margin: 0; }
+.machine-empty h3 { color: var(--text-strong); }
+.machine-empty-icon, .machine-avatar { display: grid; place-items: center; border-radius: 10px; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--bg-elevated)); }
+.machine-empty-icon { width: 48px; height: 48px; margin-bottom: 4px; }
+.machine-composer { margin: 12px 12px 0; padding: 9px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-input); }
+.machine-room .machine-composer textarea { min-height: 46px; margin: 0; padding: 3px; resize: vertical; border: 0; outline: none; background: transparent; }
+.machine-compose-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.machine-compose-actions label { display: flex; gap: 7px; align-items: center; color: var(--text-muted); }
+.machine-compose-actions .select { max-width: 220px; }
+.machine-hint { margin: 5px 14px 11px; color: var(--text-muted); font-size: 11px; }
+.machine-side { display: grid; gap: 9px; }
+.machine-panel { padding: 12px; }
+.machine-panel > .machine-section-head { margin-bottom: 10px; }
+.machine-panel .machine-muted, .machine-fold p { color: var(--text-muted); font-size: 12px; }
+.machine-panel p[role="status"]:empty { display: none; }
+.machine-members { display: grid; gap: 6px; }
+.machine-card { display: flex; align-items: start; gap: 8px; min-width: 0; padding: 9px; border-color: var(--border); background: var(--bg-sunken); }
+.machine-avatar { width: 30px; height: 30px; flex: 0 0 30px; }
+.machine-member-info { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.machine-member-info small { color: var(--text-faint); font-size: 10px; }
+.machine-member-info p { overflow-wrap: anywhere; margin: 2px 0; }
+.machine-presence { color: var(--text-muted); font-size: 11px; }
+.machine-presence.online { color: var(--ok); }
+.machine-add { display: flex; gap: 6px; margin-top: 10px; }
+.machine-add input { flex: 1; width: 0; min-width: 0; }
+.machine-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.machine-install { padding-top: 8px; }
+.machine-fold summary { cursor: pointer; font-weight: 600; color: var(--text-strong); }
+.machine-fold summary span { float: right; color: var(--text-muted); font-size: 11px; }
+.machine-room .machine-panel textarea { min-height: 80px; }
+.machine-fold ol { padding-left: 20px; color: var(--text-muted); font-size: 12px; }
+.machine-fold li + li { margin-top: 5px; }
+.machine-secondary-action { justify-self: center; }
+@media (max-width: 900px) {
+  .machine-layout { grid-template-columns: minmax(0, 1fr); }
+  .machine-side { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .machine-messages { min-height: 240px; max-height: 50vh; }
+}
+@media (max-width: 600px) {
+  .machine-header { align-items: stretch; }
+  .machine-header > div, .machine-toolbar { width: 100%; }
+  .machine-toolbar .select { min-width: 0; flex: 1; }
+  .machine-side { grid-template-columns: minmax(0, 1fr); }
+  .machine-message { max-width: 94%; }
+  .machine-messages { padding: 10px; }
+  .machine-compose-actions .select { max-width: 170px; }
+  .machine-room-count { margin-left: auto; }
+  .machine-close { margin-left: 0; }
+}
