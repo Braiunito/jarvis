@@ -46,7 +46,8 @@ COPY --from=build /app/package.json ./
 # `bin/jarvis backup` falla con MODULE_NOT_FOUND y remata con un consejo que no se puede seguir.
 COPY scripts ./scripts
 
-RUN mkdir -p /var/lib/jarvis && chown -R node:node /var/lib/jarvis /app
+RUN mkdir -p /var/lib/jarvis && chown -R node:node /var/lib/jarvis /app \
+  && chmod -R a+rX /srv/jarvis-web
 USER node
 
 ENV JARVIS_STATIC_DIR=/srv/jarvis-web
