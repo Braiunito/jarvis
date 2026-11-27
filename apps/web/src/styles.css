@@ -2262,6 +2262,8 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 .chat-bubble { padding: 10px 14px; border: 1px solid var(--border-strong); border-radius: 4px 14px 14px 14px; overflow-wrap: anywhere; }
 .historical-bubble { background: var(--bg-card); color: var(--text-muted); }
 .active-bubble { border-color: color-mix(in srgb, var(--running) 70%, var(--border)); background: color-mix(in srgb, var(--running) 12%, var(--bg-card)); }
+.queue-notice p { margin: 0; }
+.queue-notice .btn { margin-top: 8px; }
 .flow-toggle, .technical summary { display: block; width: 100%; margin-top: 8px; padding: 8px 0 0; border: 0; border-top: 1px solid var(--border-strong); background: none; color: var(--text); text-align: left; font-size: 12px; font-weight: 600; cursor: pointer; }
 .chat-flow { padding: 10px; border: 1px solid var(--border); border-radius: var(--radius); }
 .current-divider { display: flex; align-items: center; gap: 12px; color: var(--running); font-size: 12px; justify-content: center; }
