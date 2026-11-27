@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type JSX } from 'react';
 import { get, post, put } from '../api/client.js';
+import { useRoute } from '../router.js';
 import { usePageMeta } from '../ui/page-meta.jsx';
 import { ACTION_ICON, Glyph, NAV_ICON, STATUS_ICON } from '../ui/icons.jsx';
 import { machineRoomInstallPrompt } from './machine-room-install.js';
@@ -14,7 +15,8 @@ type Detail = { room: Room; members: Member[]; messages: Message[]; receipts?: R
 export function MachineRoomScreen(): JSX.Element {
   usePageMeta({ title: 'Sala de máquinas' });
   const [rooms, setRooms] = useState<Room[]>([]);
-  const [selected, setSelected] = useState('');
+  const route = useRoute();
+  const selected = route.segments[0] === 'machine-room' ? route.segments[1] ?? '' : '';
   const selectedRef = useRef('');
   const messagesRef = useRef<HTMLDivElement>(null);
   const followMessages = useRef(true);
@@ -34,26 +36,27 @@ export function MachineRoomScreen(): JSX.Element {
   const [version, setVersion] = useState(0);
   const [error, setError] = useState('');
   const loadRooms = (): void => { void get<{ rooms: Room[] }>('/api/machine-room').then((r) => setRooms(r.rooms)).catch((e: Error) => setError(e.message)); };
-  const load = (id: string): void => { void get<Detail>(`/api/machine-room/${id}`).then((value) => { if (selectedRef.current === id) setDetail(value); }).catch((e: Error) => setError(e.message)); };
+  const load = (id: string): void => { void get<Detail>(`/api/machine-room/${encodeURIComponent(id)}`).then((value) => { if (selectedRef.current === id) setDetail(value); }).catch((e: Error) => setError(e.message)); };
   useEffect(() => { loadRooms(); }, []);
   useEffect(() => {
+    followMessages.current = true;
+    selectedRef.current = selected;
+    setDetail(null); setToken(''); setTokenName(''); setCopyStatus(''); setManualCopy(false);
+    setMessage(''); setRecipient(''); setError('');
     if (!selected) return;
-    load(selected);
+    void get<Detail>(`/api/machine-room/${encodeURIComponent(selected)}`).then((value) => {
+      if (selectedRef.current !== selected) return;
+      setDetail(value); setRules(value.room.rules); setContext(value.room.context); setVersion(value.room.context_version);
+    }).catch((e: Error) => { if (selectedRef.current === selected) setError(e.message); });
     const timer = window.setInterval(() => load(selected), 3000);
-    return () => window.clearInterval(timer);
+    return () => { window.clearInterval(timer); selectedRef.current = ''; };
   }, [selected]);
   useEffect(() => {
     const panel = messagesRef.current;
     if (panel && followMessages.current) panel.scrollTop = panel.scrollHeight;
   }, [selected, detail?.messages.length]);
   const select = (id: string): void => {
-    followMessages.current = true;
-    selectedRef.current = id;
-    setSelected(id); setDetail(null); setToken(''); setTokenName(''); setCopyStatus(''); setManualCopy(false);
-    void get<Detail>(`/api/machine-room/${id}`).then((value) => {
-      if (selectedRef.current !== id) return;
-      setDetail(value); setRules(value.room.rules); setContext(value.room.context); setVersion(value.room.context_version);
-    }).catch((e: Error) => setError(e.message));
+    if (id !== selected) route.navigate(id ? `/machine-room/${encodeURIComponent(id)}` : '/machine-room');
   };
   const action = (operation: Promise<unknown>): void => {
     setError(''); void operation.then(() => { load(selected); loadRooms(); }).catch((e: Error) => setError(e.message));
@@ -91,7 +94,7 @@ export function MachineRoomScreen(): JSX.Element {
       <div><span className="machine-eyebrow"><Glyph icon={NAV_ICON.sessions} size={14} /> ESPACIO COMPARTIDO</span><h2>Sala de máquinas</h2><p>Coordina agentes, comparte contexto y sigue la conversación.</p></div>
       <div className="machine-toolbar">
         <button className="btn machine-skill-button" type="button" onClick={() => { void copySkillUrl(); }}>Copiar enlace de la skill</button>
-        <select className="select" aria-label="Sala" value={selected} onChange={(e) => select(e.target.value)}><option value="">Elegir sala</option>{rooms.map((room) => <option key={room.id} value={room.id}>{new Date(room.created_at).toLocaleString()} {room.closed_at ? '· cerrada' : '· abierta'}</option>)}</select>
+        <select className="select" aria-label="Sala" value={selected} onChange={(e) => select(e.target.value)}><option value="">Elegir sala</option>{selected && !rooms.some((room) => room.id === selected) && <option value={selected}>Sala · {selected.slice(0, 8)}</option>}{rooms.map((room) => <option key={room.id} value={room.id}>{new Date(room.created_at).toLocaleString()} {room.closed_at ? '· cerrada' : '· abierta'}</option>)}</select>
         <button className="btn primary" type="button" onClick={() => { void post<{ room: Room }>('/api/machine-room').then((r) => { loadRooms(); select(r.room.id); }).catch((e: Error) => setError(e.message)); }}><Glyph icon={ACTION_ICON.new} /> Nueva sala</button>
       </div>
     </header>

@@ -16,6 +16,7 @@ const button = (label: string): HTMLButtonElement => {
   return result;
 };
 beforeEach(() => {
+  window.history.replaceState({}, '', '/machine-room');
   copy = vi.fn().mockResolvedValue(undefined);
   messages = [];
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: copy } });
@@ -35,6 +36,7 @@ async function createAccess(): Promise<void> {
   const select = host.querySelector('select[aria-label="Sala"]') as HTMLSelectElement;
   await act(async () => { select.value = 'room-a'; select.dispatchEvent(new Event('change', { bubbles: true })); });
   await settle();
+  expect(window.location.pathname).toBe('/machine-room/room-a');
   const input = host.querySelector('#machine-name') as HTMLInputElement;
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
@@ -107,4 +109,25 @@ it('shows receipt states per recipient and distinguishes contact from confirmed 
   expect(host.textContent).toContain('Ana · Pendiente de recepción');
   expect(host.textContent).toContain('Aún no se conectó');
   expect(host.textContent).toContain('Consultar no confirma que el agente esté escuchando');
+});
+
+
+it('opens a room from its URL, preserves it on remount and follows navigation', async () => {
+  window.history.replaceState({}, '', '/machine-room/room-a');
+  await act(async () => { root.render(<MachineRoomScreen />); });
+  await settle();
+  expect((host.querySelector('select[aria-label="Sala"]') as HTMLSelectElement).value).toBe('room-a');
+  expect(host.textContent).toContain('Sala abierta');
+  await act(async () => { root.unmount(); });
+  root = createRoot(host);
+  await act(async () => { root.render(<MachineRoomScreen />); });
+  await settle();
+  expect(host.textContent).toContain('Sala abierta');
+  const select = host.querySelector('select[aria-label="Sala"]') as HTMLSelectElement;
+  await act(async () => { select.value = ''; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(window.location.pathname).toBe('/machine-room');
+  expect(host.textContent).toContain('Tu espacio de coordinación');
+  await act(async () => { window.history.pushState({}, '', '/machine-room/room-a'); window.dispatchEvent(new PopStateEvent('popstate')); });
+  await settle();
+  expect(host.textContent).toContain('Sala abierta');
 });
