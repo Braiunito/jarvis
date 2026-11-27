@@ -2414,8 +2414,10 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 .machine-member-info p { overflow-wrap: anywhere; margin: 2px 0; }
 .machine-presence { color: var(--text-muted); font-size: 11px; }
 .machine-presence.online { color: var(--ok); }
-.machine-add { display: flex; gap: 6px; margin-top: 10px; }
-.machine-add input { flex: 1; width: 0; min-width: 0; }
+.machine-add { display: flex; align-items: flex-start; gap: 6px; margin-top: 10px; }
+.machine-add-fields { display: grid; gap: 6px; flex: 1; min-width: 0; }
+.machine-add input { width: 100%; min-width: 0; }
+.machine-member-role { white-space: pre-wrap; }
 .machine-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .machine-install { padding-top: 8px; }
 .machine-fold summary { cursor: pointer; font-weight: 600; color: var(--text-strong); }

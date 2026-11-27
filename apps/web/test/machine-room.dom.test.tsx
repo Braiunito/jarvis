@@ -31,7 +31,7 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
-async function createAccess(): Promise<void> {
+async function createAccess(role = ''): Promise<void> {
   await act(async () => { root.render(<MachineRoomScreen />); });
   await settle();
   const select = host.querySelector('select[aria-label="Sala"]') as HTMLSelectElement;
@@ -42,6 +42,8 @@ async function createAccess(): Promise<void> {
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
     setter?.call(input, 'Máquina A'); input.dispatchEvent(new Event('input', { bubbles: true }));
+    const roleInput = host.querySelector('#machine-role') as HTMLInputElement;
+    setter?.call(roleInput, role); roleInput.dispatchEvent(new Event('input', { bubbles: true }));
   });
   await act(async () => { button('Crear acceso').closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
   await settle();
@@ -59,13 +61,17 @@ it('copies the public skill URL and lets the user copy it manually if needed', a
 });
 
 it('copies a room-specific installation prompt and provides numbered instructions', async () => {
-  await createAccess();
+  await createAccess('Validar planos y coordinar pruebas');
   expect(host.querySelectorAll('ol li')).toHaveLength(5);
   await act(async () => { button('Copiar prompt para instalar').click(); });
   expect(copy).toHaveBeenCalledOnce();
   const prompt = copy.mock.calls[0]?.[0] as string;
   expect(prompt).toContain('room-a');
   expect(prompt).toContain('secret-room-a');
+  expect(prompt).toContain('Validar planos y coordinar pruebas');
+  expect(prompt).toContain('no modifica permisos');
+  const createCall = vi.mocked(fetch).mock.calls.find(([url, init]) => String(url).endsWith('/members') && init?.method === 'POST');
+  expect(JSON.parse(String(createCall?.[1]?.body))).toMatchObject({ name: 'Máquina A', role: 'Validar planos y coordinar pruebas' });
   expect(prompt).toContain('/room/install.txt');
   expect(prompt).toContain(`Si no tienes la skill instalada aún, usa esta URL: ${window.location.origin}/room/skill.txt`);
   expect(prompt).toContain('confirma la versión exacta');
@@ -86,6 +92,19 @@ it('offers the prompt for manual copying if the clipboard fails', async () => {
   await act(async () => { button('Copiar prompt para instalar').click(); });
   expect(host.textContent).toContain('No se pudo copiar automáticamente');
   expect((host.querySelector('textarea[aria-label="Prompt de instalación con credencial privada"]') as HTMLTextAreaElement).value).toContain('secret-room-a');
+  expect((host.querySelector('textarea[aria-label="Prompt de instalación con credencial privada"]') as HTMLTextAreaElement).value).not.toContain('Rol de trabajo asignado');
+});
+
+it('shows each participant work role in the room', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => String(input).endsWith('/room-a')
+    ? json({ room, members: [{ id: 'm1', name: 'CAD', role: 'Validar planos', status: 'idle', seen_at: null, rules: '', revoked_at: null }], messages: [] })
+    : json({ rooms: [room] })));
+  await act(async () => { root.render(<MachineRoomScreen />); });
+  await settle();
+  const select = host.querySelector('select[aria-label="Sala"]') as HTMLSelectElement;
+  await act(async () => { select.value = 'room-a'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  await settle();
+  expect(host.querySelector('.machine-member-role')?.textContent).toContain('Validar planos');
 });
 
 it('uses the same chat bubble classes for room participants and user messages', async () => {

@@ -26,10 +26,11 @@ def load_script(name, path):
 class ReceiverTests(unittest.TestCase):
     def test_injected_room_message_encourages_useful_coordination(self):
         receiver = load_script('instructions_room_receiver', 'apps/web/public/room/receiver.txt')
-        message = receiver.room_message('Otra máquina', 42, 'Aquí está el resultado', 'ejemplo')
+        message = receiver.room_message('Otra máquina', 42, 'Aquí está el resultado', 'ejemplo', 'Validar planos')
         self.assertIn('Mensaje #42', message)
         self.assertIn('coordina y responde lo necesario', message)
         self.assertIn('quién sigue', message)
+        self.assertIn('Validar planos', message)
         self.assertNotIn('No respondas si no hace falta', message)
 
     def test_linux_presence_sets_only_allowed_room_status_without_stopping_receiver(self):

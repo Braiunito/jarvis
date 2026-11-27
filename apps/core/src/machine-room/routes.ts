@@ -6,7 +6,7 @@ import type { CoreServices } from '../services.js';
 import { MACHINE_ROOM_SKILL } from './skill.js';
 
 type Room = { id: string; name: string; created_at: string; closed_at: string | null; rules: string; rules_version: number; context: string; context_version: number };
-type Member = { id: string; room_id: string; name: string; rules: string; status: string; seen_at: string | null; receiver_seen_at: string | null; receiver_provider: string | null; receiver_version: string | null; ack_version: number; revoked_at: string | null };
+type Member = { id: string; room_id: string; name: string; role: string; rules: string; status: string; seen_at: string | null; receiver_seen_at: string | null; receiver_provider: string | null; receiver_version: string | null; ack_version: number; revoked_at: string | null };
 const hash = (token: string): string => createHash('sha256').update(token).digest('hex');
 const now = (): string => new Date().toISOString();
 const fail = (message: string): never => { throw new JarvisError('BAD_REQUEST', message); };
@@ -29,14 +29,14 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
     return room;
   };
   const active = (room: Room): void => { if (room.closed_at) fail('room is closed'); };
-  const members = (id: string): Member[] => db.prepare('SELECT id, room_id, name, rules, status, seen_at, receiver_seen_at, receiver_provider, receiver_version, ack_version, revoked_at FROM machine_members WHERE room_id = ? ORDER BY name').all(id) as Member[];
+  const members = (id: string): Member[] => db.prepare('SELECT id, room_id, name, role, rules, status, seen_at, receiver_seen_at, receiver_provider, receiver_version, ack_version, revoked_at FROM machine_members WHERE room_id = ? ORDER BY name').all(id) as Member[];
   const rulesChanged = (id: string): void => { db.prepare('UPDATE machine_rooms SET rules_version = rules_version + 1 WHERE id = ?').run(id); };
   const body = (request: FastifyRequest): Record<string, unknown> => (request.body ?? {}) as Record<string, unknown>;
   const authenticate = (request: FastifyRequest): { member: Member; room: Room } => {
     if (identityOf(request).userId !== 'svc:machine-room') throw new JarvisError('UNAUTHENTICATED', 'machine credential required');
     const token = request.headers['x-jarvis-room-token'];
     if (typeof token !== 'string' || token.length > 128) throw new JarvisError('UNAUTHENTICATED', 'machine credential required');
-    const member = db.prepare('SELECT id, room_id, name, rules, status, seen_at, receiver_seen_at, receiver_provider, receiver_version, ack_version, revoked_at FROM machine_members WHERE token_hash = ?').get(hash(token)) as Member | undefined;
+    const member = db.prepare('SELECT id, room_id, name, role, rules, status, seen_at, receiver_seen_at, receiver_provider, receiver_version, ack_version, revoked_at FROM machine_members WHERE token_hash = ?').get(hash(token)) as Member | undefined;
     if (!member || member.revoked_at) throw new JarvisError('UNAUTHENTICATED', 'invalid machine credential');
     return { member, room: getRoom(member.room_id) };
   };
@@ -105,8 +105,9 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
   app.post(`${prefix}/:id/members`, async (req) => {
     const room = getRoom((req.params as { id: string }).id); active(room);
     const name = text(body(req).name, 100, true).trim();
+    const role = body(req).role == null ? '' : text(body(req).role, 500).trim();
     const id = randomUUID(); const token = randomBytes(32).toString('base64url');
-    db.prepare('INSERT INTO machine_members(id, room_id, name, token_hash) VALUES (?, ?, ?, ?)').run(id, room.id, name, hash(token));
+    db.prepare('INSERT INTO machine_members(id, room_id, name, role, token_hash) VALUES (?, ?, ?, ?, ?)').run(id, room.id, name, role, hash(token));
     event(room.id, 'member_created', id);
     return { id, token };
   });

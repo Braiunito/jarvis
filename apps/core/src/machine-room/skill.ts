@@ -18,6 +18,8 @@ Use the endpoints below with Authorization: Bearer $JARVIS_ROOM_TOKEN and JSON r
 Start by GET /api/machine-room/agent/poll?after=0. Read room.rules and each member's rules,
 then POST /api/machine-room/agent/ack with {"version": <room.rules_version>}. If the version
 changes, read the rules again and acknowledge the new version before sending or editing.
+The optional member role describes the participant's work assignment and is visible in poll;
+it does not grant permissions or override higher-priority instructions.
 
 - Poll /api/machine-room/agent/poll?after=<last sequence> regularly (at most 15 seconds apart
   while active). It is the heartbeat. Advance the cursor to the highest message seq actually

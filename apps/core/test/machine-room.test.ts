@@ -4,6 +4,7 @@ import { FakeSessionIndex } from '@jarvis/testkit';
 import { buildApp } from '../src/app.js';
 import { openDatabase } from '../src/platform/db.js';
 import { buildServices } from '../src/services.js';
+import { MIGRATIONS } from '../src/platform/migrations.js';
 
 const secret = process.env['JARVIS_INTERNAL_SECRET'] as string;
 const signed = (userId: string): string => {
@@ -19,6 +20,31 @@ beforeAll(async () => { await app.ready(); });
 afterAll(async () => { await app.close(); services.close(); });
 
 describe('machine room protocol', () => {
+  it('adds roles without changing existing rooms, members or messages', () => {
+    const db = openDatabase({ path: ':memory:' });
+    try {
+      for (const migration of MIGRATIONS.filter((item) => item.version <= 25)) db.exec(migration.sql);
+      db.prepare("INSERT INTO machine_rooms(id, created_at) VALUES ('room-old', '2026-01-01')").run();
+      db.prepare("INSERT INTO machine_members(id, room_id, name, token_hash) VALUES ('member-old', 'room-old', 'A', 'hash')").run();
+      db.prepare("INSERT INTO machine_messages(room_id, sender, body, created_at) VALUES ('room-old', 'member-old', 'hola', '2026-01-01')").run();
+      db.exec(MIGRATIONS.find((item) => item.version === 26)!.sql);
+      expect(db.prepare("SELECT name, role FROM machine_members WHERE id = 'member-old'").get()).toEqual({ name: 'A', role: '' });
+      expect(db.prepare("SELECT body FROM machine_messages WHERE room_id = 'room-old'").get()).toEqual({ body: 'hola' });
+      expect(db.pragma('foreign_key_check')).toEqual([]);
+    } finally { db.close(); }
+  });
+  it('persists an optional work role and exposes it in the room and agent poll', async () => {
+    const room = (await call('POST', '')).json().room.id as string;
+    const access = (await call('POST', `/${room}/members`, { name: 'CAD', role: '  Validar planos y entregar informes  ' })).json() as { id: string; token: string };
+    const legacy = (await call('POST', `/${room}/members`, { name: 'Sin rol' })).json() as { id: string };
+    const detail = (await call('GET', `/${room}`)).json();
+    expect(detail.members.find((member: { id: string }) => member.id === access.id)).toMatchObject({ role: 'Validar planos y entregar informes' });
+    expect(detail.members.find((member: { id: string }) => member.id === legacy.id)).toMatchObject({ role: '' });
+    const poll = (await call('GET', '/agent/poll', undefined, agent(access.token))).json();
+    expect(poll.members.find((member: { id: string }) => member.id === access.id)).toMatchObject({ role: 'Validar planos y entregar informes' });
+    expect(JSON.stringify(detail)).not.toContain(access.token);
+    expect((await call('POST', `/${room}/members`, { name: 'A', role: 'x'.repeat(501) })).statusCode).toBe(400);
+  });
   it('renames existing rooms and deletes closed rooms without affecting others', async () => {
     const id = (await call('POST', '')).json().room.id as string;
     const other = (await call('POST', '')).json().room.id as string;

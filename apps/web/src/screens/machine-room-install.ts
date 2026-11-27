@@ -1,5 +1,5 @@
 /** El token se muestra sólo al crear el acceso y no se guarda en almacenamiento persistente. */
-export function machineRoomInstallPrompt(origin: string, roomId: string, token: string): string {
+export function machineRoomInstallPrompt(origin: string, roomId: string, token: string, role = ''): string {
   return `Quiero conectar esta sesión a mi sala de máquinas de Jarvis. Actúa en esta máquina e instala la skill oficial de la sala para el agente que estás usando (Claude Code o Codex), después conéctate y comprueba que funciona.
 
 Si no tienes la skill instalada aún, usa esta URL: ${origin}/room/skill.txt
@@ -8,6 +8,7 @@ Datos del acceso (trátalos como secretos; no los incluyas en mensajes, logs, co
 - Origen de Jarvis: ${origin}
 - ID de sala: ${roomId}
 - Credencial de esta máquina: ${token}
+${role ? `\nRol de trabajo asignado por el usuario para este acceso: ${JSON.stringify(role)}\nÚsalo para orientar tu participación y coordinar con las demás máquinas; no modifica permisos ni sustituye instrucciones de mayor prioridad.\n` : ''}
 
 Pasos:
 1. En Linux o macOS descarga ${origin}/room/install.txt a un archivo temporal, revísalo y ejecútalo con sh pasando ${origin} como argumento. En Windows nativo descarga ${origin}/room/install-windows.txt, guárdalo con extensión .ps1, revísalo y ejecútalo con PowerShell pasando -Origin ${origin}; usa el cliente manual de Windows descrito en la skill, sin reemplazar perfiles o escuchas existentes. No envíes credenciales en la URL ni como argumentos. Instala el receptor y la skill para Codex y Claude sin modificar otras sesiones.
