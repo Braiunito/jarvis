@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { Run, TranscriptMessage } from '@jarvis/contracts';
-import { buildTurns, fullAnswer, oneLine, RESULT_SUMMARY_MAX, transcriptTurns } from '../src/ui/turns.js';
+import { buildTurns, fullAnswer, oneLine, parsePrompt, RESULT_SUMMARY_MAX, transcriptTurns } from '../src/ui/turns.js';
 
 const msg = (role: TranscriptMessage['role'], text: string, at: string | null, kind: TranscriptMessage['kind'] = 'text'): TranscriptMessage => ({
   role, text, at, kind, label: kind === 'text' ? null : text, provenance: 'remote-transcript',
@@ -132,5 +132,48 @@ describe('oneLine', () => {
   it('plegado se lee como frase: sin comillas de código ni negritas', () => {
     expect(oneLine('hay un `finally` que **falta**')).toBe('hay un finally que falta');
     expect(oneLine('## Resumen\nTodo bien')).toBe('Resumen Todo bien');
+  });
+});
+
+
+describe('metadatos del contexto y adjuntos', () => {
+  const attachment = `[jarvis attachments] The core staged these user-provided files on this execution host.
+Do not modify or delete them, and do not assume their display names are filesystem paths.
+They are copies: anything you change here is lost when the run ends.
+- "captura.png" (image/png, 1591595 bytes): /tmp/jarvis-attachments/abc/xyz
+
+`;
+
+  it('oculta el contexto y conserva los datos visibles del adjunto', () => {
+    expect(parsePrompt(`<environment_context><cwd>/tmp</cwd></environment_context>\n${attachment}Revisa la imagen`)).toEqual({
+      text: 'Revisa la imagen', attachments: [{ name: 'captura.png', mime: 'image/png', size: 1591595 }],
+    });
+  });
+
+  it('descarta los mensajes de entorno sin crear turnos vacíos', () => {
+    const turns = transcriptTurns([
+      msg('user', '<environment_context><cwd>/home/zeus</cwd></environment_context>', null),
+      msg('user', 'hola', null), msg('assistant', 'listo', null),
+    ]);
+    expect(turns).toHaveLength(1);
+    expect(turns[0]?.prompt).toBe('hola');
+  });
+
+  it('combina el trabajo con su mensaje del transcript y conserva el texto entero y el adjunto', () => {
+    const body = 'Vamos a cambiar la interfaz y revisar el diseño';
+    const turns = buildTurns([
+      msg('user', attachment + body, '2026-11-01T10:00:02Z'),
+      msg('assistant', 'Terminado', '2026-11-01T10:01:00Z'),
+    ], [run('r8', body, '2026-11-01T10:00:00Z')]);
+    expect(turns).toHaveLength(1);
+    expect(turns[0]?.kind).toBe('run');
+    expect(turns[0]?.prompt).toBe(body);
+    expect(turns[0]?.attachments[0]?.name).toBe('captura.png');
+  });
+
+  it('mantiene mensajes con solo adjuntos', () => {
+    const turns = transcriptTurns([msg('user', attachment, null)]);
+    expect(turns).toHaveLength(1);
+    expect(turns[0]?.attachments).toHaveLength(1);
   });
 });

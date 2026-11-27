@@ -40,7 +40,7 @@ import { openNewSession } from '../ui/new-session.jsx';
 import { usePageMeta } from '../ui/page-meta.jsx';
 import { UsageBadge } from '../ui/usage.jsx';
 import { DataRow, formatDuration } from '../ui/primitives.jsx';
-import { buildTurns, fullAnswer, oneLine, type Turn } from '../ui/turns.js';
+import { buildTurns, fullAnswer, oneLine, parsePrompt, type Turn } from '../ui/turns.js';
 import { folderName } from './explorer.jsx';
 
 
@@ -133,6 +133,7 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }): JSX.E
         workspace={workspace}
         expandAll={expandAll}
         runs={runs}
+        attachments={detail.data.attachments}
         messages={messages}
         loading={transcript.isLoading}
         error={transcript.error}
@@ -140,7 +141,6 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }): JSX.E
         onRetry={() => void transcript.refetch()}
       />
 
-      {runs.find((run) => isRunLive(run.status)) ? <LiveRunStatus run={runs.find((run) => isRunLive(run.status))!} /> : null}
       {deadSession ? (
         <Empty
           icon={ACTION_ICON.empty}
@@ -158,7 +158,7 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }): JSX.E
       ) : (
         <WorkspaceComposer key={workspaceId} workspaceId={workspaceId} draftBody={detail.data.draft.body}
           draftVersion={detail.data.draft.version} attachments={detail.data.attachments}
-          provider={workspace.ref.provider} lastModel={runs[0]?.model ?? null} />
+          provider={workspace.ref.provider} lastModel={runs[0]?.model ?? null} liveRun={runs.find((run) => isRunLive(run.status))} />
       )}
     </div>
   );
@@ -180,6 +180,23 @@ function Header({ workspace, runs, attachments, messageCount, model, details, se
   const usage = useUsage(workspace);
   const rename = useRenameWorkspace(workspace.id);
   const [editing, setEditing] = useState<string | null>(null);
+  const [scrollingDown, setScrollingDown] = useState(false);
+  useEffect(() => {
+    const bar = document.querySelector<HTMLElement>('.topbar');
+    const updateTop = () => document.documentElement.style.setProperty('--session-top', `${bar?.offsetHeight ?? 0}px`);
+    updateTop();
+    const observer = new ResizeObserver(updateTop);
+    if (bar) observer.observe(bar);
+    let lastY = window.scrollY;
+    const onScroll = () => {
+      const y = window.scrollY;
+      if (y < 40) setScrollingDown(false);
+      else if (Math.abs(y - lastY) > 3) setScrollingDown(y > lastY);
+      lastY = y;
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => { window.removeEventListener('scroll', onScroll); observer.disconnect(); document.documentElement.style.removeProperty('--session-top'); };
+  }, []);
   // El destino de los detalles es el del perfil por defecto: el del compositor se ve en el compositor.
   const target = useTarget(details ? workspace.id : null, 'safe');
 
@@ -191,7 +208,7 @@ function Header({ workspace, runs, attachments, messageCount, model, details, se
   });
 
   return (
-    <header className="ws-head">
+    <header className={`ws-head ${scrollingDown && editing === null && !details ? 'ws-head-hidden' : ''}`}>
       <div className="ws-head-main">
         {editing === null ? (
           <h2 className="ws-title">
@@ -310,7 +327,8 @@ function Header({ workspace, runs, attachments, messageCount, model, details, se
 
 // ---- el hilo --------------------------------------------------------------------
 
-function Thread({ workspace, runs, messages, loading, error, truncated, onRetry, expandAll }: {
+function Thread({ workspace, runs, attachments, messages, loading, error, truncated, onRetry, expandAll }: {
+  attachments: Attachment[];
   expandAll: number;
   workspace: Workspace;
   runs: Run[];
@@ -374,7 +392,7 @@ function Thread({ workspace, runs, messages, loading, error, truncated, onRetry,
 
       {shown.map((turn) => (
         <Boundary key={turn.key} what="este turno">
-          <TurnCard turn={turn} active={turn === last} open={isOpen(turn)} onToggle={() => toggle(turn)} />
+          <TurnCard turn={turn} attachments={attachments} active={turn === last} open={isOpen(turn)} onToggle={() => toggle(turn)} />
         </Boundary>
       ))}
 
@@ -390,13 +408,17 @@ function Thread({ workspace, runs, messages, loading, error, truncated, onRetry,
   );
 }
 
-function TurnCard({ turn, active, open, onToggle }: { turn: Turn; active: boolean; open: boolean; onToggle: () => void }): JSX.Element {
+function TurnCard({ turn, attachments, active, open, onToggle }: { turn: Turn; attachments: Attachment[]; active: boolean; open: boolean; onToggle: () => void }): JSX.Element {
   const when = turn.at ? relativeTime(turn.at) : null;
   const copyable = fullAnswer(turn);
+  const files = [...turn.attachments];
+  if (turn.kind === 'run') for (const file of attachments.filter((item) => item.claimedRunId === turn.run.id)) {
+    if (!files.some((item) => item.name === file.displayName)) files.push({ name: file.displayName, mime: file.mimeType, size: file.sizeBytes });
+  }
   return (
     <article id={`turn-${turn.key}`} className={`chat-turn ${active ? 'active' : 'historical'}`}>
       {active ? <div className="current-divider"><span>Turno actual</span></div> : null}
-      <div className="chat-user"><strong>Tú</strong>{when ? <time>{when}</time> : null}<div>{turn.prompt?.trim() || '(continúa de antes)'}</div></div>
+      <div className="chat-user"><strong>Tú</strong>{when ? <time>{when}</time> : null}{files.length ? <div className="chat-attachments">{files.map((file, index) => <span className="chat-attachment" key={`${file.name}-${index}`}><Glyph icon={ACTION_ICON.attach} size={16} /><span><strong>{file.name}</strong><small>{file.mime.startsWith('image/') ? 'Imagen' : 'Archivo'}{file.size !== null ? ` · ${formatBytes(file.size)}` : ''}</small></span></span>)}</div> : null}{turn.prompt?.trim() ? <div>{turn.prompt.trim()}</div> : files.length ? null : <div>(continúa de antes)</div>}</div>
       <div className="chat-assistant"><div className="chat-avatar" aria-hidden="true">✦</div><div className="chat-answer-column"><strong>Jarvis</strong>
         {active && turn.kind === 'run' ? <><ActiveRun run={turn.run} fallback={turn.answer} /><button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>Ver flujo del turno</button>{open ? <div className="chat-flow"><RunTurnBody run={turn.run} /></div> : null}</> : active && turn.kind === 'transcript' ? <>{turn.messages.filter((message) => message.role === 'assistant' && message.kind === 'text').map((message, index) => <div className="chat-bubble active-bubble" key={index}><Markdown source={message.text} /></div>)}<button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>Ver flujo del turno</button>{open ? <div className="chat-flow"><TranscriptTurnBody messages={turn.messages} prompt={turn.prompt} /></div> : null}</> : <>
           <div className="chat-bubble historical-bubble"><div>{turn.answer ? oneLine(turn.answer, 260) : 'Sin respuesta'}</div>
@@ -496,9 +518,10 @@ function RunTurnBody({ run }: { run: Run }): JSX.Element {
 function TranscriptTurnBody({ messages, prompt }: { messages: TranscriptMessage[]; prompt: string | null }): JSX.Element {
   // El primer mensaje es lo que se pidió, y eso ya está escrito entero en la cabecera del turno.
   const rest = prompt && messages[0]?.role === 'user' ? messages.slice(1) : messages;
+  const visible = rest.filter((message) => message.role !== 'user' || message.kind !== 'text' || parsePrompt(message.text).text);
   return (
     <div className="messages">
-      {rest.map((message, index) => {
+      {visible.map((message, index) => {
         if (message.kind !== 'text') {
           return (
             <div key={index} className="cli-line" title={message.text}>
@@ -528,7 +551,8 @@ function TranscriptTurnBody({ messages, prompt }: { messages: TranscriptMessage[
 
 // ---- el compositor --------------------------------------------------------------
 
-function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, provider, lastModel }: {
+function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, provider, lastModel, liveRun }: {
+  liveRun?: Run;
   workspaceId: string;
   draftBody: string;
   draftVersion: number;
@@ -598,6 +622,7 @@ function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, 
 
   return (
     <section className="ws-composer" aria-label="Mandar trabajo">
+      {liveRun ? <LiveRunStatus run={liveRun} /> : null}
       <Composer
         value={body}
         onChange={onChangeBody}
@@ -608,9 +633,9 @@ function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, 
         submitting={createRun.isPending}
         disabled={upload.isPending || !modelOk}
         rows={2}
-        controls={<><select className="select" aria-label="Permisos" value={profile} onChange={(event) => setProfile(event.target.value as PermissionProfile)} title={PERMISSION[profile].help}>
-          <option value="safe">Sólo lectura</option><option value="auto">Puede editar</option><option value="yolo">Sin restricciones</option>
-        </select><span className="composer-spacer" /><ModelPicker provider={provider} value={model} onChange={setModel} /></>}
+        controls={<><span className={`permission-picker permission-${profile}`}><Glyph icon={PERMISSION_ICON[profile]} size={16} /><select className="select" aria-label="Permisos" value={profile} onChange={(event) => setProfile(event.target.value as PermissionProfile)} title={PERMISSION[profile].help}>
+          <option value="safe">◉ Sólo lectura</option><option value="auto">✎ Puede editar</option><option value="yolo">⚡ Sin restricciones</option>
+        </select></span><span className="composer-spacer" /><ModelPicker provider={provider} value={model} onChange={setModel} /></>}
         uploading={upload.isPending}
         onFiles={(chosen) => {
           // De uno en uno: el core reserva cuota por fichero y así un rechazo dice cuál falló.

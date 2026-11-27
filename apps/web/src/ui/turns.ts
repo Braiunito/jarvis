@@ -20,6 +20,23 @@
  */
 import type { Run, TranscriptMessage } from '@jarvis/contracts';
 
+export type PromptAttachment = { name: string; mime: string; size: number | null };
+
+/** Separa únicamente el preámbulo de adjuntos generado por Jarvis, no el texto del usuario. */
+export function parsePrompt(input: string): { text: string; attachments: PromptAttachment[] } {
+  const attachments: PromptAttachment[] = [];
+  const withoutEnvironment = input.replace(/<environment_context>[^]*?<\/environment_context>/gi, '');
+  const text = withoutEnvironment.replace(/^\s*\[jarvis attachments\] The core staged these user-provided files on this execution host\.\r?\n(?:[^\n]*\n)*?(?=\s*\n|$)/i, (block) => {
+    for (const line of block.split('\n')) {
+      const match = line.match(/^\s*- "([^"]+)" \(([^,()]+),\s*(\d+) bytes\):/);
+      if (match) attachments.push({ name: match[1]!, mime: match[2]!, size: Number(match[3]) });
+    }
+    return '';
+  }).trim();
+  return { text, attachments };
+}
+
+
 export type Turn =
   | {
     kind: 'run';
@@ -27,6 +44,7 @@ export type Turn =
     at: string;
     prompt: string | null;
     answer: string | null;
+    attachments: PromptAttachment[];
     run: Run;
   }
   | {
@@ -35,6 +53,7 @@ export type Turn =
     at: string | null;
     prompt: string | null;
     answer: string | null;
+    attachments: PromptAttachment[];
     messages: TranscriptMessage[];
   };
 
@@ -55,15 +74,20 @@ export function transcriptTurns(messages: TranscriptMessage[]): Array<Extract<Tu
   const close = (): void => {
     if (current.length === 0) return;
     const first = current[0] as TranscriptMessage;
-    const prompt = isPrompt(first) ? first.text : null;
+    const parsed = isPrompt(first) ? parsePrompt(first.text) : { text: '', attachments: [] };
+    const prompt = parsed.text || null;
     const answer = [...current].reverse().find(isAnswer)?.text ?? null;
     const at = current.find((message) => message.at)?.at ?? null;
-    turns.push({ kind: 'transcript', key: `t${turns.length}:${at ?? ''}`, at, prompt, answer, messages: current });
+    turns.push({ kind: 'transcript', key: `t${turns.length}:${at ?? ''}`, at, prompt, answer, attachments: parsed.attachments, messages: current });
     current = [];
   };
 
   for (const message of messages) {
-    if (isPrompt(message)) close();
+    if (isPrompt(message)) {
+      const parsed = parsePrompt(message.text);
+      if (!parsed.text && parsed.attachments.length === 0) continue;
+      close();
+    }
     current.push(message);
   }
   close();
@@ -80,8 +104,8 @@ export function transcriptTurns(messages: TranscriptMessage[]): Array<Extract<Tu
  */
 function matches(turn: Extract<Turn, { kind: 'transcript' }>, run: Run): boolean {
   if (!turn.prompt || !run.promptPreview) return false;
-  const a = normalize(turn.prompt);
-  const b = normalize(run.promptPreview);
+  const a = normalize(parsePrompt(turn.prompt).text);
+  const b = normalize(parsePrompt(run.promptPreview).text);
   const probe = Math.min(80, a.length, b.length);
   if (probe < 4 || a.slice(0, probe) !== b.slice(0, probe)) return false;
   if (!turn.at) return true;
@@ -139,8 +163,8 @@ export function buildTurns(messages: TranscriptMessage[], runs: Run[]): Turn[] {
     const run = runTurns.get(index);
     const entry: Turn = run
       ? {
-        kind: 'run', key: `r${run.id}`, at: run.createdAt, prompt: run.promptPreview ?? turn.prompt,
-        answer: runAnswer(run) ?? turn.answer, run,
+        kind: 'run', key: `r${run.id}`, at: run.createdAt, prompt: turn.prompt ?? run.promptPreview,
+        answer: runAnswer(run) ?? turn.answer, attachments: turn.attachments, run,
       }
       : turn;
     result.push({ turn: entry, time, order: index });
@@ -148,7 +172,7 @@ export function buildTurns(messages: TranscriptMessage[], runs: Run[]): Turn[] {
 
   for (const run of loose) {
     result.push({
-      turn: { kind: 'run', key: `r${run.id}`, at: run.createdAt, prompt: run.promptPreview, answer: runAnswer(run), run },
+      turn: { kind: 'run', key: `r${run.id}`, at: run.createdAt, prompt: parsePrompt(run.promptPreview ?? '').text || null, answer: runAnswer(run), attachments: parsePrompt(run.promptPreview ?? '').attachments, run },
       time: Date.parse(run.createdAt),
       order: Number.MAX_SAFE_INTEGER,
     });

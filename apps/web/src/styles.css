@@ -2285,3 +2285,43 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 .live-run-status { position: sticky; bottom: 150px; z-index: 11; display: flex; align-items: center; gap: 10px; padding: 5px 10px; background: var(--bg); }
 .usage-window { display: grid; grid-template-columns: 1fr auto; gap: 5px; font-size: 13px; }
 .usage-window progress { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); }
+
+/* Sesión: cabecera contextual recuperable y controles accesibles en móvil. */
+.ws-head { position: sticky; top: var(--session-top, 65px); z-index: 19; margin: -8px -12px 0; padding: 8px 12px 14px; background: var(--bg); transition: transform .18s ease; }
+.ws-head.ws-head-hidden { transform: translateY(calc(-100% - var(--session-top, 65px))); pointer-events: none; }
+.ws-head:focus-within { transform: none; pointer-events: auto; }
+.chat-attachments { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; white-space: normal; }
+.chat-attachment { display: inline-flex; gap: 8px; align-items: center; min-width: 0; max-width: 100%; padding: 8px; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--bg-card); }
+.chat-attachment > span { min-width: 0; display: grid; gap: 2px; }
+.chat-attachment strong { color: var(--text); overflow-wrap: anywhere; font-size: 12px; }
+.chat-attachment small { color: var(--text-muted); }
+.permission-picker { display: inline-flex; align-items: center; gap: 5px; padding-left: 8px; border: 1px solid currentColor; border-radius: var(--radius); }
+.permission-picker .select { border: 0; background-color: transparent; color: inherit; max-width: 155px; }
+.permission-picker option { color: var(--text); background: var(--bg-card); }
+.permission-safe { color: var(--ok); }
+.permission-auto { color: var(--warn); }
+.permission-yolo { color: var(--danger); }
+.live-run-status { position: static; padding: 0 0 6px; }
+@media (max-width: 1024px) {
+  .rail:has(.rail-details) { display: flex; align-items: stretch; gap: 2px; }
+  .rail:has(.rail-details) .nav { flex: 1; min-width: 0; }
+  .rail-details { flex: 0 0 20%; max-width: 80px; flex-direction: column; gap: 3px; border: 0; padding: 0 2px; font-size: 10.5px; }
+  .shell.collapsed .rail-details span { display: inline; }
+  .workspace-page { padding-bottom: 8px; }
+  .ws-composer { bottom: calc(64px + env(safe-area-inset-bottom)); }
+  .workarea { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+  .ws-details { z-index: 50; }
+}
+@media (max-width: 650px) {
+  .ws-composer { padding: 8px; }
+  .ws-composer .composer-bar { padding: 8px; }
+  .ws-composer .composer-controls { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; }
+  .ws-composer .composer-controls .permission-picker { min-width: 0; }
+  .ws-composer .composer-controls .permission-picker .select { width: 100%; min-width: 0; }
+  .ws-composer .composer-controls .model-picker { grid-column: 2; grid-row: 2; margin: 0; min-width: 0; }
+  .ws-composer .composer-controls .model-picker .select { width: 100%; min-width: 0; }
+  .ws-composer .composer-send { grid-column: 3; grid-row: 2; }
+  .ws-composer .permission-help { line-height: 1.3; }
+  .ws-head { margin: -6px -8px 0; padding: 6px 8px 10px; }
+}
+@media (prefers-reduced-motion: reduce) { .ws-head { transition: none; } }
