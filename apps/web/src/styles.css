@@ -2235,7 +2235,6 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 .machine-toolbar, .machine-members { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; }
 .machine-card { border: 1px solid var(--border, #444); border-radius: 8px; padding: .75rem; min-width: 12rem; }
 .machine-messages { max-height: 25rem; overflow-y: auto; border: 1px solid var(--border, #444); padding: .75rem; }
-.machine-messages article { border-bottom: 1px solid var(--border, #444); padding: .5rem 0; }
 .machine-messages p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .machine-room textarea { display: block; width: 100%; min-height: 6rem; margin: .5rem 0; }
 .machine-room code { overflow-wrap: anywhere; user-select: all; }
@@ -2376,13 +2375,12 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 .machine-chat > .machine-section-head { padding: 13px 15px; border-bottom: 1px solid var(--border); }
 .machine-counter { color: var(--text-muted); border: 1px solid var(--border-strong); padding: 2px 8px; border-radius: 999px; font-size: 11px; }
 .machine-messages { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; min-height: 320px; max-height: 55vh; overflow-y: auto; padding: 16px; border: 0; background: var(--bg-sunken); }
-.machine-message { max-width: 85%; min-width: min(220px, 100%); padding: 9px 11px; border: 1px solid var(--border-strong); border-radius: 4px 12px 12px 12px; background: var(--bg-card); }
-.machine-messages article.machine-message { border-bottom: 1px solid var(--border-strong); }
-.machine-message.mine { align-self: flex-end; background: color-mix(in srgb, var(--accent) 13%, var(--bg-card)); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); border-radius: 12px 12px 4px 12px; }
+.machine-message { max-width: 85%; min-width: min(220px, 100%); }
+.machine-message.mine { align-self: flex-end; }
 .machine-message-meta { display: flex; flex-wrap: wrap; gap: 5px 8px; align-items: center; font-size: 11px; color: var(--text-muted); }
 .machine-message-meta strong { color: var(--running); font-size: 12px; }
 .machine-message.mine .machine-message-meta strong { color: var(--accent); }
-.machine-message-meta time { margin-left: auto; font-size: 10px; }
+.machine-message-meta time { float: none; margin-left: auto; font-size: 10px; }
 .machine-messages .machine-message p { margin: 5px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .machine-chat-empty, .machine-empty { display: grid; place-items: center; align-content: center; text-align: center; gap: 6px; color: var(--text-muted); }
 .machine-chat-empty { flex: 1; align-self: center; }

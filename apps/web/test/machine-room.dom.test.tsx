@@ -7,6 +7,7 @@ const room = { id: 'room-a', created_at: '2026-01-01T00:00:00Z', closed_at: null
 let host: HTMLDivElement;
 let root: Root;
 let copy: ReturnType<typeof vi.fn>;
+let messages: Array<{ seq: number; sender: string; recipient: null; body: string; created_at: string }>;
 const json = (value: unknown): Response => new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } });
 const settle = async (): Promise<void> => { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); }); };
 const button = (label: string): HTMLButtonElement => {
@@ -16,11 +17,12 @@ const button = (label: string): HTMLButtonElement => {
 };
 beforeEach(() => {
   copy = vi.fn().mockResolvedValue(undefined);
+  messages = [];
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: copy } });
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith('/members') && init?.method === 'POST') return json({ id: 'member-a', token: 'secret-room-a' });
-    if (url.endsWith('/room-a')) return json({ room, members: [], messages: [] });
+    if (url.endsWith('/room-a')) return json({ room, members: [], messages });
     return json({ rooms: [room] });
   }));
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
@@ -87,4 +89,19 @@ it('copies a room-specific listening instruction without creating a new credenti
   expect(prompt).toContain('no respondas a tus propios mensajes');
   expect(prompt).not.toContain('secret-room-a');
   expect(host.textContent).toContain('Pégala en cada sesión');
+});
+
+
+it('uses the same chat bubble classes for room participants and user messages', async () => {
+  messages = [
+    { seq: 1, sender: 'user', recipient: null, body: 'Hola', created_at: '2026-01-01T00:00:00Z' },
+    { seq: 2, sender: 'agent', recipient: null, body: 'Hola también', created_at: '2026-01-01T00:00:01Z' },
+  ];
+  await act(async () => { root.render(<MachineRoomScreen />); });
+  await settle();
+  const select = host.querySelector('select[aria-label="Sala"]') as HTMLSelectElement;
+  await act(async () => { select.value = 'room-a'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  await settle();
+  expect(host.querySelector('.machine-message.chat-user')?.textContent).toContain('Hola');
+  expect(host.querySelector('.machine-message.chat-bubble.historical-bubble')?.textContent).toContain('Hola también');
 });
