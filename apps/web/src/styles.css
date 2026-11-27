@@ -2418,7 +2418,10 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 .machine-room .machine-panel textarea { min-height: 80px; }
 .machine-fold ol { padding-left: 20px; color: var(--text-muted); font-size: 12px; }
 .machine-fold li + li { margin-top: 5px; }
-.machine-secondary-action { justify-self: center; }
+.machine-skill-button { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--bg-card)); font-weight: 600; }
+.machine-skill-feedback:has(p:empty):not(:has(label)) { display: none; }
+.machine-skill-feedback p { margin: 0; color: var(--text-muted); font-size: 12px; }
+.machine-skill-feedback label { display: grid; gap: 5px; max-width: 600px; margin-top: 6px; }
 @media (max-width: 900px) {
   .machine-layout { grid-template-columns: minmax(0, 1fr); }
   .machine-side { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -2427,7 +2430,8 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 @media (max-width: 600px) {
   .machine-header { align-items: stretch; }
   .machine-header > div, .machine-toolbar { width: 100%; }
-  .machine-toolbar .select { min-width: 0; flex: 1; }
+  .machine-toolbar .select { min-width: 140px; flex: 1; }
+  .machine-skill-button { width: 100%; }
   .machine-side { grid-template-columns: minmax(0, 1fr); }
   .machine-message { max-width: 94%; }
   .machine-messages { padding: 10px; }

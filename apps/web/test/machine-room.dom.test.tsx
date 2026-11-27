@@ -35,7 +35,7 @@ async function createAccess(): Promise<void> {
   const select = host.querySelector('select[aria-label="Sala"]') as HTMLSelectElement;
   await act(async () => { select.value = 'room-a'; select.dispatchEvent(new Event('change', { bubbles: true })); });
   await settle();
-  const input = host.querySelector('input') as HTMLInputElement;
+  const input = host.querySelector('#machine-name') as HTMLInputElement;
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
     setter?.call(input, 'Máquina A'); input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -65,6 +65,10 @@ it('copies a room-specific installation prompt and provides numbered instruction
   expect(prompt).toContain('secret-room-a');
   expect(prompt).toContain('/room/install.txt');
   expect(prompt).toContain('confirma la versión exacta');
+  expect(prompt).toContain('Mantén el receptor activo');
+  expect(prompt).toContain('No respondas a tus propios mensajes');
+  expect(host.textContent).not.toContain('Escucha de agentes');
+  expect(button('Copiar enlace de la skill')).toBeTruthy();
   expect(host.textContent).toContain('Prompt copiado');
 });
 
@@ -75,22 +79,6 @@ it('offers the prompt for manual copying if the clipboard fails', async () => {
   expect(host.textContent).toContain('No se pudo copiar automáticamente');
   expect((host.querySelector('textarea[aria-label="Prompt de instalación con credencial privada"]') as HTMLTextAreaElement).value).toContain('secret-room-a');
 });
-
-it('copies a room-specific listening instruction without creating a new credential', async () => {
-  await act(async () => { root.render(<MachineRoomScreen />); });
-  await settle();
-  const select = host.querySelector('select[aria-label="Sala"]') as HTMLSelectElement;
-  await act(async () => { select.value = 'room-a'; select.dispatchEvent(new Event('change', { bubbles: true })); });
-  await settle();
-  await act(async () => { button('Copiar instrucción de escucha').click(); });
-  const prompt = copy.mock.calls[0]?.[0] as string;
-  expect(prompt).toContain('room-a');
-  expect(prompt).toContain('/api/machine-room/agent/poll');
-  expect(prompt).toContain('no respondas a tus propios mensajes');
-  expect(prompt).not.toContain('secret-room-a');
-  expect(host.textContent).toContain('Pégala en cada sesión');
-});
-
 
 it('uses the same chat bubble classes for room participants and user messages', async () => {
   messages = [
