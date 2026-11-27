@@ -1,7 +1,7 @@
 import { useState, type JSX } from 'react';
 
 export function CanvasPreview({ html }: { html: string }): JSX.Element {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   const [editing, setEditing] = useState(false);
   const [source, setSource] = useState(html);
   const [rendered, setRendered] = useState(html);
