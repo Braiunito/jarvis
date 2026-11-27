@@ -22,7 +22,7 @@ import { IDENTITY_HEADER, REQUEST_ID_HEADER, signIdentity } from './lib/identity
 const HOP_BY_HOP = new Set([
   'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
   'te', 'trailer', 'transfer-encoding', 'upgrade', 'authorization',
-  IDENTITY_HEADER, 'x-jarvis-client-ip',
+  IDENTITY_HEADER, 'x-jarvis-client-ip', 'x-jarvis-room-token',
 ]);
 
 /**
@@ -77,19 +77,21 @@ const wasTimeout = (error: Error): boolean =>
 export function proxyToCore(
   req: IncomingMessage,
   res: ServerResponse,
-  { path, user, requestId, clientIp = '' }: { path: string; user: ProxyUser; requestId: string; clientIp?: string },
+  { path, user, requestId, clientIp = '', roomToken }: { path: string; user: ProxyUser; requestId: string; clientIp?: string; roomToken?: string },
 ): void {
   const target = new URL(config.coreUrl);
   const query = req.url?.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
   const requester = target.protocol === 'https:' ? httpsRequest : httpRequest;
 
+  const headers = buildHeaders(req, target, user, requestId, clientIp);
+  if (roomToken) headers['x-jarvis-room-token'] = roomToken;
   const upstream = requester({
     protocol: target.protocol,
     hostname: target.hostname,
     port: target.port || (target.protocol === 'https:' ? 443 : 80),
     method: req.method,
     path: `${path}${query}`,
-    headers: buildHeaders(req, target, user, requestId, clientIp),
+    headers,
   }, (upstreamRes) => {
     clearTimeout(headerTimer);
     const outHeaders: Record<string, string | string[]> = {};

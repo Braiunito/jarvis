@@ -1,0 +1,143 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { JarvisError } from '@jarvis/contracts';
+import { identityOf } from '../app.js';
+import type { CoreServices } from '../services.js';
+import { MACHINE_ROOM_SKILL } from './skill.js';
+
+type Room = { id: string; created_at: string; closed_at: string | null; rules: string; rules_version: number; context: string; context_version: number };
+type Member = { id: string; room_id: string; name: string; rules: string; status: string; seen_at: string | null; ack_version: number; revoked_at: string | null };
+const hash = (token: string): string => createHash('sha256').update(token).digest('hex');
+const now = (): string => new Date().toISOString();
+const fail = (message: string): never => { throw new JarvisError('BAD_REQUEST', message); };
+const text = (value: unknown, max: number, required = false): string => {
+  if (typeof value !== 'string' || value.length > max || (required && !value.trim())) return fail(`text must be ${required ? 'nonempty and ' : ''}at most ${max} characters`);
+  return value;
+};
+
+export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreServices): void {
+  const db = services.db;
+  const prefix = '/api/machine-room';
+  const sent = new Map<string, number[]>();
+  const getRoom = (id: string): Room => {
+    const room = db.prepare('SELECT * FROM machine_rooms WHERE id = ?').get(id) as Room | undefined;
+    if (!room) throw new JarvisError('NOT_FOUND', 'room not found');
+    return room;
+  };
+  const active = (room: Room): void => { if (room.closed_at) fail('room is closed'); };
+  const members = (id: string): Member[] => db.prepare('SELECT id, room_id, name, rules, status, seen_at, ack_version, revoked_at FROM machine_members WHERE room_id = ? ORDER BY name').all(id) as Member[];
+  const rulesChanged = (id: string): void => { db.prepare('UPDATE machine_rooms SET rules_version = rules_version + 1 WHERE id = ?').run(id); };
+  const body = (request: FastifyRequest): Record<string, unknown> => (request.body ?? {}) as Record<string, unknown>;
+  const authenticate = (request: FastifyRequest): { member: Member; room: Room } => {
+    if (identityOf(request).userId !== 'svc:machine-room') throw new JarvisError('UNAUTHENTICATED', 'machine credential required');
+    const token = request.headers['x-jarvis-room-token'];
+    if (typeof token !== 'string' || token.length > 128) throw new JarvisError('UNAUTHENTICATED', 'machine credential required');
+    const member = db.prepare('SELECT id, room_id, name, rules, status, seen_at, ack_version, revoked_at FROM machine_members WHERE token_hash = ?').get(hash(token)) as Member | undefined;
+    if (!member || member.revoked_at) throw new JarvisError('UNAUTHENTICATED', 'invalid machine credential');
+    return { member, room: getRoom(member.room_id) };
+  };
+  const acknowledged = (member: Member, room: Room): void => {
+    active(room);
+    if (member.ack_version !== room.rules_version) fail('read and acknowledge the current rules first');
+  };
+  const messages = (room: string, after: number, member?: string): unknown[] => db.prepare(`SELECT seq, sender, recipient, body, created_at FROM machine_messages WHERE room_id = ? AND seq > ? ${member ? 'AND (recipient IS NULL OR recipient = ? OR sender = ?)' : ''} ORDER BY seq LIMIT 200`).all(...(member ? [room, after, member, member] : [room, after]));
+  const send = (room: Room, sender: string, data: Record<string, unknown>): void => {
+    active(room);
+    const time = Date.now();
+    const recent = (sent.get(sender) ?? []).filter((at) => at > time - 60_000);
+    if (recent.length >= 30) throw new JarvisError('RATE_LIMITED', 'too many messages; try again later');
+    sent.set(sender, [...recent, time]);
+    const content = text(data.body, 16000, true);
+    const recipient = data.recipient == null || data.recipient === '' ? null : text(data.recipient, 100, true);
+    if (recipient && !members(room.id).some((m) => m.id === recipient && !m.revoked_at)) fail('unknown recipient');
+    db.prepare('INSERT INTO machine_messages(room_id, sender, recipient, body, created_at) VALUES (?, ?, ?, ?, ?)').run(room.id, sender, recipient, content, now());
+    db.prepare('DELETE FROM machine_messages WHERE room_id = ? AND seq NOT IN (SELECT seq FROM machine_messages WHERE room_id = ? ORDER BY seq DESC LIMIT 5000)').run(room.id, room.id);
+    services.alerts.notify({ title: 'Sala de máquinas: mensaje nuevo', body: sender === 'user' ? 'Enviaste un mensaje' : 'Una máquina envió un mensaje', importance: 'normal', link: '/machine-room', origin: { kind: 'jarvis', host: 'jarvis', app: 'sala' } });
+  };
+  const setContext = (room: Room, data: Record<string, unknown>): void => {
+    active(room);
+    const context = text(data.context, 32000);
+    if (!Number.isInteger(data.version)) fail('context version is required');
+    const result = db.prepare('UPDATE machine_rooms SET context = ?, context_version = context_version + 1 WHERE id = ? AND context_version = ?').run(context, room.id, data.version);
+    if (!result.changes) throw new JarvisError('CONFLICT', 'context changed; reload before saving');
+  };
+  app.get(`${prefix}/skill`, async (_req, reply) => reply.type('text/markdown; charset=utf-8').header('content-disposition', 'attachment; filename=SKILL.md').send(MACHINE_ROOM_SKILL));
+  app.get(prefix, async () => ({ rooms: db.prepare('SELECT * FROM machine_rooms ORDER BY created_at DESC LIMIT 50').all() }));
+  app.post(prefix, async () => {
+    const id = randomUUID();
+    db.prepare('INSERT INTO machine_rooms(id, created_at, rules) SELECT ?, ?, rules FROM machine_room_settings WHERE id = 1').run(id, now());
+    return { room: getRoom(id) };
+  });
+  app.get(`${prefix}/:id`, async (req) => {
+    const room = getRoom((req.params as { id: string }).id);
+    const latest = db.prepare('SELECT seq, sender, recipient, body, created_at FROM machine_messages WHERE room_id = ? ORDER BY seq DESC LIMIT 200').all(room.id).reverse();
+    return { room, members: members(room.id), messages: latest };
+  });
+  app.post(`${prefix}/:id/members`, async (req) => {
+    const room = getRoom((req.params as { id: string }).id); active(room);
+    const name = text(body(req).name, 100, true).trim();
+    const id = randomUUID(); const token = randomBytes(32).toString('base64url');
+    db.prepare('INSERT INTO machine_members(id, room_id, name, token_hash) VALUES (?, ?, ?, ?)').run(id, room.id, name, hash(token));
+    return { id, token };
+  });
+  app.post(`${prefix}/:id/revoke`, async (req) => {
+    const room = getRoom((req.params as { id: string }).id); active(room);
+    const id = text(body(req).id, 100, true);
+    db.prepare('UPDATE machine_members SET revoked_at = ? WHERE id = ? AND room_id = ?').run(now(), id, room.id);
+    return { ok: true };
+  });
+  app.put(`${prefix}/:id/rules`, async (req) => {
+    const room = getRoom((req.params as { id: string }).id); active(room);
+    const rules = text(body(req).rules, 16000);
+    db.transaction(() => {
+      db.prepare('UPDATE machine_room_settings SET rules = ? WHERE id = 1').run(rules);
+      db.prepare('UPDATE machine_rooms SET rules = ?, rules_version = rules_version + 1 WHERE closed_at IS NULL').run(rules);
+    })();
+    return { ok: true };
+  });
+  app.put(`${prefix}/:id/context`, async (req) => { const room = getRoom((req.params as { id: string }).id); setContext(room, body(req)); return { ok: true }; });
+  app.post(`${prefix}/:id/messages`, async (req) => { const room = getRoom((req.params as { id: string }).id); send(room, 'user', body(req)); return { ok: true }; });
+  app.post(`${prefix}/:id/close`, async (req) => {
+    const room = getRoom((req.params as { id: string }).id); active(room);
+    db.prepare("UPDATE machine_rooms SET closed_at = ?, context = '', context_version = context_version + 1 WHERE id = ?").run(now(), room.id);
+    services.alerts.notify({ title: 'Sala de máquinas cerrada', body: 'La sala fue desconectada manualmente', importance: 'normal', link: '/machine-room', origin: { kind: 'jarvis', host: 'jarvis', app: 'sala' } });
+    return { ok: true };
+  });
+  app.get(`${prefix}/agent/skill`, async (req, reply) => {
+    const { room } = authenticate(req);
+    active(room);
+    return reply.type('text/markdown; charset=utf-8').header('cache-control', 'no-store').send(MACHINE_ROOM_SKILL);
+  });
+  app.get(`${prefix}/agent/poll`, async (req) => {
+    const { member, room } = authenticate(req);
+    if (room.closed_at) {
+      if (Date.now() - Date.parse(room.closed_at) > 24 * 60 * 60 * 1000) throw new JarvisError('UNAUTHENTICATED', 'room credential expired');
+      return { closed: true, reason: 'La sala fue desconectada manualmente' };
+    }
+    db.prepare('UPDATE machine_members SET seen_at = ? WHERE id = ?').run(now(), member.id);
+    const input = Number((req.query as { after?: string }).after ?? 0);
+    const after = Number.isSafeInteger(input) && input >= 0 ? input : 0;
+    return { closed: false, memberId: member.id, room, members: members(room.id), messages: messages(room.id, after, member.id) };
+  });
+  app.post(`${prefix}/agent/ack`, async (req) => {
+    const { member, room } = authenticate(req); active(room);
+    if (body(req).version !== room.rules_version) fail('rules changed; poll again');
+    db.prepare('UPDATE machine_members SET ack_version = ?, seen_at = ? WHERE id = ?').run(room.rules_version, now(), member.id);
+    return { ok: true };
+  });
+  app.post(`${prefix}/agent/status`, async (req) => {
+    const { member, room } = authenticate(req); acknowledged(member, room);
+    const status = body(req).status;
+    if (status !== 'idle' && status !== 'working') fail('status must be idle or working');
+    db.prepare('UPDATE machine_members SET status = ?, seen_at = ? WHERE id = ?').run(status, now(), member.id);
+    return { ok: true };
+  });
+  app.post(`${prefix}/agent/messages`, async (req) => { const { member, room } = authenticate(req); acknowledged(member, room); send(room, member.id, body(req)); return { ok: true }; });
+  app.put(`${prefix}/agent/context`, async (req) => { const { member, room } = authenticate(req); acknowledged(member, room); setContext(room, body(req)); return { ok: true }; });
+  app.put(`${prefix}/agent/rules`, async (req) => {
+    const { member, room } = authenticate(req); acknowledged(member, room);
+    db.prepare('UPDATE machine_members SET rules = ? WHERE id = ?').run(text(body(req).rules, 16000), member.id);
+    rulesChanged(room.id);
+    return { ok: true };
+  });
+}

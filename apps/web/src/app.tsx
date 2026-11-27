@@ -34,6 +34,7 @@ import { RunCenterScreen } from './screens/runs.jsx';
 import { HealthScreen } from './screens/health.jsx';
 import { TerminalScreen } from './screens/terminal.jsx';
 import { AlertsScreen } from './screens/alerts.jsx';
+import { MachineRoomScreen } from './screens/machine-room.jsx';
 
 interface Me {
   authenticated: boolean;
@@ -109,6 +110,7 @@ function Rail({ working, attention, terminals }: {
             <span className="count" title={`${working} en marcha`}>{working}</span>
           ) : null}
         </Link>
+        <Link to="/machine-room" aria-current={current('/machine-room')}><Glyph icon={NAV_ICON.sessions} size={17} /><span>Sala</span></Link>
         <Link to="/terminal" aria-current={current('/terminal')}>
           <Glyph icon={NAV_ICON.terminal} size={17} />
           <span>Terminal</span>
@@ -290,6 +292,7 @@ function Shell({ me, onLogout }: { me: Me; onLogout: () => void }): JSX.Element 
       if (section === 'terminal') return <TerminalScreen query={route.query} />;
       if (section === 'health') return <HealthScreen />;
       if (section === 'alerts') return <AlertsScreen />;
+      if (section === 'machine-room') return <MachineRoomScreen />;
       // `/sessions` sigue valiendo: hay enlaces viejos guardados que apuntan ahí.
       return <SessionsScreen />;
     })();

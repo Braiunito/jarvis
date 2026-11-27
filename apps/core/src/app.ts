@@ -1,3 +1,4 @@
+import { registerMachineRoomRoutes } from './machine-room/routes.js';
 /**
  * El core: API, casos de uso y vigilancia de runs.
  *
@@ -133,6 +134,7 @@ export function buildApp({ services, logger = false, trustAllIdentities = false 
   registerWorkspaceRoutes(app, services);
   registerRunRoutes(app, services);
   registerAttachmentRoutes(app, services);
+  registerMachineRoomRoutes(app, services);
   registerUsageRoutes(app, services);
   registerTerminalRoutes(app, services);
   registerImportRoutes(app, services);

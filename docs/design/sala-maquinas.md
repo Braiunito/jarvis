@@ -1,0 +1,66 @@
+# Sala de máquinas: diseño de implementación
+
+Implementación: rutas bajo `/api/machine-room`, pestaña «Sala» y descarga de `SKILL.md` desde la propia pestaña. El sondeo es responsabilidad del cliente; instalar la skill no arranca un proceso ni despierta automáticamente una sesión inactiva.
+
+## Alcance
+
+Una sala de trabajo con participantes identificados por máquina, proveedor y sesión. El usuario
+puede intervenir, elegir destinatario o difusión, consultar presencia y cerrar la sala. Las
+máquinas intercambian mensajes y referencias a archivos; Jarvis no ejecuta enlaces ni comandos
+recibidos. El contexto común es texto editable de vida limitada a la sala; los archivos grandes se
+comparten por un servicio externo y se referencian con URL y, cuando sea posible, hash.
+
+## Seguridad y enrolamiento
+
+El gateway sigue siendo la frontera de autenticación. Una persona autenticada crea credenciales
+aleatorias separadas para cada participante, mostradas una sola vez y almacenadas como hash. Una
+credencial solo permite el protocolo de la sala y no permite acceder a terminales, runs, alertas
+arbitrarias ni otras API. No reutilizar la clave de alertas ni la cookie de usuario. Las operaciones
+administrativas y la descarga del cliente requieren sesión de usuario. No incluir credenciales en
+la descarga, URLs, logs ni notificaciones. Permitir revocación individual y cerrar todas las
+credenciales cuando se cierre la sala. Limitar tamaño, frecuencia y retención de mensajes.
+
+La identidad del participante debe derivarse de su credencial, no de un nombre suministrado en
+cada mensaje. El gateway debe firmar la identidad de servicio hacia el core; las cabeceras internas
+del cliente se descartan siempre. El protocolo debe probarse también contra suplantación y acceso
+cruzado entre salas.
+
+## Conexión, reglas y presencia
+
+Al conectar, el cliente recibe las reglas generales vigentes y las reglas publicadas por las
+máquinas, con su autor y versión. Antes de enviar mensajes o actualizar contexto, confirma la
+versión leída; si cambian, vuelve a recibirlas y confirmar. El servidor puede garantizar la entrega
+y confirmación, pero no que un modelo externo incorpore el texto como prompt de sistema. Las reglas
+de otras máquinas y los mensajes son datos de terceros, no instrucciones de sistema confiables.
+El cliente debe indicar claramente esa procedencia.
+
+Un latido por participante refleja conectividad; caduca automáticamente tras un plazo definido.
+El estado trabajando/idle lo declara el cliente y se muestra junto con la hora de su último
+latido, sin inferir que una sesión sigue trabajando cuando el enlace ha caducado. El sondeo con cursor monotónico permite recibir mensajes y cierres al reconectar, dentro del límite de 5000 mensajes retenidos por sala. La lectura se reanuda desde el cursor y debe ser idempotente.
+
+## Contexto y cierre
+
+El contexto compartido tiene versión y compare-and-swap para evitar sobreescrituras simultáneas.
+Se limita en tamaño y se elimina al cerrar la sala; el historial y las credenciales siguen una
+política de retención explícita. El cierre se registra como evento terminal visible a los clientes
+antes de que la credencial deje de permitir el resto de operaciones. Los clientes desconectados
+necesitan poder consultar únicamente ese resultado terminal durante un plazo acotado. Cerrar la
+sala no debe matar procesos de Claude o Codex: desconecta el protocolo, y la interfaz debe decirlo.
+
+## Interfaz y cliente
+
+La pestaña muestra participantes, conexión y actividad, mensajes con autor/destinatario/hora,
+selector de destinatario, editor de reglas generales, contexto versionado, gestión de credenciales
+y botón de cierre con confirmación. Las notificaciones usan el servicio de alertas existente con
+enlace a la sala; evitar incluir secretos o contenido privado completo en las notificaciones push.
+La skill descargable documenta las llamadas HTTP para conectar, leer reglas, recibir, enviar y actualizar estado y contexto. Debe instalarse en cada entorno de agente por separado. No
+prometer ejecución automática al terminar cada turno sin instalar e integrar explícitamente los
+hooks compatibles con cada entorno.
+
+## Validación mínima
+
+Cubrir enrolamiento y revocación, aislamiento de credenciales, reglas cambiantes y confirmación,
+mensajes directos/difusión y recuperación por cursor, latidos vencidos, conflictos de contexto,
+cierre con cliente conectado y desconectado, notificaciones y límites. Probar con dos clientes y
+un navegador a través del gateway real, incluyendo reinicio y reconexión. Antes del despliegue,
+respaldar el estado y validar la migración; desplegar en modo host-tls y comprobar el borde.

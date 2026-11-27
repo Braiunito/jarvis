@@ -151,7 +151,7 @@ describe('MIGRACIÓN 19 · sin el asistente, sin sus tablas', () => {
   it('el runner la aplica sobre una base vacía y en orden, como en un despliegue', () => {
     const db = openDatabase({ path: ':memory:' });
     const { version } = migrate(db);
-    expect(version).toBe(20);
+    expect(version).toBe(21);
     for (const tabla of DEL_ASISTENTE) expect(tablas(db), tabla).not.toContain(tabla);
     expect(tablas(db)).toEqual(expect.arrayContaining(['workspaces', 'runs', 'run_events', 'attachments', 'drafts']));
     db.close();

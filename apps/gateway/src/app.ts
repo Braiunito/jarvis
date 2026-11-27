@@ -97,6 +97,15 @@ export function buildGateway(options: { logger?: boolean } = {}): FastifyInstanc
      * equivocada «funcionaría» en casa y fallaría en cuanto el script saliera de ella.
      */
     const token = bearerToken(req.headers.authorization);
+    // La skill sólo contiene instrucciones genéricas y debe poder descargarse desde otra máquina.
+    if (req.method === 'GET' && pathname === '/api/machine-room/skill') {
+      proxyToCore(req, res, { path: pathname, user: { userId: 'svc:room-skill', username: 'room-skill' }, requestId, clientIp: ip });
+      return;
+    }
+    if (token !== null && pathname.startsWith('/api/machine-room/agent/')) {
+      proxyToCore(req, res, { path: pathname, user: { userId: 'svc:machine-room', username: 'machine-room' }, requestId, clientIp: ip, roomToken: token });
+      return;
+    }
     if (token !== null && pathname === ALERTS_PATH) {
       if (req.method !== 'POST') {
         fail(403, 'FORBIDDEN', 'the alerts key can only create alerts (POST /api/alerts)');

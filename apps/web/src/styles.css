@@ -2230,3 +2230,12 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
   .push-head { flex-wrap: wrap; }
   .push-head .btn { flex: 1 1 100%; justify-content: center; }
 }
+
+.machine-room section { margin-top: 1.5rem; }
+.machine-toolbar, .machine-members { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; }
+.machine-card { border: 1px solid var(--border, #444); border-radius: 8px; padding: .75rem; min-width: 12rem; }
+.machine-messages { max-height: 25rem; overflow-y: auto; border: 1px solid var(--border, #444); padding: .75rem; }
+.machine-messages article { border-bottom: 1px solid var(--border, #444); padding: .5rem 0; }
+.machine-messages p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.machine-room textarea { display: block; width: 100%; min-height: 6rem; margin: .5rem 0; }
+.machine-room code { overflow-wrap: anywhere; user-select: all; }

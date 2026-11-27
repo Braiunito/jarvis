@@ -750,4 +750,16 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 21,
+    name: 'machine_room',
+    sql: `
+      CREATE TABLE machine_rooms (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, closed_at TEXT, rules TEXT NOT NULL DEFAULT '', rules_version INTEGER NOT NULL DEFAULT 1, context TEXT NOT NULL DEFAULT '', context_version INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE machine_room_settings (id INTEGER PRIMARY KEY CHECK (id = 1), rules TEXT NOT NULL DEFAULT '');
+      INSERT INTO machine_room_settings(id, rules) VALUES (1, '');
+      CREATE TABLE machine_members (id TEXT PRIMARY KEY, room_id TEXT NOT NULL REFERENCES machine_rooms(id), name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, rules TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'idle', seen_at TEXT, ack_version INTEGER NOT NULL DEFAULT 0, revoked_at TEXT);
+      CREATE TABLE machine_messages (seq INTEGER PRIMARY KEY AUTOINCREMENT, room_id TEXT NOT NULL REFERENCES machine_rooms(id), sender TEXT NOT NULL, recipient TEXT, body TEXT NOT NULL, created_at TEXT NOT NULL);
+      CREATE INDEX machine_messages_room ON machine_messages(room_id, seq);
+    `,
+  },
 ];
