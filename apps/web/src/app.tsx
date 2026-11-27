@@ -124,6 +124,7 @@ function Rail({ working, attention, terminals }: {
         </Link>
       </nav>
 
+      {route.path.startsWith('/w/') ? <button type="button" className="rail-details" onClick={() => window.dispatchEvent(new Event('jarvis:session-details'))}><Glyph icon={ACTION_ICON.info} /><span>Detalles</span></button> : null}
       <button type="button" className="rail-collapse" onClick={() => setCollapsed((value) => !value)}
         title={collapsed ? 'Ampliar el menú' : 'Colapsar el menú'}
         aria-label={collapsed ? 'Ampliar el menú' : 'Colapsar el menú'}>

@@ -2239,3 +2239,49 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 .machine-messages p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .machine-room textarea { display: block; width: 100%; min-height: 6rem; margin: .5rem 0; }
 .machine-room code { overflow-wrap: anywhere; user-select: all; }
+
+/* La sesión como conversación: el carril y la cabecera global conservan su diseño. */
+.rail:has(.rail-details) { grid-template-rows: auto 1fr auto auto; }
+.rail-details { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 38px; border: 1px solid var(--border); border-radius: var(--radius); color: var(--text-muted); background: transparent; cursor: pointer; }
+.shell.collapsed .rail-details span { display: none; }
+.workspace-page.page.narrow { max-width: 1120px; }
+.workspace-page { padding-bottom: 0; }
+.ws-head { position: relative; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+.ws-details { position: fixed; z-index: 40; right: 0; top: 0; bottom: 0; width: min(350px, 100vw); overflow-y: auto; display: block; padding: 20px; border-radius: 0; box-shadow: -12px 0 30px #0006; }
+.ws-details > * { margin-bottom: 12px; }
+.ws-details-heading { display: flex; align-items: center; justify-content: space-between; }
+.ws-details-heading h2 { margin: 0; font-size: 18px; }
+.thread { gap: 20px; padding: 20px 0 28px; }
+.chat-turn { display: grid; gap: 12px; min-width: 0; }
+.chat-turn + .chat-turn { border-top: 1px solid var(--border); padding-top: 16px; }
+.chat-user { justify-self: end; max-width: min(78%, 620px); min-width: min(240px, 100%); padding: 10px 14px; border: 1px solid var(--accent); border-radius: 14px 14px 3px 14px; background: color-mix(in srgb, var(--accent) 14%, var(--bg-card)); overflow-wrap: anywhere; white-space: pre-wrap; }
+.chat-user strong { color: var(--accent); }
+.chat-user time { float: right; margin-left: 20px; color: var(--text-muted); font-size: 11px; }
+.chat-assistant { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
+.chat-avatar { flex: 0 0 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; color: white; background: linear-gradient(140deg, var(--accent), var(--running)); }
+.chat-answer-column { display: grid; gap: 8px; width: min(100%, 760px); min-width: 0; }
+.chat-bubble { padding: 10px 14px; border: 1px solid var(--border-strong); border-radius: 4px 14px 14px 14px; overflow-wrap: anywhere; }
+.historical-bubble { background: var(--bg-card); color: var(--text-muted); }
+.active-bubble { border-color: color-mix(in srgb, var(--running) 70%, var(--border)); background: color-mix(in srgb, var(--running) 12%, var(--bg-card)); }
+.flow-toggle, .technical summary { display: block; width: 100%; margin-top: 8px; padding: 8px 0 0; border: 0; border-top: 1px solid var(--border-strong); background: none; color: var(--text); text-align: left; font-size: 12px; font-weight: 600; cursor: pointer; }
+.chat-flow { padding: 10px; border: 1px solid var(--border); border-radius: var(--radius); }
+.current-divider { display: flex; align-items: center; gap: 12px; color: var(--running); font-size: 12px; justify-content: center; }
+.current-divider::before, .current-divider::after { content: ''; flex: 1; height: 1px; background: var(--running); opacity: .55; }
+.current-divider span { border: 1px solid var(--running); border-radius: 999px; padding: 2px 12px; }
+.active-status { display: flex; align-items: center; gap: 12px; }
+.ws-composer { position: sticky; bottom: 0; z-index: 10; padding: 12px; box-shadow: 0 -12px 28px var(--bg); }
+.ws-composer .composer-bar { display: grid; gap: 8px; }
+.ws-composer .composer-field { width: 100%; min-height: 48px; }
+.composer-controls { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.composer-spacer { flex: 1; }
+.ws-composer .composer-controls .select { max-width: 190px; }
+@media (max-width: 650px) {
+  .chat-user { max-width: 90%; }
+  .ws-composer .composer-controls { flex-wrap: wrap; }
+  .ws-composer .composer-spacer { display: none; }
+  .ws-composer .composer-controls .model-picker { margin-left: auto; }
+  .ws-details { top: 0; }
+}
+.live-run-status { position: sticky; bottom: 150px; z-index: 11; display: flex; align-items: center; gap: 10px; padding: 5px 10px; background: var(--bg); }
+.usage-window { display: grid; grid-template-columns: 1fr auto; gap: 5px; font-size: 13px; }
+.usage-window progress { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); }

@@ -32,24 +32,17 @@ import { Composer } from '../ui/composer.jsx';
 import { PERMISSION, RUN_STATUS, isRunLive, modelLabel } from '../ui/labels.js';
 import { ModelPicker, isUsableModel } from '../ui/model-picker.jsx';
 import {
-  ACTION_ICON, Glyph, NAV_ICON, PERMISSION_ICON, PROVIDER_ICON, RUN_STATUS_ICON, STATUS_ICON,
+  ACTION_ICON, Glyph, NAV_ICON, PERMISSION_ICON, PROVIDER_ICON, STATUS_ICON,
 } from '../ui/icons.jsx';
 import { EventTimeline } from '../ui/event-log.jsx';
 import { Markdown } from '../ui/markdown.jsx';
 import { openNewSession } from '../ui/new-session.jsx';
 import { usePageMeta } from '../ui/page-meta.jsx';
 import { UsageBadge } from '../ui/usage.jsx';
-import { DataRow, Segmented, formatDuration, type SegmentOption } from '../ui/primitives.jsx';
+import { DataRow, formatDuration } from '../ui/primitives.jsx';
 import { buildTurns, fullAnswer, oneLine, type Turn } from '../ui/turns.js';
 import { folderName } from './explorer.jsx';
 
-const PROFILES: Array<SegmentOption<PermissionProfile>> = (['safe', 'auto', 'yolo'] as const).map((value) => ({
-  value,
-  label: PERMISSION[value].name,
-  icon: PERMISSION_ICON[value],
-  tone: PERMISSION[value].tone,
-  hint: PERMISSION[value].help,
-}));
 
 /** Cuántos turnos plegados se enseñan antes de pedir «ver anteriores». */
 const VISIBLE_TURNS = 6;
@@ -76,6 +69,13 @@ const durationOf = (run: Run | undefined): number | null =>
   run?.startedAt && run.finishedAt ? Date.parse(run.finishedAt) - Date.parse(run.startedAt) : null;
 
 export function WorkspaceScreen({ workspaceId }: { workspaceId: string }): JSX.Element {
+  const [details, setDetails] = useState(false);
+  const [expandAll, setExpandAll] = useState(0);
+  useEffect(() => {
+    const toggle = () => setDetails((value) => !value);
+    window.addEventListener('jarvis:session-details', toggle);
+    return () => window.removeEventListener('jarvis:session-details', toggle);
+  }, []);
   const detail = useWorkspace(workspaceId);
   const workspace = detail.data?.workspace;
   const transcript = useTranscript(workspace);
@@ -124,12 +124,14 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }): JSX.E
   return (
     <div className="page narrow workspace-page">
       <Header workspace={workspace} runs={runs} attachments={detail.data.attachments}
-        messageCount={transcript.data?.messageCount ?? null} model={transcript.data?.model ?? null} />
+        messageCount={transcript.data?.messageCount ?? null} model={transcript.data?.model ?? null}
+        details={details} setDetails={setDetails} onExpandAll={() => setExpandAll((value) => value + 1)} />
 
       {/* Por sesión: lo abierto a mano en una no tiene nada que ver con otra. */}
       <Thread
         key={workspaceId}
         workspace={workspace}
+        expandAll={expandAll}
         runs={runs}
         messages={messages}
         loading={transcript.isLoading}
@@ -138,6 +140,7 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }): JSX.E
         onRetry={() => void transcript.refetch()}
       />
 
+      {runs.find((run) => isRunLive(run.status)) ? <LiveRunStatus run={runs.find((run) => isRunLive(run.status))!} /> : null}
       {deadSession ? (
         <Empty
           icon={ACTION_ICON.empty}
@@ -163,7 +166,10 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }): JSX.E
 
 // ---- cabecera -----------------------------------------------------------------
 
-function Header({ workspace, runs, attachments, messageCount, model }: {
+function Header({ workspace, runs, attachments, messageCount, model, details, setDetails, onExpandAll }: {
+  details: boolean;
+  setDetails: (value: boolean | ((previous: boolean) => boolean)) => void;
+  onExpandAll: () => void;
   workspace: Workspace;
   runs: Run[];
   attachments: Attachment[];
@@ -174,7 +180,6 @@ function Header({ workspace, runs, attachments, messageCount, model }: {
   const usage = useUsage(workspace);
   const rename = useRenameWorkspace(workspace.id);
   const [editing, setEditing] = useState<string | null>(null);
-  const [details, setDetails] = useState(false);
   // El destino de los detalles es el del perfil por defecto: el del compositor se ve en el compositor.
   const target = useTarget(details ? workspace.id : null, 'safe');
 
@@ -251,7 +256,13 @@ function Header({ workspace, runs, attachments, messageCount, model }: {
       </div>
 
       {details ? (
-        <div className="ws-details">
+        <aside className="ws-details" aria-label="Detalles de la sesión">
+          <div className="ws-details-heading"><h2>Detalles de la sesión</h2><button type="button" className="btn small ghost" onClick={() => setDetails(false)} aria-label="Cerrar detalles">✕</button></div>
+          <DataRow label="Servidor">{workspace.ref.host}</DataRow>
+          <DataRow label="Agente">{workspace.ref.provider}</DataRow>
+          <UsageBadge query={usage} />
+          {usage.data?.limits.map((limit) => <div key={limit.label} className="usage-window"><span>{limit.label}</span><span>{100 - limit.remainingPercent}% usado</span><progress max={100} value={100 - limit.remainingPercent} /></div>)}
+          <button type="button" className="btn" onClick={onExpandAll}>Desplegar todos los turnos</button>
           <DataRow label="Carpeta">
             <span className="mono">{workspace.cwd ?? 'sin carpeta'}</span>
             {workspace.cwdSource === 'derived' ? <span className="faint"> · deducida</span> : null}
@@ -290,7 +301,7 @@ function Header({ workspace, runs, attachments, messageCount, model }: {
             {' · '}
             <Link to="/runs">ver todo el trabajo</Link>
           </p>
-        </div>
+        </aside>
       ) : null}
       <ErrorNote error={rename.error} />
     </header>
@@ -299,7 +310,8 @@ function Header({ workspace, runs, attachments, messageCount, model }: {
 
 // ---- el hilo --------------------------------------------------------------------
 
-function Thread({ workspace, runs, messages, loading, error, truncated, onRetry }: {
+function Thread({ workspace, runs, messages, loading, error, truncated, onRetry, expandAll }: {
+  expandAll: number;
   workspace: Workspace;
   runs: Run[];
   messages: TranscriptMessage[];
@@ -309,13 +321,15 @@ function Thread({ workspace, runs, messages, loading, error, truncated, onRetry 
   onRetry: () => void;
 }): JSX.Element {
   const turns = useMemo(() => buildTurns(messages, runs), [messages, runs]);
-  const [showAll, setShowAll] = useState(false);
+  const [showAll, setShowAll] = useState(true);
   /** Lo que se ha abierto o cerrado a mano. Lo que no está aquí sigue la regla por defecto. */
   const [manual, setManual] = useState<Record<string, boolean>>({});
 
+  useEffect(() => {
+    if (expandAll > 0) { setShowAll(true); setManual(Object.fromEntries(turns.map((turn) => [turn.key, true]))); }
+  }, [expandAll]);
   const last = turns.at(-1);
-  const isOpen = (turn: Turn): boolean => manual[turn.key]
-    ?? (turn === last || (turn.kind === 'run' && isRunLive(turn.run.status)));
+  const isOpen = (turn: Turn): boolean => manual[turn.key] ?? false;
   const toggle = (turn: Turn): void => setManual((previous) => ({ ...previous, [turn.key]: !isOpen(turn) }));
 
   const hidden = showAll ? 0 : Math.max(0, turns.length - VISIBLE_TURNS);
@@ -360,7 +374,7 @@ function Thread({ workspace, runs, messages, loading, error, truncated, onRetry 
 
       {shown.map((turn) => (
         <Boundary key={turn.key} what="este turno">
-          <TurnCard turn={turn} open={isOpen(turn)} onToggle={() => toggle(turn)} />
+          <TurnCard turn={turn} active={turn === last} open={isOpen(turn)} onToggle={() => toggle(turn)} />
         </Boundary>
       ))}
 
@@ -376,58 +390,55 @@ function Thread({ workspace, runs, messages, loading, error, truncated, onRetry 
   );
 }
 
-function TurnStatus({ turn }: { turn: Turn }): JSX.Element | null {
-  if (turn.kind !== 'run') return null;
-  const status = turn.run.status;
-  const label = RUN_STATUS[status];
+function TurnCard({ turn, active, open, onToggle }: { turn: Turn; active: boolean; open: boolean; onToggle: () => void }): JSX.Element {
+  const when = turn.at ? relativeTime(turn.at) : null;
+  const copyable = fullAnswer(turn);
   return (
-    <span className={`turn-status ${label.tone}`} title={`${label.name}. ${label.help}`}>
-      <Glyph icon={RUN_STATUS_ICON[status]} size={14} className={status === 'running' ? 'spin' : undefined} />
-      <span className="visually-hidden">{label.name}</span>
-    </span>
+    <article id={`turn-${turn.key}`} className={`chat-turn ${active ? 'active' : 'historical'}`}>
+      {active ? <div className="current-divider"><span>Turno actual</span></div> : null}
+      <div className="chat-user"><strong>Tú</strong>{when ? <time>{when}</time> : null}<div>{turn.prompt?.trim() || '(continúa de antes)'}</div></div>
+      <div className="chat-assistant"><div className="chat-avatar" aria-hidden="true">✦</div><div className="chat-answer-column"><strong>Jarvis</strong>
+        {active && turn.kind === 'run' ? <><ActiveRun run={turn.run} fallback={turn.answer} /><button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>Ver flujo del turno</button>{open ? <div className="chat-flow"><RunTurnBody run={turn.run} /></div> : null}</> : active && turn.kind === 'transcript' ? <>{turn.messages.filter((message) => message.role === 'assistant' && message.kind === 'text').map((message, index) => <div className="chat-bubble active-bubble" key={index}><Markdown source={message.text} /></div>)}<button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>Ver flujo del turno</button>{open ? <div className="chat-flow"><TranscriptTurnBody messages={turn.messages} prompt={turn.prompt} /></div> : null}</> : <>
+          <div className="chat-bubble historical-bubble"><div>{turn.answer ? oneLine(turn.answer, 260) : 'Sin respuesta'}</div>
+            <button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>{open ? '⌄' : '›'} &nbsp; Ver flujo del turno</button>
+          </div>
+          {copyable ? <CopyButton text={copyable} label="Copiar la última respuesta" /> : null}
+          {open ? <div className="chat-flow">{turn.kind === 'run' ? <RunTurnBody run={turn.run} /> : <TranscriptTurnBody messages={turn.messages} prompt={turn.prompt} />}</div> : null}
+        </>}
+      </div></div>
+    </article>
   );
 }
 
-function TurnCard({ turn, open, onToggle }: { turn: Turn; open: boolean; onToggle: () => void }): JSX.Element {
-  const when = turn.at ? relativeTime(turn.at) : null;
-  const prompt = turn.prompt
-    ? (open ? turn.prompt.trim() : oneLine(turn.prompt, 160))
-    : '(continúa de antes)';
-  const answer = turn.answer ? oneLine(turn.answer, 260) : null;
-  const live = turn.kind === 'run' && isRunLive(turn.run.status);
-  // Plegado se copia la última respuesta sin abrir nada; desplegado, cada respuesta tiene el suyo.
-  const copyable = !open && !live ? fullAnswer(turn) : null;
+function ActiveRun({ run, fallback }: { run: Run; fallback: string | null }): JSX.Element {
+  const stream = useRunStream(run.id);
+  const live = isRunLive(run.status);
+  const groups: Array<{ text: string; events: typeof stream.events }> = [];
+  let pending: typeof stream.events = [];
+  for (const event of stream.events) {
+    const payload = event.payload as Record<string, unknown>;
+    const message = (event.type === 'agent.text' || event.type === 'agent.result') && typeof payload['text'] === 'string' ? payload['text'].trim() : '';
+    if (message) {
+      if (groups.at(-1)?.text === message) { pending.push(event); continue; }
+      groups.push({ text: message, events: pending }); pending = [];
+    } else pending.push(event);
+  }
+  if (pending.length && groups.length) groups[groups.length - 1]!.events.push(...pending);
+  if (!groups.length && fallback) groups.push({ text: fallback, events: pending });
+  return <>
+    {groups.map((group, index) => <div className="chat-bubble active-bubble" key={index}>
+      <Markdown source={group.text} />
+      {group.events.length ? <details className="technical"><summary>Actividad técnica · {group.events.length} eventos</summary><EventTimeline events={group.events} /></details> : null}
+    </div>)}
+    {!groups.length && pending.length ? <details className="chat-bubble active-bubble technical"><summary>Actividad técnica · {pending.length} eventos</summary><EventTimeline events={pending} live={live} /></details> : null}
+    {live && !stream.connected && !stream.ended ? <span className="tiny">Reconectando…</span> : null}
+    <Link to={`/runs/${run.id}`} className="tiny">Ver trabajo</Link>
+  </>;
+}
 
-  return (
-    <article id={`turn-${turn.key}`} className={`turn ${open ? 'open' : ''} ${copyable ? 'has-copy' : ''} ${turn.kind}`}>
-      <button type="button" className="turn-head" aria-expanded={open} onClick={onToggle}>
-        <span className="turn-prompt">
-          <span className="turn-you" aria-hidden="true">Tú</span>
-          <span className={open ? 'turn-prompt-text' : 'turn-prompt-text truncate'}>{prompt}</span>
-        </span>
-        <span className="turn-meta">
-          <TurnStatus turn={turn} />
-          {when ? <span className="tiny faint nowrap">{when}</span> : null}
-          <Glyph icon={open ? ACTION_ICON.scrollUp : ACTION_ICON.scrollDown} size={14} className="faint" />
-        </span>
-        {!open ? (
-          <span className={`turn-answer ${answer ? '' : 'faint'}`}>
-            {answer ?? (live ? 'trabajando…' : 'sin respuesta')}
-          </span>
-        ) : null}
-      </button>
-      {/* Fuera del botón del turno: un botón dentro de otro no es HTML válido ni se puede pulsar. */}
-      {copyable ? <CopyButton text={copyable} label="Copiar la última respuesta" className="turn-copy" /> : null}
-
-      {open ? (
-        <div className="turn-body">
-          {turn.kind === 'run'
-            ? <RunTurnBody run={turn.run} />
-            : <TranscriptTurnBody messages={turn.messages} prompt={turn.prompt} />}
-        </div>
-      ) : null}
-    </article>
-  );
+function LiveRunStatus({ run }: { run: Run }): JSX.Element {
+  const cancel = useCancelRun();
+  return <div className="live-run-status"><RunStatusBadge status={run.status} /><button type="button" className="btn small danger" onClick={() => cancel.mutate(run.id)} disabled={cancel.isPending}><Glyph icon={ACTION_ICON.stop} /> Parar</button><ErrorNote error={cancel.error} /></div>;
 }
 
 /** El turno de un trabajo de Jarvis: su línea de eventos, en directo si sigue vivo. */
@@ -597,6 +608,9 @@ function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, 
         submitting={createRun.isPending}
         disabled={upload.isPending || !modelOk}
         rows={2}
+        controls={<><select className="select" aria-label="Permisos" value={profile} onChange={(event) => setProfile(event.target.value as PermissionProfile)} title={PERMISSION[profile].help}>
+          <option value="safe">Sólo lectura</option><option value="auto">Puede editar</option><option value="yolo">Sin restricciones</option>
+        </select><span className="composer-spacer" /><ModelPicker provider={provider} value={model} onChange={setModel} /></>}
         uploading={upload.isPending}
         onFiles={(chosen) => {
           // De uno en uno: el core reserva cuota por fichero y así un rechazo dice cuál falló.
@@ -634,20 +648,9 @@ function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, 
               * El permiso se queda a la vista y entero: es lo que decide qué puede tocar el agente
               * en una máquina de verdad. Lo único que se compacta es la explicación, a una línea.
               */}
-            <div className="composer-foot">
-              <Segmented label="Qué puede hacer el agente" options={PROFILES} value={profile} onChange={setProfile} />
-              <ModelPicker provider={provider} value={model} onChange={setModel} />
-              <span className="composer-target small" title={target.data?.target.reason ?? undefined}>
-                {target.data?.target
-                  ? `${target.data.target.provider} · en ${target.data.target.executionHost}`
-                    + (target.data.target.strategy === 'A' ? ` sobre ${target.data.target.workHost}` : '')
-                  : target.isLoading ? 'resolviendo destino…' : 'destino no disponible'}
-                {dirty ? ' · guardando…' : ''}
-              </span>
-            </div>
             <p className="tiny muted permission-help">
               <Glyph icon={PERMISSION_ICON[profile]} size={13} />
-              <span>{PERMISSION[profile].help}</span>
+              <span>{profile === 'yolo' ? 'Sin aislamiento' : PERMISSION[profile].help} · {target.data?.target ? `${target.data.target.provider} en ${target.data.target.executionHost}` : target.isLoading ? 'resolviendo destino…' : 'destino no disponible'}{dirty ? ' · guardando…' : ''}</span>
             </p>
             {modelOk ? null : (
               <p className="tiny model-invalid" role="status">

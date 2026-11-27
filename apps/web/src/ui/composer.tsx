@@ -41,6 +41,7 @@ export interface ComposerProps {
   uploading?: boolean;
   /** Encima de la barra: en el workspace, el permiso y el destino. Nunca se esconden. */
   before?: ReactNode;
+  controls?: ReactNode;
   /** Debajo: el estado del borrador, los adjuntos preparados, un error. */
   after?: ReactNode;
   className?: string;
@@ -50,7 +51,7 @@ export interface ComposerProps {
 export function Composer({
   value, onChange, onSubmit, placeholder, label, submitLabel,
   submitting = false, disabled = false, submitOnEnter = false,
-  onFiles, uploading = false, before, after, className = '', rows = 2,
+  onFiles, uploading = false, before, after, controls, className = '', rows = 2,
 }: ComposerProps): JSX.Element {
   const field = useRef<HTMLTextAreaElement | null>(null);
   const blocked = disabled || submitting || !value.trim();
@@ -60,6 +61,8 @@ export function Composer({
       {before}
 
       <div className="composer-bar">
+        {controls ? <textarea ref={field} className="composer-field" value={value} rows={rows} placeholder={placeholder} aria-label={label} onChange={(event) => onChange(event.target.value)} /> : null}
+        <div className="composer-controls">
         {onFiles ? (
           /*
            * El clip es una etiqueta con un input escondido, no un botón que abre otra cosa: es la
@@ -82,7 +85,7 @@ export function Composer({
           </label>
         ) : null}
 
-        <textarea
+        {!controls ? <textarea
           ref={field}
           className="composer-field"
           value={value}
@@ -98,8 +101,9 @@ export function Composer({
               if (!blocked) onSubmit();
             }
           }}
-        />
+        /> : null}
 
+        {controls}
         <button
           type="button"
           className="btn primary composer-send"
@@ -110,6 +114,7 @@ export function Composer({
           <Glyph icon={ACTION_ICON.send} />
           <span className="composer-word">{submitting ? 'Enviando…' : submitLabel}</span>
         </button>
+        </div>
       </div>
 
       {after}
