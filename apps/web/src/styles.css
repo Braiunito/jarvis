@@ -2361,6 +2361,7 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 .machine-header p, .machine-section-head p { margin: 2px 0 0; color: var(--text-muted); font-size: 12px; }
 .machine-eyebrow { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); font-size: 10px; letter-spacing: .08em; font-weight: 700; }
 .machine-toolbar { gap: 8px; }
+.machine-toolbar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .machine-toolbar .select { min-width: 190px; }
 .machine-room-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-card); }
 .machine-room-state { color: var(--text-muted); font-weight: 600; }
@@ -2431,7 +2432,8 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
   .machine-header { align-items: stretch; }
   .machine-header > div, .machine-toolbar { width: 100%; }
   .machine-toolbar .select { min-width: 140px; flex: 1; }
-  .machine-skill-button { width: 100%; }
+  .machine-toolbar-actions { flex: 1 1 auto; }
+  .machine-toolbar-actions .btn { flex: 1 1 auto; }
   .machine-side { grid-template-columns: minmax(0, 1fr); }
   .machine-message { max-width: 94%; }
   .machine-messages { padding: 10px; }
@@ -2485,10 +2487,10 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
   }
 }
 
-.run-toast { position: fixed; z-index: 45; right: 20px; bottom: 20px; display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 13px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--bg-elevated); box-shadow: var(--shadow); color: var(--text); }
-.run-toast.ok { border-color: var(--ok); }
-.run-toast.danger { border-color: var(--danger); }
-@media (max-width: 1024px) { .run-toast { right: 12px; bottom: calc(72px + env(safe-area-inset-bottom)); } }
+.run-toast { position: fixed; z-index: 45; right: 20px; max-width: calc(100vw - 40px); display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 13px; border: 1px solid #087c50; border-radius: var(--radius); background: #087c50; box-shadow: var(--shadow); color: #fff; }
+.run-toast .btn.ghost { color: #fff; }
+.run-toast .btn.ghost:hover:not(:disabled) { background: rgb(255 255 255 / 18%); color: #fff; }
+@media (max-width: 1024px) { .run-toast { right: 12px; max-width: calc(100vw - 24px); } }
 .chat-message-actions { display: flex; align-items: center; gap: 3px; margin-top: 5px; }
 .chat-user .chat-message-actions { justify-content: flex-end; }
 .fork-btn:disabled { opacity: .45; cursor: wait; }

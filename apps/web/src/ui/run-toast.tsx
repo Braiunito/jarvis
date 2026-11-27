@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type JSX } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react';
 import type { Run } from '@jarvis/contracts';
 import { isRunLive, RUN_STATUS } from './labels.js';
 import { ACTION_ICON, Glyph } from './icons.jsx';
@@ -7,6 +7,17 @@ import { ACTION_ICON, Glyph } from './icons.jsx';
 export function RunToast({ runs }: { runs: Run[] }): JSX.Element | null {
   const previous = useRef<Map<string, Run['status']> | null>(null);
   const [notice, setNotice] = useState<{ id: string; status: Run['status'] } | null>(null);
+  const [top, setTop] = useState(72);
+  useLayoutEffect(() => {
+    if (!notice) return;
+    const header = document.querySelector<HTMLElement>('.topbar');
+    const update = (): void => setTop(Math.max(0, header?.getBoundingClientRect().bottom ?? 60) + 12);
+    update();
+    const observer = header && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
+    if (header) observer?.observe(header);
+    window.addEventListener('resize', update);
+    return () => { observer?.disconnect(); window.removeEventListener('resize', update); };
+  }, [notice]);
   useEffect(() => {
     const before = previous.current;
     previous.current = new Map(runs.map((run) => [run.id, run.status]));
@@ -24,7 +35,7 @@ export function RunToast({ runs }: { runs: Run[] }): JSX.Element | null {
   }, [notice]);
   if (!notice) return null;
   const status = RUN_STATUS[notice.status];
-  return <div className={`run-toast ${status.tone}`} role="status">
+  return <div className={`run-toast ${status.tone}`} role="status" style={{ top }}>
     <Glyph icon={notice.status === 'completed' ? ACTION_ICON.approve : ACTION_ICON.info} />
     <span>{notice.status === 'completed' ? 'Trabajo terminado' : `Trabajo: ${status.name.toLowerCase()}`}</span>
     <button type="button" className="btn small ghost" aria-label="Cerrar aviso" onClick={() => setNotice(null)}><Glyph icon={ACTION_ICON.reject} /></button>
