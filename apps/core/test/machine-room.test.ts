@@ -19,6 +19,25 @@ beforeAll(async () => { await app.ready(); });
 afterAll(async () => { await app.close(); services.close(); });
 
 describe('machine room protocol', () => {
+  it('tracks receipts per intended recipient without treating polling as reading', async () => {
+    const room = (await call('POST', '')).json().room.id as string;
+    const a = (await call('POST', `/${room}/members`, { name: 'A' })).json() as { id: string; token: string };
+    const b = (await call('POST', `/${room}/members`, { name: 'B' })).json() as { id: string; token: string };
+    await call('POST', `/${room}/messages`, { body: 'hello', recipient: a.id });
+    const initial = (await call('GET', `/${room}`)).json();
+    const seq = initial.messages[0].seq as number;
+    expect(initial.receipts).toMatchObject([{ member_id: a.id, received_at: null, read_at: null }]);
+    await call('GET', '/agent/poll', undefined, agent(a.token));
+    expect((await call('GET', `/${room}`)).json().receipts[0].read_at).toBeNull();
+    expect((await call('POST', '/agent/receipt', { seq, state: 'read' }, agent(b.token))).statusCode).toBe(404);
+    expect((await call('POST', '/agent/receipt', { seq, state: 'received' }, agent(a.token))).statusCode).toBe(200);
+    let receipt = (await call('GET', `/${room}`)).json().receipts[0];
+    expect(receipt.received_at).toBeTruthy(); expect(receipt.read_at).toBeNull();
+    await call('POST', '/agent/receipt', { seq, state: 'read' }, agent(a.token));
+    receipt = (await call('GET', `/${room}`)).json().receipts[0];
+    expect(receipt.read_at).toBeTruthy();
+    expect((await call('GET', `/${room}`)).json().events.map((e: { kind: string }) => e.kind)).toContain('message_read');
+  });
   it('isolates participants, requires current rules, preserves messages, and signals closure', async () => {
     const room = (await call('POST', '')).json().room.id as string;
     const a = (await call('POST', `/${room}/members`, { name: 'A' })).json() as { id: string; token: string };

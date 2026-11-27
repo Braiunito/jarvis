@@ -762,4 +762,13 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX machine_messages_room ON machine_messages(room_id, seq);
     `,
   },
+  {
+    version: 22,
+    name: 'machine_room_receipts_and_events',
+    sql: `
+      CREATE TABLE machine_message_receipts (message_seq INTEGER NOT NULL REFERENCES machine_messages(seq) ON DELETE CASCADE, member_id TEXT NOT NULL REFERENCES machine_members(id), received_at TEXT, read_at TEXT, PRIMARY KEY(message_seq, member_id));
+      CREATE TABLE machine_room_events (id INTEGER PRIMARY KEY AUTOINCREMENT, room_id TEXT NOT NULL, member_id TEXT, kind TEXT NOT NULL, created_at TEXT NOT NULL);
+      CREATE INDEX machine_room_events_room ON machine_room_events(room_id, id);
+    `,
+  },
 ];

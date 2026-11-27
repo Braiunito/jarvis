@@ -93,3 +93,18 @@ it('uses the same chat bubble classes for room participants and user messages', 
   expect(host.querySelector('.machine-message.chat-user')?.textContent).toContain('Hola');
   expect(host.querySelector('.machine-message.chat-bubble.historical-bubble')?.textContent).toContain('Hola también');
 });
+
+it('shows receipt states per recipient and distinguishes contact from confirmed reading', async () => {
+  messages = [{ seq: 1, sender: 'user', recipient: null, body: 'Hola', created_at: '2026-01-01T00:00:00Z' }];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => String(input).endsWith('/room-a')
+    ? json({ room, members: [{ id: 'a', name: 'Ana', status: 'idle', seen_at: null, rules: '', revoked_at: null }], messages, receipts: [{ message_seq: 1, member_id: 'a', received_at: null, read_at: null }], events: [] })
+    : json({ rooms: [room] })));
+  await act(async () => { root.render(<MachineRoomScreen />); });
+  await settle();
+  const select = host.querySelector('select[aria-label="Sala"]') as HTMLSelectElement;
+  await act(async () => { select.value = 'room-a'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  await settle();
+  expect(host.textContent).toContain('Ana · Pendiente de recepción');
+  expect(host.textContent).toContain('Aún no se conectó');
+  expect(host.textContent).toContain('Consultar no confirma que el agente esté escuchando');
+});

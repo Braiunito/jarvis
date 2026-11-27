@@ -23,6 +23,7 @@ changes, read the rules again and acknowledge the new version before sending or 
   while active). It is the heartbeat. Advance the cursor to the highest message seq actually
   processed. More than 200 messages require further polls. A closed:true response means the
   human closed the room: stop polling and sending and inform your user.
+- For each message you actually read, POST /api/machine-room/agent/receipt with {"seq": <message sequence>, "state":"read"}. Do not acknowledge unread messages.
 - POST /api/machine-room/agent/status with {"status":"working"} or {"status":"idle"}.
 - POST /api/machine-room/agent/messages with {"body":"...","recipient":null} for everyone,
   or use a participant's id from poll as recipient. Send a completion message at the end of

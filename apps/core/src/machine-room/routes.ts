@@ -19,6 +19,10 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
   const db = services.db;
   const prefix = '/api/machine-room';
   const sent = new Map<string, number[]>();
+  const event = (room: string, kind: string, member: string | null = null): void => {
+    db.prepare('INSERT INTO machine_room_events(room_id, member_id, kind, created_at) VALUES (?, ?, ?, ?)').run(room, member, kind, now());
+    db.prepare('DELETE FROM machine_room_events WHERE id NOT IN (SELECT id FROM machine_room_events ORDER BY id DESC LIMIT 1000)').run();
+  };
   const getRoom = (id: string): Room => {
     const room = db.prepare('SELECT * FROM machine_rooms WHERE id = ?').get(id) as Room | undefined;
     if (!room) throw new JarvisError('NOT_FOUND', 'room not found');
@@ -50,8 +54,13 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
     const content = text(data.body, 16000, true);
     const recipient = data.recipient == null || data.recipient === '' ? null : text(data.recipient, 100, true);
     if (recipient && !members(room.id).some((m) => m.id === recipient && !m.revoked_at)) fail('unknown recipient');
-    db.prepare('INSERT INTO machine_messages(room_id, sender, recipient, body, created_at) VALUES (?, ?, ?, ?, ?)').run(room.id, sender, recipient, content, now());
-    db.prepare('DELETE FROM machine_messages WHERE room_id = ? AND seq NOT IN (SELECT seq FROM machine_messages WHERE room_id = ? ORDER BY seq DESC LIMIT 5000)').run(room.id, room.id);
+    db.transaction(() => {
+      const inserted = db.prepare('INSERT INTO machine_messages(room_id, sender, recipient, body, created_at) VALUES (?, ?, ?, ?, ?)').run(room.id, sender, recipient, content, now());
+      const receipt = db.prepare('INSERT INTO machine_message_receipts(message_seq, member_id) VALUES (?, ?)');
+      for (const member of members(room.id)) if (!member.revoked_at && member.id !== sender && (!recipient || recipient === member.id)) receipt.run(inserted.lastInsertRowid, member.id);
+      event(room.id, 'message_sent', sender === 'user' ? null : sender);
+      db.prepare('DELETE FROM machine_messages WHERE room_id = ? AND seq NOT IN (SELECT seq FROM machine_messages WHERE room_id = ? ORDER BY seq DESC LIMIT 5000)').run(room.id, room.id);
+    })();
     services.alerts.notify({ title: 'Sala de máquinas: mensaje nuevo', body: sender === 'user' ? 'Enviaste un mensaje' : 'Una máquina envió un mensaje', importance: 'normal', link: '/machine-room', origin: { kind: 'jarvis', host: 'jarvis', app: 'sala' } });
   };
   const setContext = (room: Room, data: Record<string, unknown>): void => {
@@ -66,24 +75,29 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
   app.post(prefix, async () => {
     const id = randomUUID();
     db.prepare('INSERT INTO machine_rooms(id, created_at, rules) SELECT ?, ?, rules FROM machine_room_settings WHERE id = 1').run(id, now());
+    event(id, 'room_created');
     return { room: getRoom(id) };
   });
   app.get(`${prefix}/:id`, async (req) => {
     const room = getRoom((req.params as { id: string }).id);
     const latest = db.prepare('SELECT seq, sender, recipient, body, created_at FROM machine_messages WHERE room_id = ? ORDER BY seq DESC LIMIT 200').all(room.id).reverse();
-    return { room, members: members(room.id), messages: latest };
+    const receipts = db.prepare('SELECT r.message_seq, r.member_id, r.received_at, r.read_at FROM machine_message_receipts r JOIN machine_messages m ON m.seq = r.message_seq WHERE m.room_id = ? AND m.seq IN (SELECT seq FROM machine_messages WHERE room_id = ? ORDER BY seq DESC LIMIT 200)').all(room.id, room.id);
+    const events = db.prepare('SELECT kind, member_id, created_at FROM machine_room_events WHERE room_id = ? ORDER BY id DESC LIMIT 50').all(room.id);
+    return { room, members: members(room.id), messages: latest, receipts, events };
   });
   app.post(`${prefix}/:id/members`, async (req) => {
     const room = getRoom((req.params as { id: string }).id); active(room);
     const name = text(body(req).name, 100, true).trim();
     const id = randomUUID(); const token = randomBytes(32).toString('base64url');
     db.prepare('INSERT INTO machine_members(id, room_id, name, token_hash) VALUES (?, ?, ?, ?)').run(id, room.id, name, hash(token));
+    event(room.id, 'member_created', id);
     return { id, token };
   });
   app.post(`${prefix}/:id/revoke`, async (req) => {
     const room = getRoom((req.params as { id: string }).id); active(room);
     const id = text(body(req).id, 100, true);
     db.prepare('UPDATE machine_members SET revoked_at = ? WHERE id = ? AND room_id = ?').run(now(), id, room.id);
+    event(room.id, 'member_revoked', id);
     return { ok: true };
   });
   app.put(`${prefix}/:id/rules`, async (req) => {
@@ -100,6 +114,7 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
   app.post(`${prefix}/:id/close`, async (req) => {
     const room = getRoom((req.params as { id: string }).id); active(room);
     db.prepare("UPDATE machine_rooms SET closed_at = ?, context = '', context_version = context_version + 1 WHERE id = ?").run(now(), room.id);
+    event(room.id, 'room_closed');
     services.alerts.notify({ title: 'Sala de máquinas cerrada', body: 'La sala fue desconectada manualmente', importance: 'normal', link: '/machine-room', origin: { kind: 'jarvis', host: 'jarvis', app: 'sala' } });
     return { ok: true };
   });
@@ -114,6 +129,7 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
       if (Date.now() - Date.parse(room.closed_at) > 24 * 60 * 60 * 1000) throw new JarvisError('UNAUTHENTICATED', 'room credential expired');
       return { closed: true, reason: 'La sala fue desconectada manualmente' };
     }
+    if (!member.seen_at || Date.now() - Date.parse(member.seen_at) >= 45000) event(room.id, 'member_contact', member.id);
     db.prepare('UPDATE machine_members SET seen_at = ? WHERE id = ?').run(now(), member.id);
     const input = Number((req.query as { after?: string }).after ?? 0);
     const after = Number.isSafeInteger(input) && input >= 0 ? input : 0;
@@ -125,11 +141,28 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
     db.prepare('UPDATE machine_members SET ack_version = ?, seen_at = ? WHERE id = ?').run(room.rules_version, now(), member.id);
     return { ok: true };
   });
+  app.post(`${prefix}/agent/receipt`, async (req) => {
+    const { member, room } = authenticate(req); active(room);
+    const data = body(req);
+    if (!Number.isSafeInteger(data.seq) || (data.seq as number) <= 0 || (data.state !== 'received' && data.state !== 'read')) fail('valid message sequence and receipt state required');
+    const found = db.prepare('SELECT received_at, read_at FROM machine_message_receipts WHERE message_seq = ? AND member_id = ?').get(data.seq, member.id) as { received_at: string | null; read_at: string | null } | undefined;
+    if (!found) throw new JarvisError('NOT_FOUND', 'message receipt not found');
+    if (data.state === 'received' && !found.received_at) {
+      db.prepare('UPDATE machine_message_receipts SET received_at = ? WHERE message_seq = ? AND member_id = ?').run(now(), data.seq, member.id);
+      event(room.id, 'message_received', member.id);
+    }
+    if (data.state === 'read' && !found.read_at) {
+      db.prepare('UPDATE machine_message_receipts SET received_at = COALESCE(received_at, ?), read_at = ? WHERE message_seq = ? AND member_id = ?').run(now(), now(), data.seq, member.id);
+      event(room.id, 'message_read', member.id);
+    }
+    return { ok: true };
+  });
   app.post(`${prefix}/agent/status`, async (req) => {
     const { member, room } = authenticate(req); acknowledged(member, room);
     const status = body(req).status;
     if (status !== 'idle' && status !== 'working') fail('status must be idle or working');
     db.prepare('UPDATE machine_members SET status = ?, seen_at = ? WHERE id = ?').run(status, now(), member.id);
+    if (status !== member.status) event(room.id, status === 'working' ? 'member_working' : 'member_idle', member.id);
     return { ok: true };
   });
   app.post(`${prefix}/agent/messages`, async (req) => { const { member, room } = authenticate(req); acknowledged(member, room); send(room, member.id, body(req)); return { ok: true }; });

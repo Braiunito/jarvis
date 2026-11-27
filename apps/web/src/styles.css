@@ -2492,3 +2492,14 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 .chat-message-actions { display: flex; align-items: center; gap: 3px; margin-top: 5px; }
 .chat-user .chat-message-actions { justify-content: flex-end; }
 .fork-btn:disabled { opacity: .45; cursor: wait; }
+
+.machine-dot { display: inline-block; width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: var(--text-faint); }
+.machine-dot.online, .machine-receipt.read .machine-dot { background: var(--ok); }
+.machine-receipt.received .machine-dot { background: var(--accent); }
+.machine-receipts { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 7px; }
+.machine-receipts:empty { display: none; }
+.machine-receipt { display: inline-flex; align-items: center; gap: 5px; font-size: 10px; color: var(--text-muted); }
+.machine-receipt.read { color: var(--ok); }
+.machine-events { max-height: 220px; overflow-y: auto; }
+.machine-events time { color: var(--text-faint); }
+.fork-context-note { display: flex; align-items: center; gap: 6px; margin: 0; }
