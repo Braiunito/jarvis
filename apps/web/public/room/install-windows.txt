@@ -1,0 +1,21 @@
+param([Parameter(Mandatory=$true)][string]$Origin)
+$ErrorActionPreference = 'Stop'
+if ($Origin -notmatch '^https://[^/]+/?$') { throw 'The Jarvis origin must use HTTPS without a path.' }
+$Origin = $Origin.TrimEnd('/')
+$base = Join-Path $HOME '.local/share/jarvis-machine-room'
+New-Item -ItemType Directory -Force -Path $base | Out-Null
+$temp = Join-Path $base ('install-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $temp | Out-Null
+try {
+  Invoke-WebRequest -Uri "$Origin/room/windows-client.txt" -OutFile (Join-Path $temp 'windows-client.py')
+  Invoke-WebRequest -Uri "$Origin/room/skill.txt" -OutFile (Join-Path $temp 'SKILL.md')
+  & py -3 -I -c "import ast, pathlib, sys; ast.parse(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'))" (Join-Path $temp 'windows-client.py')
+  if ($LASTEXITCODE -ne 0) { throw 'Python validation failed.' }
+  Move-Item -Force (Join-Path $temp 'windows-client.py') (Join-Path $base 'windows-client.py')
+  foreach ($kind in @('claude', 'codex')) {
+    $target = Join-Path $HOME ".$kind/skills/jarvis-machine-room"
+    New-Item -ItemType Directory -Force -Path $target | Out-Null
+    Copy-Item -Force (Join-Path $temp 'SKILL.md') (Join-Path $target 'SKILL.md')
+  }
+  Write-Output "Installed Windows client in $base. Existing configurations and running listeners were not changed."
+} finally { Remove-Item -Recurse -Force $temp }

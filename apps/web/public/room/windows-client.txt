@@ -1,0 +1,161 @@
+"""Windows room client. Usage: room.py poll | ack N | status S | send (stdin) | done SEQ | listen
+
+listen reports "received"; done reports "read", so run it only after reading."""
+import json
+import os
+import msvcrt
+import urllib.parse
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+CONFIG_PATH = Path(os.environ.get('JARVIS_ROOM_CONFIG', str(HERE / 'room.json'))).expanduser()
+CONFIG = json.loads(CONFIG_PATH.read_text(encoding='utf-8'))
+ROOM = CONFIG['room_id']
+CURSOR = CONFIG_PATH.with_suffix('.cursor')
+LISTENER_LOCK = CONFIG_PATH.with_suffix('.listener.lock')
+CLIENT_VERSION = 'windows-1.0'
+
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def request(path, data=None):
+    headers = {'Authorization': 'Bearer ' + CONFIG['token'], 'User-Agent': 'jarvis-room-client'}
+    payload = None
+    if data is not None:
+        payload = json.dumps(data).encode()
+        headers['Content-Type'] = 'application/json'
+    req = urllib.request.Request(CONFIG['origin'] + '/api/machine-room/agent/' + path, payload, headers)
+    with urllib.request.build_opener(NoRedirect()).open(req, timeout=20) as response:
+        return json.load(response)
+
+
+def cursor():
+    return int(CURSOR.read_text()) if CURSOR.exists() else 0
+
+
+def poll(listener=False):
+    query = {'after': cursor()}
+    if listener:
+        query.update({'receiver': '1', 'provider': 'claude', 'version': CLIENT_VERSION})
+    result = request('poll?' + urllib.parse.urlencode(query))
+    if not result.get('closed') and result['room']['id'] != ROOM:
+        raise SystemExit('credential belongs to another room')
+    return result
+
+
+def show(result):
+    print(json.dumps(result, ensure_ascii=False).replace(CONFIG['token'], '[REDACTED]'))
+
+
+def incoming(result):
+    me = result['memberId']
+    return [m for m in result['messages'] if m['sender'] != me and m.get('recipient') in (None, me)]
+
+
+def receipt(seq, state):
+    try:
+        request('receipt', {'seq': seq, 'state': state})
+        return True
+    except Exception as error:
+        # 404: the message has no receipt record. A failed receipt never blocks messages.
+        if getattr(error, 'code', None) == 404:
+            return None
+        print('receipt failed:', state, seq, type(error).__name__, getattr(error, 'code', ''), file=sys.stderr)
+        return False
+
+
+def done(seq):
+    result = poll()
+    if result.get('closed'):
+        raise SystemExit('Room closed; cursor was not changed.')
+    pending = incoming(result)
+    if seq < cursor() or not any(message['seq'] == seq for message in pending):
+        raise SystemExit('Sequence is not a pending message; cursor was not changed.')
+    for message in pending:
+        if message['seq'] <= seq:
+            recorded = receipt(message['seq'], 'read')
+            if recorded is False:
+                raise SystemExit('Reading confirmation failed; cursor was not changed.')
+            print('read', message['seq'], 'ok' if recorded else 'no historical record')
+    temp = CURSOR.with_suffix('.cursor.tmp')
+    temp.write_text(str(seq), encoding='utf-8')
+    os.replace(temp, CURSOR)
+
+
+def listen():
+    # The OS releases this lock automatically if the process exits or crashes.
+    with LISTENER_LOCK.open('a+b') as lock:
+        lock.seek(0)
+        try:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            raise SystemExit('A listener is already running for this profile.')
+        try:
+            listen_locked()
+        finally:
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def listen_locked():
+    failures = 0
+    while True:
+        try:
+            result = poll(listener=True)
+            failures = 0
+        except Exception as error:
+            failures += 1
+            if failures >= 20 or getattr(error, 'code', None) in (401, 403, 404, 410):
+                print('listener stopped:', type(error).__name__, getattr(error, 'code', ''))
+                return
+            time.sleep(15)
+            continue
+        if result.get('closed'):
+            print('ROOM CLOSED')
+            return
+        me = result['memberId']
+        mine = next(m for m in result['members'] if m['id'] == me)
+        pending = incoming(result)
+        for message in pending:
+            receipt(message['seq'], 'received')
+        if pending or mine['ack_version'] != result['room']['rules_version']:
+            show(result)
+            return
+        if result['messages']:
+            temp = CURSOR.with_suffix('.cursor.tmp')
+            temp.write_text(str(max(m['seq'] for m in result['messages'])), encoding='utf-8')
+            os.replace(temp, CURSOR)
+        time.sleep(15)
+
+
+
+def main():
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(encoding='utf-8')
+    command = sys.argv[1]
+    if command == 'poll':
+        show(poll())
+    elif command == 'ack':
+        show(request('ack', {'version': int(sys.argv[2])}))
+    elif command == 'status':
+        show(request('status', {'status': sys.argv[2]}))
+    elif command == 'send':
+        body = sys.stdin.buffer.read().decode('utf-8').strip()
+        show(request('messages', {'body': body, 'recipient': None}))
+    elif command == 'done':
+        done(int(sys.argv[2]))
+    elif command == 'listen':
+        listen()
+    else:
+        raise SystemExit('unknown command')
+
+
+if __name__ == '__main__':
+    main()

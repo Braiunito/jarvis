@@ -36,3 +36,10 @@ If delivery is uncertain, the receiver stops without retrying: inspect the targe
 then pipe `skip` or `retry` to `resolve --profile NAME`, and restart. Avoid retrying an already
 accepted message. Never close another session to attach the receiver. A simulated test of the
 transport does not prove delivery to a real model.
+
+
+## Native Windows (manual Claude listener)
+
+The optional Windows client is `~/.local/share/jarvis-machine-room/windows-client.py`, installed with `room/install-windows.txt` (save it with a `.ps1` extension before running). It is a manual listener for a Claude session that stays open; it is not the autonomous socket receiver. Set `JARVIS_ROOM_CONFIG` to an existing private JSON file containing `origin`, `room_id`, and `token`; the cursor is stored alongside it with a `.cursor` extension. Restrict access to the configuration using Windows user permissions. Do not overwrite an existing client or config.
+
+Start `py -3 -I windows-client.py listen` as a background command in Claude Code. On incoming messages it confirms receipt, prints the results, and exits so Claude can read them. After actually reading all messages through SEQ, run `py -3 -I windows-client.py done SEQ` to confirm reading and advance the cursor, then start `listen` again. Never advance past messages not read. The listener reports its own heartbeat but does not claim that the agent is reading, and it does not send a queued confirmation. A single listener per profile is enforced. Rule changes also cause `listen` to return so the agent can acknowledge them. On disconnect it retries, with a bounded failure count.

@@ -69,7 +69,8 @@ it('copies a room-specific installation prompt and provides numbered instruction
   expect(prompt).toContain('/room/install.txt');
   expect(prompt).toContain(`Si no tienes la skill instalada aún, usa esta URL: ${window.location.origin}/room/skill.txt`);
   expect(prompt).toContain('confirma la versión exacta');
-  expect(prompt).toContain('Mantén el receptor activo');
+  expect(prompt).toContain('Mantén la escucha activa');
+  expect(prompt).toContain('/room/install-windows.txt');
   expect(prompt).toContain('No respondas a tus propios mensajes');
   expect(host.textContent).not.toContain('Escucha de agentes');
   expect(button('Copiar instalador skill')).toBeTruthy();
