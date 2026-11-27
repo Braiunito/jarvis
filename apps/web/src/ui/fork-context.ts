@@ -42,7 +42,7 @@ export function forkContext(turns: Turn[], key: string, point: 'user' | 'answer'
     partial ? 'Algunos mensajes anteriores o respuestas completas podrían no estar disponibles.' : null,
     attachments ? 'Los archivos adjuntos no se copian a esta sesión.' : null,
   ].filter(Boolean).join(' ');
-  return `Contexto de una conversación anterior hasta el mensaje elegido. Incluye solo las preguntas y respuestas finales. Si necesitas detalles adicionales, usa la referencia a la sesión original.\n${reference}${limitations ? `\n${limitations}` : ''}\n\n${history}\n\n---\nMi nueva tarea:\n`;
+  return `Contexto de una conversación anterior hasta el mensaje elegido. Incluye solo las preguntas y respuestas finales. Si necesitas detalles adicionales, usa la referencia a la sesión original.\n${reference}${limitations ? `\n${limitations}` : ''}\n\n${history}`;
 }
 
 /** Localiza el mismo turno en una transcripción completa; nunca adivina si es ambiguo. */

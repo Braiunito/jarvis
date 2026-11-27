@@ -30,6 +30,7 @@ import { useAnnounceOnChange } from '../ui/announce.jsx';
 import { Boundary } from '../ui/boundary.jsx';
 import { Composer } from '../ui/composer.jsx';
 import { findForkTurn, forkContext } from '../ui/fork-context.js';
+import { attachForkContext, decodeForkDraft, encodeForkDraft } from '../ui/fork-metadata.js';
 import { get, post, put } from '../api/client.js';
 import { navigate } from '../router.js';
 import { useChatFollow } from '../ui/chat-follow.js';
@@ -389,7 +390,7 @@ function Thread({ workspace, runs, attachments, messages, loading, error, trunca
       const created = await post<{ workspace: Workspace }>('/api/sessions/new', {
         host: workspace.ref.host, provider: workspace.ref.provider, cwd: workspace.cwd, mode: 'task',
       });
-      await put(`/api/workspaces/${created.workspace.id}/draft`, { body: context, expectedVersion: 0 });
+      await put(`/api/workspaces/${created.workspace.id}/draft`, { body: encodeForkDraft(context, ''), expectedVersion: 0 });
       navigate(`/w/${created.workspace.id}`);
     } catch (error) {
       setForkError(error instanceof Error ? error.message : 'No se pudo bifurcar la conversación.');
@@ -639,6 +640,7 @@ function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, 
    */
   const [excluded, setExcluded] = useState<string[]>([]);
   const [body, setBody] = useState('');
+  const [inheritedContext, setInheritedContext] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
 
   /**
@@ -647,7 +649,10 @@ function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, 
    */
   useEffect(() => {
     const mirrored = window.localStorage.getItem(draftMirrorKey(workspaceId));
-    setBody(mirrored && mirrored !== draftBody ? mirrored : draftBody);
+    const saved = mirrored && mirrored !== draftBody ? mirrored : draftBody;
+    const fork = decodeForkDraft(saved);
+    setInheritedContext(fork?.context ?? null);
+    setBody(fork?.body ?? saved);
     setDirty(Boolean(mirrored && mirrored !== draftBody));
     // Sólo al cambiar de sesión: el borrador del servidor se refresca solo y no debe pisar lo escrito.
   }, [workspaceId]);
@@ -657,12 +662,13 @@ function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, 
   const onChangeBody = useCallback((value: string) => {
     setBody(value);
     setDirty(true);
-    window.localStorage.setItem(draftMirrorKey(workspaceId), value);
+    const saved = inheritedContext ? encodeForkDraft(inheritedContext, value) : value;
+    window.localStorage.setItem(draftMirrorKey(workspaceId), saved);
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => {
-      saveDraft.mutate({ body: value, expectedVersion: draftVersion }, { onSuccess: () => setDirty(false) });
+      saveDraft.mutate({ body: saved, expectedVersion: draftVersion }, { onSuccess: () => setDirty(false) });
     }, 600);
-  }, [saveDraft, draftVersion, workspaceId]);
+  }, [saveDraft, draftVersion, workspaceId, inheritedContext]);
 
   const staged = attachments.filter((file) => file.state === 'staged');
   const attached = staged.filter((file) => !excluded.includes(file.id));
@@ -671,8 +677,9 @@ function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, 
     if (!body.trim()) return;
     // La clave de idempotencia es del envío, no del render: un doble toque manda la misma.
     const idempotencyKey = `${workspaceId}:${draftVersion}:${model}:${body.length}:${body.slice(0, 24)}`;
+    if (timer.current) { window.clearTimeout(timer.current); timer.current = null; }
     await createRun.mutateAsync({
-      prompt: body,
+      prompt: inheritedContext ? attachForkContext(body, inheritedContext) : body,
       permissionProfile: profile,
       idempotencyKey,
       ...(model ? { model } : {}),
@@ -680,6 +687,7 @@ function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, 
     });
     // El borrador sólo se limpia cuando el servidor ya tiene el trabajo.
     setBody('');
+    setInheritedContext(null);
     setDirty(false);
     window.localStorage.removeItem(draftMirrorKey(workspaceId));
     saveDraft.mutate({ body: '', expectedVersion: draftVersion });
@@ -733,6 +741,7 @@ function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, 
               </div>
             ) : null}
             <ErrorNote error={upload.error} />
+            {inheritedContext ? <p className="tiny muted fork-context-note"><Glyph icon={ACTION_ICON.fork} size={13} /> Contexto de la sesión original incluido</p> : null}
             {/*
               * El permiso se queda a la vista y entero: es lo que decide qué puede tocar el agente
               * en una máquina de verdad. Lo único que se compacta es la explicación, a una línea.

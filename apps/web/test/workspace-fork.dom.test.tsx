@@ -2,6 +2,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { WorkspaceScreen } from '../src/screens/workspace.jsx';
+import { decodeForkDraft } from '../src/ui/fork-metadata.js';
 
 const messages = [
   { role: 'user', text: 'Primera pregunta', at: '2026-11-01T10:00:00Z', kind: 'text', label: null, provenance: 'remote-transcript' },
@@ -44,10 +45,12 @@ it('crea otra sesión y guarda solo el contexto hasta la respuesta elegida', asy
     const call = fetchMock.mock.calls.find(([url]) => url === '/api/workspaces/child/draft');
     expect(call).toBeDefined();
     const body = JSON.parse(String(call![1]?.body)) as { body: string };
-    expect(body.body).toContain('Primera respuesta');
-    expect(body.body).toContain('Sesión original: sid');
-    expect(body.body).toContain('/w/origin');
-    expect(body.body).not.toContain('Pregunta posterior');
+    const draft = decodeForkDraft(body.body);
+    expect(draft?.body).toBe('');
+    expect(draft?.context).toContain('Primera respuesta');
+    expect(draft?.context).toContain('Sesión original: sid');
+    expect(draft?.context).toContain('/w/origin');
+    expect(draft?.context).not.toContain('Pregunta posterior');
     expect(window.location.pathname).toBe('/w/child');
   } finally { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); window.history.replaceState({}, '', '/'); }
 });

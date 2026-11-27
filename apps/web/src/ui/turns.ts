@@ -19,13 +19,14 @@
  * Sin React a propósito: es una función de datos a datos y se prueba sin navegador.
  */
 import type { Run, TranscriptMessage } from '@jarvis/contracts';
+import { stripForkContext, stripForkPreview } from './fork-metadata.js';
 
 export type PromptAttachment = { name: string; mime: string; size: number | null };
 
 /** Separa únicamente el preámbulo de adjuntos generado por Jarvis, no el texto del usuario. */
 export function parsePrompt(input: string): { text: string; attachments: PromptAttachment[] } {
   const attachments: PromptAttachment[] = [];
-  const withoutEnvironment = input.replace(/<environment_context>[^]*?<\/environment_context>/gi, '');
+  const withoutEnvironment = stripForkContext(input).replace(/<environment_context>[^]*?<\/environment_context>/gi, '');
   const text = withoutEnvironment.replace(/^\s*\[jarvis attachments\] The core staged these user-provided files on this execution host\.\r?\n(?:[^\n]*\n)*?(?=\s*\n|$)/i, (block) => {
     for (const line of block.split('\n')) {
       const match = line.match(/^\s*- "([^"]+)" \(([^,()]+),\s*(\d+) bytes\):/);
@@ -107,7 +108,7 @@ export function transcriptTurns(messages: TranscriptMessage[]): Array<Extract<Tu
 function matches(turn: Extract<Turn, { kind: 'transcript' }>, run: Run): boolean {
   if (!turn.prompt || !run.promptPreview) return false;
   const a = normalize(parsePrompt(turn.prompt).text);
-  const b = normalize(parsePrompt(run.promptPreview).text);
+  const b = normalize(parsePrompt(stripForkPreview(run.promptPreview)).text);
   const probe = Math.min(80, a.length, b.length);
   if (probe < 4 || a.slice(0, probe) !== b.slice(0, probe)) return false;
   if (!turn.at) return true;
@@ -165,7 +166,7 @@ export function buildTurns(messages: TranscriptMessage[], runs: Run[]): Turn[] {
     const run = runTurns.get(index);
     const entry: Turn = run
       ? {
-        kind: 'run', key: `r${run.id}`, at: run.createdAt, prompt: turn.prompt ?? run.promptPreview,
+        kind: 'run', key: `r${run.id}`, at: run.createdAt, prompt: turn.prompt ?? (parsePrompt(stripForkPreview(run.promptPreview ?? '')).text || null),
         answer: runAnswer(run) ?? turn.answer, attachments: turn.attachments, messages: turn.messages, run,
       }
       : turn;
@@ -174,7 +175,7 @@ export function buildTurns(messages: TranscriptMessage[], runs: Run[]): Turn[] {
 
   for (const run of loose) {
     result.push({
-      turn: { kind: 'run', key: `r${run.id}`, at: run.createdAt, prompt: parsePrompt(run.promptPreview ?? '').text || null, answer: runAnswer(run), attachments: parsePrompt(run.promptPreview ?? '').attachments, run },
+      turn: { kind: 'run', key: `r${run.id}`, at: run.createdAt, prompt: parsePrompt(stripForkPreview(run.promptPreview ?? '')).text || null, answer: runAnswer(run), attachments: parsePrompt(run.promptPreview ?? '').attachments, run },
       time: Date.parse(run.createdAt),
       order: Number.MAX_SAFE_INTEGER,
     });
