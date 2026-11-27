@@ -5,7 +5,7 @@ import { identityOf } from '../app.js';
 import type { CoreServices } from '../services.js';
 import { MACHINE_ROOM_SKILL } from './skill.js';
 
-type Room = { id: string; created_at: string; closed_at: string | null; rules: string; rules_version: number; context: string; context_version: number };
+type Room = { id: string; name: string; created_at: string; closed_at: string | null; rules: string; rules_version: number; context: string; context_version: number };
 type Member = { id: string; room_id: string; name: string; rules: string; status: string; seen_at: string | null; receiver_seen_at: string | null; receiver_provider: string | null; receiver_version: string | null; ack_version: number; revoked_at: string | null };
 const hash = (token: string): string => createHash('sha256').update(token).digest('hex');
 const now = (): string => new Date().toISOString();
@@ -71,12 +71,29 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
     if (!result.changes) throw new JarvisError('CONFLICT', 'context changed; reload before saving');
   };
   app.get(`${prefix}/skill`, async (_req, reply) => reply.type('text/markdown; charset=utf-8').header('content-disposition', 'attachment; filename=SKILL.md').send(MACHINE_ROOM_SKILL));
-  app.get(prefix, async () => ({ rooms: db.prepare('SELECT * FROM machine_rooms ORDER BY created_at DESC LIMIT 50').all() }));
+  app.get(prefix, async () => ({ rooms: db.prepare('SELECT * FROM machine_rooms ORDER BY created_at DESC').all() }));
   app.post(prefix, async () => {
     const id = randomUUID();
     db.prepare('INSERT INTO machine_rooms(id, created_at, rules) SELECT ?, ?, rules FROM machine_room_settings WHERE id = 1').run(id, now());
     event(id, 'room_created');
     return { room: getRoom(id) };
+  });
+  app.put(`${prefix}/:id/name`, async (req) => {
+    const room = getRoom((req.params as { id: string }).id);
+    const name = text(body(req).name, 100, true).trim();
+    db.prepare('UPDATE machine_rooms SET name = ? WHERE id = ?').run(name, room.id);
+    return { room: getRoom(room.id) };
+  });
+  app.delete(`${prefix}/:id`, async (req) => {
+    const room = getRoom((req.params as { id: string }).id);
+    if (!room.closed_at) fail('close the room before deleting it');
+    db.transaction(() => {
+      db.prepare('DELETE FROM machine_messages WHERE room_id = ?').run(room.id);
+      db.prepare('DELETE FROM machine_members WHERE room_id = ?').run(room.id);
+      db.prepare('DELETE FROM machine_room_events WHERE room_id = ?').run(room.id);
+      db.prepare('DELETE FROM machine_rooms WHERE id = ?').run(room.id);
+    })();
+    return { ok: true };
   });
   app.get(`${prefix}/:id`, async (req) => {
     const room = getRoom((req.params as { id: string }).id);

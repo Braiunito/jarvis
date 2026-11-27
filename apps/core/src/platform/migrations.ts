@@ -781,4 +781,9 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE machine_message_receipts ADD COLUMN queued_at TEXT;
     `,
   },
+  {
+    version: 25,
+    name: 'machine_room_names',
+    sql: `ALTER TABLE machine_rooms ADD COLUMN name TEXT NOT NULL DEFAULT '';`,
+  },
 ];

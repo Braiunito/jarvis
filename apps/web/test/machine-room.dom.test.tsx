@@ -129,7 +129,7 @@ it('opens a room from its URL, preserves it on remount and follows navigation', 
   const select = host.querySelector('select[aria-label="Sala"]') as HTMLSelectElement;
   await act(async () => { select.value = ''; select.dispatchEvent(new Event('change', { bubbles: true })); });
   expect(window.location.pathname).toBe('/machine-room');
-  expect(host.textContent).toContain('Tu espacio de coordinación');
+  expect(host.textContent).toContain('Abrir sala');
   await act(async () => { window.history.pushState({}, '', '/machine-room/room-a'); window.dispatchEvent(new PopStateEvent('popstate')); });
   await settle();
   expect(host.textContent).toContain('Sala abierta');
@@ -243,4 +243,40 @@ it('explains a failed send and preserves the message for review', async () => {
   expect(host.textContent).toContain('No se pudo confirmar el envío del mensaje');
   expect(host.textContent).toContain('HTTP 502');
   expect(input.value).toBe('Hola');
+});
+
+
+it('lists rooms, renames them and opens the selected room', async () => {
+  let current = { ...room, name: 'Proyecto' };
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith('/room-a/name') && init?.method === 'PUT') { current = { ...current, name: 'Equipo' }; return json({ room: current }); }
+    return url.endsWith('/room-a') ? json({ room: current, members: [], messages: [] }) : json({ rooms: [current] });
+  }));
+  await act(async () => { root.render(<MachineRoomScreen />); });
+  await settle();
+  expect(host.textContent).toContain('Proyecto');
+  await act(async () => { (host.querySelector('button[aria-label="Renombrar Proyecto"]') as HTMLButtonElement).click(); });
+  const input = host.querySelector('input[aria-label="Nombre de la sala"]') as HTMLInputElement;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'Equipo'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  await act(async () => { input.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  await settle();
+  expect(host.textContent).toContain('Equipo');
+  await act(async () => { button('Abrir sala').click(); });
+  await settle();
+  expect(window.location.pathname).toBe('/machine-room/room-a');
+  expect(host.querySelector('.machine-room-bar')?.textContent).toContain('Equipo');
+});
+
+it('removes a closed room only after confirmation', async () => {
+  const closed = { ...room, name: 'Cerrada', closed_at: '2026-01-02T00:00:00Z' };
+  const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => init?.method === 'DELETE' ? json({ ok: true }) : json({ rooms: [closed] }));
+  vi.stubGlobal('fetch', request);
+  vi.stubGlobal('confirm', vi.fn(() => true));
+  await act(async () => { root.render(<MachineRoomScreen />); });
+  await settle();
+  await act(async () => { button('Eliminar').click(); });
+  await settle();
+  expect(request).toHaveBeenCalledWith('/api/machine-room/room-a', expect.objectContaining({ method: 'DELETE' }));
+  expect(host.textContent).not.toContain('Cerrada');
 });

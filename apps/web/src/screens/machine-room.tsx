@@ -1,12 +1,12 @@
 import { Fragment, useEffect, useRef, useState, type JSX } from 'react';
 import { Check, CheckCheck } from 'lucide-react';
-import { ApiError, UnauthenticatedError, get, post, put } from '../api/client.js';
+import { ApiError, UnauthenticatedError, api, get, post, put } from '../api/client.js';
 import { useRoute } from '../router.js';
 import { usePageMeta } from '../ui/page-meta.jsx';
 import { ACTION_ICON, Glyph, NAV_ICON, STATUS_ICON } from '../ui/icons.jsx';
 import { machineRoomInstallPrompt } from './machine-room-install.js';
 
-type Room = { id: string; created_at: string; closed_at: string | null; rules: string; rules_version: number; context: string; context_version: number };
+type Room = { id: string; name?: string; created_at: string; closed_at: string | null; rules: string; rules_version: number; context: string; context_version: number };
 type Member = { id: string; name: string; status: string; seen_at: string | null; receiver_seen_at?: string | null; receiver_provider?: string | null; receiver_version?: string | null; rules: string; revoked_at: string | null };
 type Message = { seq: number; sender: string; recipient: string | null; body: string; created_at: string };
 type Receipt = { message_seq: number; member_id: string; received_at: string | null; queued_at?: string | null; read_at: string | null };
@@ -48,6 +48,19 @@ function roomError(action: string, error: unknown): string {
     return `${action}: ${detail} (HTTP ${error.status}${request}).`;
   }
   return `${action}: no se pudo conectar con Jarvis. Comprobá tu conexión.`;
+}
+
+const roomName = (room: Room): string => room.name?.trim() || `Sala ${room.id.slice(0, 8)}`;
+
+function RoomTitle({ room, onRename }: { room: Room; onRename: (id: string, name: string) => Promise<boolean> }): JSX.Element {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState('');
+  const [saving, setSaving] = useState(false);
+  if (editing) return <form className="machine-room-rename" onSubmit={(event) => { event.preventDefault(); if (!value.trim() || saving) return; setSaving(true); void onRename(room.id, value.trim()).then((ok) => { if (ok) setEditing(false); }).finally(() => setSaving(false)); }}>
+    <input className="input" autoFocus aria-label="Nombre de la sala" maxLength={100} required value={value} onChange={(event) => setValue(event.target.value)} />
+    <button className="btn small" disabled={saving || !value.trim()}>Guardar</button><button className="btn small ghost" type="button" onClick={() => setEditing(false)}>Cancelar</button>
+  </form>;
+  return <div className="machine-room-title"><strong>{roomName(room)}</strong><button className="btn small ghost" type="button" aria-label={`Renombrar ${roomName(room)}`} onClick={() => { setValue(room.name ?? ''); setEditing(true); }}><Glyph icon={ACTION_ICON.rename} /> Renombrar</button></div>;
 }
 
 export function MachineRoomScreen(): JSX.Element {
@@ -98,6 +111,26 @@ export function MachineRoomScreen(): JSX.Element {
   const select = (id: string): void => {
     if (id !== selected) route.navigate(id ? `/machine-room/${encodeURIComponent(id)}` : '/machine-room');
   };
+  const renameRoom = async (id: string, name: string): Promise<boolean> => {
+    setError('');
+    try {
+      const result = await put<{ room: Room }>(`/api/machine-room/${encodeURIComponent(id)}/name`, { name });
+      setRooms((previous) => previous.map((room) => room.id === id ? result.room : room));
+      setDetail((previous) => previous?.room.id === id ? { ...previous, room: result.room } : previous);
+      return true;
+    } catch (e) { setError(roomError('No se pudo renombrar la sala', e)); return false; }
+  };
+  const closeRoom = (room: Room): void => {
+    if (!window.confirm(`¿Cerrar ${roomName(room)}? Se desconectarán sus participantes y se eliminará el contexto temporal.`)) return;
+    setError(''); void post(`/api/machine-room/${encodeURIComponent(room.id)}/close`).then(() => { loadRooms(); if (selectedRef.current === room.id) load(room.id); }).catch((e: unknown) => setError(roomError('No se pudo cerrar la sala', e)));
+  };
+  const deleteRoom = (room: Room): void => {
+    if (!window.confirm(`¿Eliminar ${roomName(room)}? Se borrarán sus mensajes y accesos de forma permanente.`)) return;
+    setError(''); void api(`/api/machine-room/${encodeURIComponent(room.id)}`, { method: 'DELETE' }).then(() => {
+      setRooms((previous) => previous.filter((item) => item.id !== room.id));
+      if (selectedRef.current === room.id) select('');
+    }).catch((e: unknown) => setError(roomError('No se pudo eliminar la sala', e)));
+  };
   const action = (operation: Promise<unknown>): void => {
     setError(''); void operation.then(() => { load(selected); loadRooms(); }).catch((e: unknown) => setError(roomError('No se pudo completar la acción', e)));
   };
@@ -135,17 +168,18 @@ export function MachineRoomScreen(): JSX.Element {
     <header className="machine-header">
       <div><span className="machine-eyebrow"><Glyph icon={NAV_ICON.sessions} size={14} /> ESPACIO COMPARTIDO</span><h2>Sala de máquinas</h2><p>Coordina agentes, comparte contexto y sigue la conversación.</p></div>
       <div className="machine-toolbar">
-        <select className="select" aria-label="Sala" value={selected} onChange={(e) => select(e.target.value)}><option value="">Elegir sala</option>{selected && !rooms.some((room) => room.id === selected) && <option value={selected}>Sala · {selected.slice(0, 8)}</option>}{rooms.map((room) => <option key={room.id} value={room.id}>{new Date(room.created_at).toLocaleString()} {room.closed_at ? '· cerrada' : '· abierta'}</option>)}</select>
-        <div className="machine-toolbar-actions"><button className="btn machine-skill-button" type="button" onClick={() => { void copySkillUrl(); }}>Copiar instalador skill</button>
-        <button className="btn primary" type="button" onClick={() => { void post<{ room: Room }>('/api/machine-room').then((r) => { loadRooms(); select(r.room.id); }).catch((e: unknown) => setError(roomError('No se pudo completar la acción', e))); }}><Glyph icon={ACTION_ICON.new} /> Nueva sala</button></div>
+        <select className="select" aria-label="Sala" value={selected} onChange={(e) => select(e.target.value)}><option value="">Elegir sala</option>{selected && !rooms.some((room) => room.id === selected) && <option value={selected}>Sala · {selected.slice(0, 8)}</option>}{rooms.map((room) => <option key={room.id} value={room.id}>{roomName(room)} {room.closed_at ? '· cerrada' : '· abierta'}</option>)}</select>
+        <div className="machine-toolbar-actions"><button className="btn primary" type="button" onClick={() => { void post<{ room: Room }>('/api/machine-room').then((r) => { loadRooms(); select(r.room.id); }).catch((e: unknown) => setError(roomError('No se pudo crear la sala', e))); }}><Glyph icon={ACTION_ICON.new} /> Nueva sala</button><button className="btn machine-skill-button" type="button" onClick={() => { void copySkillUrl(); }}>Copiar instalador skill</button></div>
       </div>
     </header>
     <div className="machine-skill-feedback"><p role="status">{skillCopyStatus}</p>{showSkillUrl && <label>Enlace del instalador <input className="input" readOnly value={skillUrl} onFocus={(event) => event.currentTarget.select()} /></label>}</div>
     {error && <p role="alert" className="notice danger">{error}</p>}
     {syncError && <p role="status" className="notice">{syncError}</p>}
-    {!detail ? <div className="machine-empty"><span className="machine-empty-icon"><Glyph icon={NAV_ICON.sessions} size={24} /></span><h3>Tu espacio de coordinación</h3><p>Elige una sala para ver los mensajes y las máquinas, o crea una para empezar.</p></div> : <>
-      <div className="machine-room-bar"><span className={`machine-room-state ${detail.room.closed_at ? '' : 'online'}`}><span aria-hidden="true">●</span> {detail.room.closed_at ? 'Sala cerrada' : 'Sala abierta'}</span><span className="machine-room-id" title={detail.room.id}>Sala · {detail.room.id.slice(0, 8)}</span><span className="machine-room-count">{detail.members.filter((m) => !m.revoked_at).length} participantes</span>
-        {!detail.room.closed_at && <button type="button" className="btn small ghost machine-close" onClick={() => { if (window.confirm('¿Desconectar esta sala? Se eliminará el contexto temporal.')) action(post(`/api/machine-room/${selected}/close`)); }}>Cerrar sala</button>}
+    {!selected ? <section className="machine-room-list" aria-label="Salas"><div className="machine-section-head"><div><h3>Salas</h3><p>Abre una sala para ver su conversación y participantes.</p></div><span className="machine-counter">{rooms.length}</span></div>
+      {rooms.length === 0 ? <div className="machine-empty"><span className="machine-empty-icon"><Glyph icon={NAV_ICON.sessions} size={24} /></span><h3>Tu espacio de coordinación</h3><p>Crea una sala para empezar.</p></div> : <div className="machine-room-cards">{rooms.map((room) => <article className="machine-panel machine-room-card" key={room.id}><RoomTitle room={room} onRename={renameRoom} /><p><span className={`machine-room-state ${room.closed_at ? '' : 'online'}`}>{room.closed_at ? 'Cerrada' : 'Abierta'}</span> · Creada {new Date(room.created_at).toLocaleString()}</p><div className="machine-actions"><button className="btn small primary" type="button" onClick={() => select(room.id)}>Abrir sala</button>{room.closed_at ? <button className="btn small ghost" type="button" onClick={() => deleteRoom(room)}>Eliminar</button> : <button className="btn small ghost" type="button" onClick={() => closeRoom(room)}>Cerrar sala</button>}</div></article>)}</div>}
+    </section> : !detail ? <div className="machine-empty"><p>{syncError ? 'No se pudo cargar la sala.' : 'Cargando sala…'}</p></div> : <>
+      <div className="machine-room-bar"><RoomTitle room={detail.room} onRename={renameRoom} /><span className={`machine-room-state ${detail.room.closed_at ? '' : 'online'}`}><span aria-hidden="true">●</span> {detail.room.closed_at ? 'Sala cerrada' : 'Sala abierta'}</span><span className="machine-room-id" title={detail.room.id}>ID · {detail.room.id.slice(0, 8)}</span><span className="machine-room-count">{detail.members.filter((m) => !m.revoked_at).length} participantes</span>
+        {detail.room.closed_at ? <button type="button" className="btn small ghost machine-close" onClick={() => deleteRoom(detail.room)}>Eliminar sala</button> : <button type="button" className="btn small ghost machine-close" onClick={() => closeRoom(detail.room)}>Cerrar sala</button>}
       </div>
       <div className="machine-layout">
         <section className="machine-chat" aria-label="Conversación de la sala">

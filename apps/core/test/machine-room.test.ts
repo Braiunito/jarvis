@@ -14,11 +14,26 @@ const services = buildServices({ db: openDatabase({ path: ':memory:' }), index: 
 const app = buildApp({ services });
 const admin = { 'x-jarvis-identity': signed('person') };
 const agent = (token: string) => ({ 'x-jarvis-identity': signed('svc:machine-room'), 'x-jarvis-room-token': token });
-const call = (method: 'GET' | 'POST' | 'PUT', url: string, payload?: object, headers = admin) => app.inject({ method, url: `/api/machine-room${url}`, headers, ...(payload ? { payload } : {}) });
+const call = (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: object, headers = admin) => app.inject({ method, url: `/api/machine-room${url}`, headers, ...(payload ? { payload } : {}) });
 beforeAll(async () => { await app.ready(); });
 afterAll(async () => { await app.close(); services.close(); });
 
 describe('machine room protocol', () => {
+  it('renames existing rooms and deletes closed rooms without affecting others', async () => {
+    const id = (await call('POST', '')).json().room.id as string;
+    const other = (await call('POST', '')).json().room.id as string;
+    expect((await call('PUT', `/${id}/name`, { name: '  Pruebas  ' })).json().room.name).toBe('Pruebas');
+    expect((await call('PUT', `/${id}/name`, { name: '   ' })).statusCode).toBe(400);
+    expect((await call('GET', '')).json().rooms.find((room: { id: string }) => room.id === id).name).toBe('Pruebas');
+    const member = (await call('POST', `/${id}/members`, { name: 'Agent' })).json() as { token: string };
+    await call('POST', `/${id}/messages`, { body: 'hello' });
+    expect((await call('DELETE', `/${id}`)).statusCode).toBe(400);
+    await call('POST', `/${id}/close`);
+    expect((await call('DELETE', `/${id}`)).statusCode).toBe(200);
+    expect((await call('GET', `/${id}`)).statusCode).toBe(404);
+    expect((await call('GET', '/agent/poll', undefined, agent(member.token))).statusCode).toBe(401);
+    expect((await call('GET', `/${other}`)).statusCode).toBe(200);
+  });
   it('tracks receipts per intended recipient without treating polling as reading', async () => {
     const room = (await call('POST', '')).json().room.id as string;
     const a = (await call('POST', `/${room}/members`, { name: 'A' })).json() as { id: string; token: string };

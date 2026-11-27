@@ -2559,3 +2559,13 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 .machine-ticks { display: inline-flex; align-items: center; color: var(--text-muted); }
 .machine-ticks.read { color: #2395f3; }
 @media (prefers-color-scheme: light) { .machine-ticks.read { color: #0066b8; } }
+
+/* Lista y nombre de las salas. */
+.machine-room-list { display: grid; gap: 14px; }
+.machine-room-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 10px; }
+.machine-room-card { display: grid; align-content: start; gap: 8px; }
+.machine-room-card p { margin: 0; color: var(--text-muted); font-size: 12px; }
+.machine-room-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.machine-room-title strong { color: var(--text-strong); overflow-wrap: anywhere; }
+.machine-room-rename { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.machine-room-rename .input { flex: 1 1 160px; min-width: 0; }
