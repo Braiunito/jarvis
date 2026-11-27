@@ -17,8 +17,10 @@
  * montaje en vez de la cabecera.
  */
 import type { FastifyReply } from 'fastify';
+import Fastify from 'fastify';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { securityHeaders } from '../src/static.js';
+import { securityHeaders, serveStatic } from '../src/static.js';
 
 /** Lo justo de una respuesta para recoger cabeceras: `securityHeaders` sólo llama a `header()`. */
 function recorder(): { reply: FastifyReply; headers: Map<string, string> } {
@@ -49,6 +51,22 @@ const cspOf = (): Map<string, string> => {
 };
 
 describe('la CSP del documento de la aplicación', () => {
+  it('aísla el canvas incluso cuando se abre directamente', async () => {
+    const app = Fastify();
+    app.get('/canvas-frame.html', (_request, reply) => {
+      serveStatic(reply, resolve('apps/web/public'), '/canvas-frame.html');
+      return reply;
+    });
+    try {
+      const response = await app.inject('/canvas-frame.html');
+      expect(response.statusCode).toBe(200);
+      const csp = directives(String(response.headers['content-security-policy']));
+      expect(csp.get('sandbox')).toBe('allow-scripts');
+      expect(csp.get('connect-src')).toBe("'none'");
+      expect(csp.get('frame-ancestors')).toBe("'self'");
+      expect(response.headers['x-frame-options']).toBeUndefined();
+    } finally { await app.close(); }
+  });
   it('no deja que un contexto anidado se navegue fuera', () => {
     /*
      * Explícito y no heredado del `default-src`. Cae en `'self'` igual por el fallback, pero

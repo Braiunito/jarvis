@@ -1,0 +1,9 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Canvas</title></head><body><script>
+window.addEventListener('message', function receive(event) {
+  if (event.source !== window.parent || !event.data || event.data.type !== 'jarvis-canvas' || typeof event.data.html !== 'string') return;
+  window.removeEventListener('message', receive);
+  document.open();
+  document.write(event.data.html);
+  document.close();
+});
+</script></body></html>

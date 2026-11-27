@@ -146,6 +146,11 @@ export function serveStatic(
   const ext = extname(candidate).toLowerCase();
   const isHtml = ext === '.html';
   securityHeaders(reply, { isHtml }, secureCookies);
+  if (candidate === join(rootResolved, 'canvas-frame.html')) {
+    // Incluso abierto directamente, el documento nunca recibe el origen ni las cookies de Jarvis.
+    void reply.removeHeader('X-Frame-Options');
+    void reply.header('Content-Security-Policy', "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'");
+  }
   void reply
     .code(200)
     .header('Content-Type', MIME[ext] ?? 'application/octet-stream')

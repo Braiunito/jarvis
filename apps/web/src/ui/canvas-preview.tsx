@@ -1,8 +1,5 @@
 import { useState, type JSX } from 'react';
 
-/** El origen opaco y la CSP impiden que el HTML acceda a Jarvis o cargue recursos remotos. */
-const POLICY = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">`;
-
 export function CanvasPreview({ html }: { html: string }): JSX.Element {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -29,7 +26,7 @@ export function CanvasPreview({ html }: { html: string }): JSX.Element {
     </div>
     {open ? <>
       {editing ? <><textarea className="canvas-editor" aria-label="Código HTML del canvas" value={source} onChange={(event) => setSource(event.target.value)} /><button className="btn small" type="button" onClick={() => setRendered(source)}>Actualizar vista previa</button><span className="tiny muted"> Los cambios en el editor son temporales; descarga el HTML para guardarlos.</span></> : null}
-      <iframe title="Vista previa del canvas" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={POLICY + rendered} />
+      <iframe key={rendered} title="Vista previa del canvas" sandbox="allow-scripts" referrerPolicy="no-referrer" src="/canvas-frame.html" onLoad={(event) => event.currentTarget.contentWindow?.postMessage({ type: 'jarvis-canvas', html: rendered }, '*')} />
     </> : null}
   </section>;
 }
