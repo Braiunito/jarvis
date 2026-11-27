@@ -33,6 +33,7 @@ import { findForkTurn, forkContext } from '../ui/fork-context.js';
 import { attachForkContext, decodeForkDraft, encodeForkDraft } from '../ui/fork-metadata.js';
 import { get, post, put } from '../api/client.js';
 import { useChatFollow } from '../ui/chat-follow.js';
+import { useChatKeyboard } from '../ui/chat-keyboard.js';
 import { RunToast } from '../ui/run-toast.jsx';
 import { SideQuestion } from '../ui/side-question.jsx';
 import { readPermissionPreference, savePermissionPreference } from '../ui/permission-preference.js';
@@ -76,6 +77,7 @@ const durationOf = (run: Run | undefined): number | null =>
   run?.startedAt && run.finishedAt ? Date.parse(run.finishedAt) - Date.parse(run.startedAt) : null;
 
 export function WorkspaceScreen({ workspaceId }: { workspaceId: string }): JSX.Element {
+  useChatKeyboard();
   const [details, setDetails] = useState(false);
   const [expandAll, setExpandAll] = useState(0);
   useEffect(() => {
@@ -772,8 +774,9 @@ function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, 
         submitLabel="Enviar"
         submitting={createRun.isPending}
         disabled={upload.isPending || !modelOk}
-        rows={2}
-        controls={<>{provider === 'claude' || provider === 'codex' ? <SideQuestion workspaceId={workspaceId} model={model} /> : null}<span className={`permission-picker permission-${profile}`}><Glyph icon={PERMISSION_ICON[profile]} size={16} /><select className="select" aria-label="Permisos" value={profile} onChange={(event) => chooseProfile(event.target.value as PermissionProfile)} title={PERMISSION[profile].help}>
+        rows={1}
+        autoGrow
+        controls={<>{provider === 'claude' || provider === 'codex' ? <SideQuestion workspaceId={workspaceId} model={model} /> : null}<span className={`permission-picker permission-${profile}`}><Glyph icon={PERMISSION_ICON[profile]} size={16} /><span className="permission-current" aria-hidden="true">{PERMISSION[profile].name}</span><select className="select" aria-label="Permisos" value={profile} onChange={(event) => chooseProfile(event.target.value as PermissionProfile)} title={PERMISSION[profile].help}>
           <option value="safe">◉ Sólo lectura</option><option value="auto">✎ Puede editar</option><option value="yolo">⚡ Sin restricciones</option>
         </select></span><span className="composer-spacer" /><ModelPicker provider={provider} value={model} onChange={setModel} /></>}
         uploading={upload.isPending}

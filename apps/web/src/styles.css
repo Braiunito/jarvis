@@ -2565,6 +2565,78 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 .machine-message-footer { display: flex; justify-content: flex-end; align-items: center; gap: 4px; margin-top: 9px; color: var(--text-muted); font-size: 10px; line-height: 1.4; }
 .machine-message-footer time, .machine-message .chat-user .machine-message-footer time { float: none; margin: 0; color: inherit; font-size: inherit; }
 
+/* La conversación conserva espacio para leer; los controles siguen visibles y operables. */
+.workspace-page .ws-composer { padding: 6px 0; }
+.workspace-page .ws-composer .composer-bar { gap: 4px; border-radius: 14px; }
+.workspace-page .ws-composer .composer-field { min-height: 40px; max-height: 160px; resize: none; overflow-y: auto; }
+.workspace-page .ws-composer .permission-help { font-size: 11px; line-height: 1.3; }
+.permission-current { display: none; }
+.model-current { display: none; }
+
+@media (max-width: 1024px) {
+  .shell:has(.workspace-page) .topbar { flex-wrap: nowrap; gap: 6px; padding: max(5px, env(safe-area-inset-top)) 10px 5px; }
+  .shell:has(.workspace-page) .page-heading { flex: 1 1 auto; overflow: hidden; }
+  .shell:has(.workspace-page) .topbar-search { order: initial; flex: 0 0 38px; width: 38px; min-height: 38px; margin: 0; padding: 0; justify-content: center; }
+  .shell:has(.workspace-page) .topbar-search .grow, .shell:has(.workspace-page) .topbar-search .kbd { display: none; }
+  .shell:has(.workspace-page) .topbar-right { gap: 3px; margin-left: 0; }
+  .shell:has(.workspace-page) .topbar-right .chip { min-height: 38px; padding: 0 7px; }
+  .shell:has(.workspace-page) .topbar-right .btn { min-height: 38px; width: 38px; }
+  .shell:has(.workspace-page) .rail { padding-top: 2px; padding-bottom: calc(2px + env(safe-area-inset-bottom)); }
+  .shell:has(.workspace-page) .nav a, .shell:has(.workspace-page) .rail-details { min-height: 48px; }
+  .shell:has(.workspace-page) .workarea { padding-bottom: calc(52px + env(safe-area-inset-bottom)); }
+  .workspace-page .ws-composer { bottom: calc(52px + env(safe-area-inset-bottom)); }
+  .workspace-page .ws-head { flex-wrap: nowrap; align-items: center; gap: 6px; padding: 5px 8px 7px; }
+  .workspace-page .ws-title { min-width: 0; }
+  .workspace-page .ws-title .title-edit { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .workspace-page .ws-meta { flex-wrap: nowrap; overflow-x: auto; gap: 8px; scrollbar-width: none; }
+  .workspace-page .ws-meta::-webkit-scrollbar { display: none; }
+  .workspace-page .ws-meta > * { flex: 0 0 auto; }
+  .workspace-page .ws-actions { gap: 2px; }
+  .workspace-page .ws-actions .btn { min-height: 38px; padding: 0 8px; }
+  .workspace-page .thread { padding: 12px 0 16px; }
+  .workspace-page .chat-assistant { gap: 6px; }
+  .workspace-page .chat-avatar { flex-basis: 24px; height: 24px; }
+  .workspace-page .chat-answer-column { width: 100%; }
+  .shell.chat-keyboard-open:has(.workspace-page) .rail { display: none; }
+  .shell.chat-keyboard-open:has(.workspace-page) .workarea { padding-bottom: 0; }
+  .shell.chat-keyboard-open .workspace-page .ws-composer { bottom: var(--chat-keyboard-inset, 0px); }
+  .shell.chat-keyboard-open .side-question { bottom: calc(var(--chat-keyboard-inset, 0px) + 8px); }
+}
+
+@media (max-width: 650px) {
+  .shell:has(.workspace-page) .page-heading h1, .shell:has(.workspace-page) .page-heading .crumb > svg, .shell:has(.workspace-page) .topbar-right .avatar { display: none; }
+  .shell:has(.workspace-page) .crumb { font-size: 13px; }
+  .workspace-page .ws-composer .composer-bar { padding: 5px 7px; }
+  .workspace-page .ws-composer .composer-controls { display: grid; grid-template-columns: 34px 38px minmax(110px, 1.2fr) minmax(42px, 1fr) 36px; gap: 4px; }
+  .workspace-page .ws-composer .composer-clip { width: 34px; height: 40px; grid-column: 1; grid-row: 1; }
+  .workspace-page .ws-composer .side-question-trigger { grid-column: 2; grid-row: 1; min-width: 0; min-height: 40px; padding: 0 3px; gap: 2px; font-size: 11px; }
+  .workspace-page .ws-composer .side-question-trigger svg { display: none; }
+  .workspace-page .ws-composer .permission-picker { position: relative; grid-column: 3; grid-row: 1; min-width: 0; min-height: 40px; gap: 3px; padding: 0 5px; }
+  .workspace-page .ws-composer .permission-current { display: block; flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; }
+  .workspace-page .ws-composer .permission-picker::after { content: '⌄'; flex: 0 0 auto; }
+  .workspace-page .ws-composer .permission-picker:focus-within { outline: 2px solid var(--border-accent); outline-offset: 1px; }
+  .workspace-page .ws-composer .permission-picker > svg, .workspace-page .ws-composer .model-picker > svg { display: none; }
+  .workspace-page .ws-composer .permission-picker .select { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; min-width: 0; min-height: 40px; opacity: 0; cursor: pointer; }
+  .workspace-page .ws-composer .model-picker { grid-column: 4; grid-row: 1; min-width: 0; width: 100%; margin: 0; }
+  .workspace-page .ws-composer .model-picker:not(:has(input)) { position: relative; min-height: 40px; padding: 0 5px; border: 1px solid var(--border-strong); border-radius: var(--radius); }
+  .workspace-page .ws-composer .model-picker:not(:has(input)) .model-current { display: block; flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; }
+  .workspace-page .ws-composer .model-picker:not(:has(input))::after { content: '⌄'; flex: 0 0 auto; }
+  .workspace-page .ws-composer .model-picker:not(:has(input)) .select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+  .workspace-page .ws-composer .model-picker:focus-within { outline: 2px solid var(--border-accent); outline-offset: 1px; }
+  .workspace-page .ws-composer .model-picker .select, .workspace-page .ws-composer .model-picker .input { min-width: 0; width: 100%; min-height: 40px; padding: 4px 18px 4px 5px; font-size: 11px; text-overflow: ellipsis; }
+  .workspace-page .ws-composer .model-picker:has(input) { grid-column: 1 / 6; grid-row: 2; }
+  .workspace-page .ws-composer .model-picker:has(input) .select { flex: 0 1 105px; }
+  .workspace-page .ws-composer .model-picker:has(input) .input { flex: 1 1 auto; }
+  .workspace-page .ws-composer .composer-send { grid-column: 5; grid-row: 1; min-width: 36px; min-height: 40px; }
+  .workspace-page .ws-composer .permission-help { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .workspace-page .ws-composer .permission-help span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .workspace-page .ws-composer .composer-controls:not(:has(.side-question-trigger)) { grid-template-columns: 36px minmax(95px, 1fr) minmax(45px, 1fr) 38px; }
+  .workspace-page .ws-composer .composer-controls:not(:has(.side-question-trigger)) .permission-picker { grid-column: 2; }
+  .workspace-page .ws-composer .composer-controls:not(:has(.side-question-trigger)) .model-picker { grid-column: 3; }
+  .workspace-page .ws-composer .composer-controls:not(:has(.side-question-trigger)) .composer-send { grid-column: 4; }
+  .workspace-page .ws-composer .composer-controls:not(:has(.side-question-trigger)) .model-picker:has(input) { grid-column: 1 / 5; }
+}
+
 .machine-ticks { display: inline-flex; align-items: center; color: var(--text-muted); }
 .machine-ticks.read { color: #2395f3; }
 @media (prefers-color-scheme: light) { .machine-ticks.read { color: #0066b8; } }

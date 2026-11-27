@@ -47,6 +47,7 @@ export function ModelPicker({ provider, value, onChange, className = '' }: {
   return (
     <span className={`model-picker ${className}`}>
       <Glyph icon={STATUS_ICON.model} size={14} />
+      <span className="model-current" aria-hidden="true">{value ? modelLabel(value) : 'Auto'}</span>
       <select
         className="select"
         aria-label="Modelo"

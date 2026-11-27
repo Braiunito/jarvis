@@ -14,7 +14,7 @@
  * el textarea, el clip y el botón, y deja huecos para lo que cada sitio tiene que enseñar.
  */
 import type { JSX, ReactNode } from 'react';
-import { useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { ACTION_ICON, Glyph } from './icons.jsx';
 
 export interface ComposerProps {
@@ -46,15 +46,21 @@ export interface ComposerProps {
   after?: ReactNode;
   className?: string;
   rows?: number;
+  autoGrow?: boolean;
 }
 
 export function Composer({
   value, onChange, onSubmit, placeholder, label, submitLabel,
   submitting = false, disabled = false, submitOnEnter = false,
-  onFiles, uploading = false, before, after, controls, className = '', rows = 2,
+  onFiles, uploading = false, before, after, controls, className = '', rows = 2, autoGrow = false,
 }: ComposerProps): JSX.Element {
   const field = useRef<HTMLTextAreaElement | null>(null);
   const blocked = disabled || submitting || !value.trim();
+  useLayoutEffect(() => {
+    if (!autoGrow || !field.current) return;
+    field.current.style.height = 'auto';
+    field.current.style.height = `${Math.min(field.current.scrollHeight, 160)}px`;
+  }, [autoGrow, value]);
 
   return (
     <div className={`composer ${className}`}>
