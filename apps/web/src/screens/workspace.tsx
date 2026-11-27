@@ -18,7 +18,7 @@
  */
 import type { JSX } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Attachment, PermissionProfile, Provider, Run, TranscriptMessage, Workspace } from '@jarvis/contracts';
+import type { Attachment, PermissionProfile, Provider, Run, RunEvent, TranscriptMessage, Workspace } from '@jarvis/contracts';
 import {
   useCancelRun, useCreateRun, useRenameWorkspace, useSaveDraft, useTarget, useTranscript,
   useUploadAttachment, useUsage, useWorkspace,
@@ -42,12 +42,12 @@ import {
   ACTION_ICON, Glyph, NAV_ICON, PERMISSION_ICON, PROVIDER_ICON, STATUS_ICON,
 } from '../ui/icons.jsx';
 import { EventTimeline } from '../ui/event-log.jsx';
-import { Markdown, MessageCanvases } from '../ui/markdown.jsx';
+import { Markdown } from '../ui/markdown.jsx';
 import { openNewSession } from '../ui/new-session.jsx';
 import { usePageMeta } from '../ui/page-meta.jsx';
 import { UsageBadge } from '../ui/usage.jsx';
 import { DataRow, formatDuration } from '../ui/primitives.jsx';
-import { buildTurns, fullAnswer, oneLine, parsePrompt, type Turn } from '../ui/turns.js';
+import { buildTurns, oneLine, parsePrompt, RESULT_SUMMARY_MAX, type Turn } from '../ui/turns.js';
 import { folderName } from './explorer.jsx';
 
 
@@ -465,7 +465,6 @@ function Thread({ workspace, runs, attachments, messages, loading, error, trunca
 
 function TurnCard({ turn, attachments, active, open, onToggle, onFork, forking }: { turn: Turn; attachments: Attachment[]; active: boolean; open: boolean; onToggle: () => void; onFork: (point: 'user' | 'answer', answers?: string[]) => void; forking: boolean }): JSX.Element {
   const when = turn.at ? relativeTime(turn.at) : null;
-  const copyable = fullAnswer(turn);
   const files = [...turn.attachments];
   if (turn.kind === 'run') for (const file of attachments.filter((item) => item.claimedRunId === turn.run.id)) {
     if (!files.some((item) => item.name === file.displayName)) files.push({ name: file.displayName, mime: file.mimeType, size: file.sizeBytes });
@@ -476,16 +475,53 @@ function TurnCard({ turn, attachments, active, open, onToggle, onFork, forking }
       <div className="chat-user"><strong>Tú</strong>{when ? <time>{when}</time> : null}{files.length ? <div className="chat-attachments">{files.map((file, index) => <span className="chat-attachment" key={`${file.name}-${index}`}><Glyph icon={ACTION_ICON.attach} size={16} /><span><strong>{file.name}</strong><small>{file.mime.startsWith('image/') ? 'Imagen' : 'Archivo'}{file.size !== null ? ` · ${formatBytes(file.size)}` : ''}</small></span></span>)}</div> : null}{turn.prompt?.trim() ? <div>{turn.prompt.trim()}</div> : files.length ? null : <div>(continúa de antes)</div>}<div className="chat-message-actions">{turn.prompt ? <CopyButton text={turn.prompt} label="Copiar mensaje" /> : null}<ForkButton disabled={forking} onClick={() => onFork('user')} /></div></div>
       <div className="chat-assistant"><span className="rail-mark chat-avatar" aria-hidden="true"><Glyph icon={NAV_ICON.brand} size={17} /></span><div className="chat-answer-column"><strong>Jarvis</strong>
         {turn.kind === 'run' && (active || isRunLive(turn.run.status)) ? <><ActiveRun run={turn.run} fallback={turn.answer} forking={forking} onFork={(answers) => onFork('answer', answers)} /><button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>Ver flujo del turno</button>{isRunLive(turn.run.status) ? <LiveRunStatus run={turn.run} /> : null}{open ? <div className="chat-flow"><RunTurnBody run={turn.run} forking={forking} onFork={(answers) => onFork('answer', answers)} /></div> : null}</> : active && turn.kind === 'transcript' ? <>{turn.messages.filter((message) => message.role === 'assistant' && message.kind === 'text').map((message, index, all) => <div className="chat-bubble active-bubble" key={index}><Markdown source={message.text} /><div className="chat-message-actions"><CopyButton text={message.text} /><ForkButton disabled={forking} onClick={() => onFork('answer', all.slice(0, index + 1).map((item) => item.text))} /></div></div>)}<button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>Ver flujo del turno</button>{open ? <div className="chat-flow"><TranscriptTurnBody messages={turn.messages} prompt={turn.prompt} forking={forking} onFork={(answers) => onFork('answer', answers)} /></div> : null}</> : <>
-          <div className="chat-bubble historical-bubble"><div>{turn.answer ? oneLine(turn.answer.replace(/```jarvis-canvas[^]*?```/g, '[Canvas interactivo]'), 260) : 'Sin respuesta'}</div>
-            <MessageCanvases source={[...(turn.messages ?? [])].reverse().find((message) => message.role === 'assistant' && message.text.includes('```jarvis-canvas'))?.text ?? turn.answer ?? ''} />
-            <button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>{open ? '⌄' : '›'} &nbsp; Ver flujo del turno</button>
-          </div>
-          <div className="chat-message-actions">{copyable ? <CopyButton text={copyable} label="Copiar la última respuesta" /> : null}{turn.answer ? <ForkButton disabled={forking} onClick={() => onFork('answer')} /> : null}</div>
+          <HistoricalAnswer turn={turn} open={open} onToggle={onToggle} forking={forking} onFork={() => onFork('answer')} />
           {open ? <div className="chat-flow">{turn.kind === 'run' ? <RunTurnBody run={turn.run} forking={forking} onFork={(answers) => onFork('answer', answers)} /> : <TranscriptTurnBody messages={turn.messages} prompt={turn.prompt} forking={forking} onFork={(answers) => onFork('answer', answers)} />}</div> : null}
         </>}
       </div></div>
     </article>
   );
+}
+
+function HistoricalAnswer({ turn, open, onToggle, forking, onFork }: { turn: Turn; open: boolean; onToggle: () => void; forking: boolean; onFork: () => void }): JSX.Element {
+  const [expanded, setExpanded] = useState(true);
+  const [recovered, setRecovered] = useState<string | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
+  const summary = turn.answer?.trim() || null;
+  const transcript = [...(turn.messages ?? [])].reverse().find((message) => message.role === 'assistant' && message.kind === 'text' && message.text.trim() && (!summary || message.text.trim().startsWith(summary)))?.text ?? null;
+  const needsRecovery = turn.kind === 'run' && !transcript && (summary?.length ?? 0) >= RESULT_SUMMARY_MAX;
+  const runId = turn.kind === 'run' ? turn.run.id : null;
+
+  useEffect(() => {
+    if (!needsRecovery || !runId) return;
+    let cancelled = false;
+    void (async () => {
+      let afterSeq = -1;
+      let last: string | null = null;
+      let events: RunEvent[];
+      do {
+        ({ events } = await get<{ events: RunEvent[] }>(`/api/runs/${encodeURIComponent(runId)}/events?afterSeq=${afterSeq}`));
+        for (const event of events) {
+          const payload = event.payload as { text?: unknown } | null;
+          if (event.type === 'agent.text' && typeof payload?.text === 'string' && payload.text.trim() && (!summary || payload.text.trim().startsWith(summary))) last = payload.text;
+        }
+        if (events.length) afterSeq = events[events.length - 1]!.seq;
+      } while (events.length === 5000);
+      if (!cancelled) { setRecovered(last); setUnavailable(!last); }
+    })().catch(() => { if (!cancelled) setUnavailable(true); });
+    return () => { cancelled = true; };
+  }, [needsRecovery, runId, summary]);
+
+  const answer = transcript ?? recovered ?? summary;
+  return <>
+    <div className="chat-bubble active-bubble">
+      {answer ? expanded ? <Markdown source={answer} /> : <div>{oneLine(answer.replace(/```jarvis-canvas[^]*?```/g, '[Canvas interactivo]'), 260)}</div> : <div>Sin respuesta</div>}
+      {unavailable ? <p className="tiny muted">La respuesta completa no está disponible; se muestra el texto guardado.</p> : null}
+      {answer ? <button type="button" className="flow-toggle" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Contraer respuesta' : 'Expandir respuesta'}</button> : null}
+      <button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>{open ? '⌄' : '›'} &nbsp; Ver flujo del turno</button>
+    </div>
+    <div className="chat-message-actions">{answer && (!needsRecovery || transcript || recovered) ? <CopyButton text={answer} label="Copiar la última respuesta" /> : null}{answer ? <ForkButton disabled={forking} onClick={onFork} /> : null}</div>
+  </>;
 }
 
 function ForkButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }): JSX.Element {

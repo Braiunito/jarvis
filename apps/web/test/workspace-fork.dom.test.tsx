@@ -54,3 +54,24 @@ it('crea otra sesión y guarda solo el contexto hasta la respuesta elegida', asy
     expect(window.location.pathname).toBe('/w/child');
   } finally { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); window.history.replaceState({}, '', '/'); }
 });
+
+it('muestra completa la respuesta histórica y permite contraerla sin abrir el flujo', async () => {
+  const previous = messages[1]!.text;
+  messages[1]!.text = `Inicio ${'contenido '.repeat(80)} FIN DE RESPUESTA`;
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('scrollTo', () => {});
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<WorkspaceScreen workspaceId="origin" />); });
+    const historical = host.querySelector<HTMLElement>('.chat-turn.historical')!;
+    expect(historical.querySelector('.active-bubble')?.textContent).toContain('FIN DE RESPUESTA');
+    const toggle = [...historical.querySelectorAll('button')].find((button) => button.textContent === 'Contraer respuesta')!;
+    await act(async () => { toggle.click(); });
+    expect(historical.textContent).not.toContain('FIN DE RESPUESTA');
+    expect(historical.querySelector('.chat-flow')).toBeNull();
+    await act(async () => { toggle.click(); });
+    expect(historical.textContent).toContain('FIN DE RESPUESTA');
+    expect(historical.textContent).toContain('Ver flujo del turno');
+  } finally { messages[1]!.text = previous; act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+});
