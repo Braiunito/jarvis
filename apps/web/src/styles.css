@@ -2257,7 +2257,7 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 .chat-user strong { color: var(--accent); }
 .chat-user time { float: right; margin-left: 20px; color: var(--text-muted); font-size: 11px; }
 .chat-assistant { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
-.chat-avatar { flex: 0 0 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; color: white; background: linear-gradient(140deg, var(--accent), var(--running)); }
+.chat-avatar { flex: 0 0 32px; height: 32px; }
 .chat-answer-column { display: grid; gap: 8px; width: min(100%, 760px); min-width: 0; }
 .chat-bubble { padding: 10px 14px; border: 1px solid var(--border-strong); border-radius: 4px 14px 14px 14px; overflow-wrap: anywhere; }
 .historical-bubble { background: var(--bg-card); color: var(--text-muted); }

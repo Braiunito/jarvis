@@ -29,6 +29,7 @@ import { CopyButton, Empty, ErrorNote, Link, Loading, RunStatusBadge, TargetChip
 import { useAnnounceOnChange } from '../ui/announce.jsx';
 import { Boundary } from '../ui/boundary.jsx';
 import { Composer } from '../ui/composer.jsx';
+import { readPermissionPreference, savePermissionPreference } from '../ui/permission-preference.js';
 import { PERMISSION, RUN_STATUS, isRunLive, modelLabel } from '../ui/labels.js';
 import { ModelPicker, isUsableModel } from '../ui/model-picker.jsx';
 import {
@@ -419,8 +420,8 @@ function TurnCard({ turn, attachments, active, open, onToggle }: { turn: Turn; a
     <article id={`turn-${turn.key}`} className={`chat-turn ${active ? 'active' : 'historical'}`}>
       {active ? <div className="current-divider"><span>Turno actual</span></div> : null}
       <div className="chat-user"><strong>Tú</strong>{when ? <time>{when}</time> : null}{files.length ? <div className="chat-attachments">{files.map((file, index) => <span className="chat-attachment" key={`${file.name}-${index}`}><Glyph icon={ACTION_ICON.attach} size={16} /><span><strong>{file.name}</strong><small>{file.mime.startsWith('image/') ? 'Imagen' : 'Archivo'}{file.size !== null ? ` · ${formatBytes(file.size)}` : ''}</small></span></span>)}</div> : null}{turn.prompt?.trim() ? <div>{turn.prompt.trim()}</div> : files.length ? null : <div>(continúa de antes)</div>}</div>
-      <div className="chat-assistant"><div className="chat-avatar" aria-hidden="true">✦</div><div className="chat-answer-column"><strong>Jarvis</strong>
-        {turn.kind === 'run' && (active || isRunLive(turn.run.status)) ? <><ActiveRun run={turn.run} fallback={turn.answer} />{isRunLive(turn.run.status) ? <LiveRunStatus run={turn.run} /> : null}<button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>Ver flujo del turno</button>{open ? <div className="chat-flow"><RunTurnBody run={turn.run} /></div> : null}</> : active && turn.kind === 'transcript' ? <>{turn.messages.filter((message) => message.role === 'assistant' && message.kind === 'text').map((message, index) => <div className="chat-bubble active-bubble" key={index}><Markdown source={message.text} /></div>)}<button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>Ver flujo del turno</button>{open ? <div className="chat-flow"><TranscriptTurnBody messages={turn.messages} prompt={turn.prompt} /></div> : null}</> : <>
+      <div className="chat-assistant"><span className="rail-mark chat-avatar" aria-hidden="true"><Glyph icon={NAV_ICON.brand} size={17} /></span><div className="chat-answer-column"><strong>Jarvis</strong>
+        {turn.kind === 'run' && (active || isRunLive(turn.run.status)) ? <><ActiveRun run={turn.run} fallback={turn.answer} /><button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>Ver flujo del turno</button>{isRunLive(turn.run.status) ? <LiveRunStatus run={turn.run} /> : null}{open ? <div className="chat-flow"><RunTurnBody run={turn.run} /></div> : null}</> : active && turn.kind === 'transcript' ? <>{turn.messages.filter((message) => message.role === 'assistant' && message.kind === 'text').map((message, index) => <div className="chat-bubble active-bubble" key={index}><Markdown source={message.text} /></div>)}<button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>Ver flujo del turno</button>{open ? <div className="chat-flow"><TranscriptTurnBody messages={turn.messages} prompt={turn.prompt} /></div> : null}</> : <>
           <div className="chat-bubble historical-bubble"><div>{turn.answer ? oneLine(turn.answer, 260) : 'Sin respuesta'}</div>
             <button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>{open ? '⌄' : '›'} &nbsp; Ver flujo del turno</button>
           </div>
@@ -454,7 +455,6 @@ function ActiveRun({ run, fallback }: { run: Run; fallback: string | null }): JS
     </div>)}
     {!groups.length && pending.length ? <details className="chat-bubble active-bubble technical"><summary>Actividad técnica · {pending.length} eventos</summary><EventTimeline events={pending} live={live} /></details> : null}
     {live && !stream.connected && !stream.ended ? <span className="tiny">Reconectando…</span> : null}
-    <Link to={`/runs/${run.id}`} className="tiny">Ver trabajo</Link>
   </>;
 }
 
@@ -552,7 +552,8 @@ function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, 
   /** El que se pidió en el último trabajo de esta sesión: lo normal es seguir con el mismo. */
   lastModel: string | null;
 }): JSX.Element {
-  const [profile, setProfile] = useState<PermissionProfile>('safe');
+  const [profile, setProfile] = useState<PermissionProfile>(readPermissionPreference);
+  const chooseProfile = (value: PermissionProfile): void => { setProfile(value); savePermissionPreference(value); };
   const [model, setModel] = useState(lastModel ?? '');
   const modelOk = isUsableModel(model);
   const target = useTarget(workspaceId, profile);
@@ -623,7 +624,7 @@ function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, 
         submitting={createRun.isPending}
         disabled={upload.isPending || !modelOk}
         rows={2}
-        controls={<><span className={`permission-picker permission-${profile}`}><Glyph icon={PERMISSION_ICON[profile]} size={16} /><select className="select" aria-label="Permisos" value={profile} onChange={(event) => setProfile(event.target.value as PermissionProfile)} title={PERMISSION[profile].help}>
+        controls={<><span className={`permission-picker permission-${profile}`}><Glyph icon={PERMISSION_ICON[profile]} size={16} /><select className="select" aria-label="Permisos" value={profile} onChange={(event) => chooseProfile(event.target.value as PermissionProfile)} title={PERMISSION[profile].help}>
           <option value="safe">◉ Sólo lectura</option><option value="auto">✎ Puede editar</option><option value="yolo">⚡ Sin restricciones</option>
         </select></span><span className="composer-spacer" /><ModelPicker provider={provider} value={model} onChange={setModel} /></>}
         uploading={upload.isPending}
