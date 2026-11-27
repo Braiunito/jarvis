@@ -385,7 +385,7 @@ function Thread({ workspace, runs, attachments, messages, loading, error, trunca
         // Si el índice no permite exportar, se conserva lo visible y se avisa en el contexto.
         partial = true;
       }
-      const context = forkContext(sourceTurns, sourceKey, point, answers, partial);
+      const context = forkContext(sourceTurns, sourceKey, point, { ...workspace.ref, workspaceId: workspace.id }, answers, partial);
       const created = await post<{ workspace: Workspace }>('/api/sessions/new', {
         host: workspace.ref.host, provider: workspace.ref.provider, cwd: workspace.cwd, mode: 'task',
       });
