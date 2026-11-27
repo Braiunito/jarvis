@@ -4,6 +4,7 @@ import {
 } from '@jarvis/contracts';
 import { identityOf } from '../app.js';
 import type { CoreServices } from '../services.js';
+import { SideQuestions } from '../sessions/side-question.js';
 
 /**
  * Nombrar el workspace mientras la persona lo abre.
@@ -47,6 +48,18 @@ async function nameInBackground(services: CoreServices, workspace: Workspace): P
 }
 
 export function registerWorkspaceRoutes(app: FastifyInstance, services: CoreServices): void {
+  const sideQuestions = new SideQuestions(services);
+  app.post('/api/workspaces/:id/side-questions', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const body = (request.body ?? {}) as { question?: unknown; model?: unknown };
+    const questionId = sideQuestions.start(services.workspaces.require(id), identityOf(request).username, body.question, body.model);
+    return reply.code(202).send({ id: questionId });
+  });
+  app.get('/api/workspaces/:id/side-questions/:questionId', async (request, reply) => {
+    const { id, questionId } = request.params as { id: string; questionId: string };
+    services.workspaces.require(id);
+    return reply.send(sideQuestions.get(questionId, id, identityOf(request).username));
+  });
   /**
    * Abrir es idempotente: la misma sesión devuelve el mismo workspace, así que dos clics rápidos
    * no pueden dejar la interfaz partida entre dos contextos.

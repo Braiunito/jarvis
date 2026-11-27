@@ -34,6 +34,7 @@ import { attachForkContext, decodeForkDraft, encodeForkDraft } from '../ui/fork-
 import { get, post, put } from '../api/client.js';
 import { useChatFollow } from '../ui/chat-follow.js';
 import { RunToast } from '../ui/run-toast.jsx';
+import { SideQuestion } from '../ui/side-question.jsx';
 import { readPermissionPreference, savePermissionPreference } from '../ui/permission-preference.js';
 import { PERMISSION, RUN_STATUS, isRunLive, modelLabel } from '../ui/labels.js';
 import { ModelPicker, isUsableModel } from '../ui/model-picker.jsx';
@@ -758,14 +759,21 @@ function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, 
       <Composer
         value={body}
         onChange={onChangeBody}
-        onSubmit={() => { onSend(); void send(); }}
+        onSubmit={() => {
+          const match = (provider === 'claude' || provider === 'codex') && body.trim().match(/^\/btw(?:\s+([^]*\S))?\s*$/i);
+          if (match) {
+            if (window.dispatchEvent(new CustomEvent('jarvis:btw', { cancelable: true, detail: { workspaceId, question: match[1] ?? '' } }))) onChangeBody('');
+            return;
+          }
+          onSend(); void send();
+        }}
         placeholder="¿Qué quieres que haga?"
         label="Qué quieres que haga el agente"
         submitLabel="Enviar"
         submitting={createRun.isPending}
         disabled={upload.isPending || !modelOk}
         rows={2}
-        controls={<><span className={`permission-picker permission-${profile}`}><Glyph icon={PERMISSION_ICON[profile]} size={16} /><select className="select" aria-label="Permisos" value={profile} onChange={(event) => chooseProfile(event.target.value as PermissionProfile)} title={PERMISSION[profile].help}>
+        controls={<>{provider === 'claude' || provider === 'codex' ? <SideQuestion workspaceId={workspaceId} model={model} /> : null}<span className={`permission-picker permission-${profile}`}><Glyph icon={PERMISSION_ICON[profile]} size={16} /><select className="select" aria-label="Permisos" value={profile} onChange={(event) => chooseProfile(event.target.value as PermissionProfile)} title={PERMISSION[profile].help}>
           <option value="safe">◉ Sólo lectura</option><option value="auto">✎ Puede editar</option><option value="yolo">⚡ Sin restricciones</option>
         </select></span><span className="composer-spacer" /><ModelPicker provider={provider} value={model} onChange={setModel} /></>}
         uploading={upload.isPending}

@@ -2317,6 +2317,8 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
   .ws-composer { padding: 8px; }
   .ws-composer .composer-bar { padding: 8px; }
   .ws-composer .composer-controls { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; }
+  .ws-composer .composer-controls .side-question-trigger { grid-column: 1; grid-row: 2; }
+  .ws-composer .composer-controls .permission-picker { grid-column: 2 / 4; grid-row: 1; }
   .ws-composer .composer-controls .permission-picker { min-width: 0; }
   .ws-composer .composer-controls .permission-picker .select { width: 100%; min-width: 0; }
   .ws-composer .composer-controls .model-picker { grid-column: 2; grid-row: 2; margin: 0; min-width: 0; }
@@ -2507,6 +2509,13 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 .machine-events { max-height: 220px; overflow-y: auto; }
 .machine-events time { color: var(--text-faint); }
 .fork-context-note { display: flex; align-items: center; gap: 6px; margin: 0; }
+.side-question { position: fixed; z-index: 70; right: max(18px, env(safe-area-inset-right)); bottom: max(24px, env(safe-area-inset-bottom)); width: min(460px, calc(100vw - 24px)); max-height: min(75vh, 700px); overflow-y: auto; display: grid; gap: 12px; padding: 16px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-elevated); box-shadow: var(--shadow); }
+.side-question-head, .side-question-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.side-question-head p { margin: 4px 0 0; color: var(--text-muted); font-size: 12px; }
+.side-question-result { display: grid; gap: 8px; overflow-wrap: anywhere; }
+.side-question-result > p { margin: 0; }
+.side-question-field { min-height: 72px; margin: 0; font-family: inherit; font-size: 13px; }
+@media (max-width: 1024px) { .side-question { right: 12px; bottom: calc(76px + env(safe-area-inset-bottom)); } }
 
 .canvas-preview { margin: 10px 0; padding: 10px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--bg-card); }
 .canvas-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
