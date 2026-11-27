@@ -29,6 +29,9 @@ import { CopyButton, Empty, ErrorNote, Link, Loading, RunStatusBadge, TargetChip
 import { useAnnounceOnChange } from '../ui/announce.jsx';
 import { Boundary } from '../ui/boundary.jsx';
 import { Composer } from '../ui/composer.jsx';
+import { findForkTurn, forkContext } from '../ui/fork-context.js';
+import { get, post, put } from '../api/client.js';
+import { navigate } from '../router.js';
 import { useChatFollow } from '../ui/chat-follow.js';
 import { RunToast } from '../ui/run-toast.jsx';
 import { readPermissionPreference, savePermissionPreference } from '../ui/permission-preference.js';
@@ -165,7 +168,7 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }): JSX.E
           draftVersion={detail.data.draft.version} attachments={detail.data.attachments}
           provider={workspace.ref.provider} lastModel={runs[0]?.model ?? null} onSend={scrollToLatest} />
       )}
-      <RunToast key={workspaceId} runs={runs} />
+      <RunToast key={`toast:${workspaceId}`} runs={runs} />
     </div>
   );
 }
@@ -358,6 +361,40 @@ function Thread({ workspace, runs, attachments, messages, loading, error, trunca
   const [showAll, setShowAll] = useState(true);
   /** Lo que se ha abierto o cerrado a mano. Lo que no está aquí sigue la regla por defecto. */
   const [manual, setManual] = useState<Record<string, boolean>>({});
+  const [forking, setForking] = useState(false);
+  const [forkError, setForkError] = useState<string | null>(null);
+  const fork = async (turn: Turn, point: 'user' | 'answer', answers?: string[]): Promise<void> => {
+    if (forking) return;
+    setForkError(null);
+    setForking(true);
+    try {
+      let sourceTurns = turns;
+      let sourceKey = turn.key;
+      let partial = truncated;
+      try {
+        const ref = workspace.ref;
+        const full = await get<{ messages: TranscriptMessage[]; truncated: boolean }>(
+          `/api/sessions/transcript?host=${encodeURIComponent(ref.host)}`
+          + `&provider=${encodeURIComponent(ref.provider)}&sessionId=${encodeURIComponent(ref.sessionId)}`,
+        );
+        const all = buildTurns(full.messages, runs);
+        const match = findForkTurn(turn, all);
+        if (match) { sourceTurns = all; sourceKey = match.key; partial = full.truncated; }
+        else partial = true;
+      } catch {
+        // Si el índice no permite exportar, se conserva lo visible y se avisa en el contexto.
+        partial = true;
+      }
+      const context = forkContext(sourceTurns, sourceKey, point, answers, partial);
+      const created = await post<{ workspace: Workspace }>('/api/sessions/new', {
+        host: workspace.ref.host, provider: workspace.ref.provider, cwd: workspace.cwd, mode: 'task',
+      });
+      await put(`/api/workspaces/${created.workspace.id}/draft`, { body: context, expectedVersion: 0 });
+      navigate(`/w/${created.workspace.id}`);
+    } catch (error) {
+      setForkError(error instanceof Error ? error.message : 'No se pudo bifurcar la conversación.');
+    } finally { setForking(false); }
+  };
 
   useEffect(() => {
     if (expandAll > 0) { setShowAll(true); setManual(Object.fromEntries(turns.map((turn) => [turn.key, true]))); }
@@ -385,6 +422,7 @@ function Thread({ workspace, runs, attachments, messages, loading, error, trunca
   return (
     <section className="thread" aria-label="Conversación">
       {error ? <ErrorNote error={error} onRetry={onRetry} /> : null}
+      {forkError ? <p className="notice danger" role="alert">{forkError}</p> : null}
 
       {lastFailing && !isOpen(lastFailing) ? (
         <button type="button" className="notice danger" onClick={() => {
@@ -408,7 +446,7 @@ function Thread({ workspace, runs, attachments, messages, loading, error, trunca
 
       {shown.map((turn) => (
         <Boundary key={turn.key} what="este turno">
-          <TurnCard turn={turn} attachments={attachments} active={turn === last} open={isOpen(turn)} onToggle={() => toggle(turn)} />
+          <TurnCard turn={turn} attachments={attachments} active={turn === last} open={isOpen(turn)} onToggle={() => toggle(turn)} forking={forking} onFork={(point, answers) => void fork(turn, point, answers)} />
         </Boundary>
       ))}
 
@@ -424,7 +462,7 @@ function Thread({ workspace, runs, attachments, messages, loading, error, trunca
   );
 }
 
-function TurnCard({ turn, attachments, active, open, onToggle }: { turn: Turn; attachments: Attachment[]; active: boolean; open: boolean; onToggle: () => void }): JSX.Element {
+function TurnCard({ turn, attachments, active, open, onToggle, onFork, forking }: { turn: Turn; attachments: Attachment[]; active: boolean; open: boolean; onToggle: () => void; onFork: (point: 'user' | 'answer', answers?: string[]) => void; forking: boolean }): JSX.Element {
   const when = turn.at ? relativeTime(turn.at) : null;
   const copyable = fullAnswer(turn);
   const files = [...turn.attachments];
@@ -434,21 +472,25 @@ function TurnCard({ turn, attachments, active, open, onToggle }: { turn: Turn; a
   return (
     <article id={`turn-${turn.key}`} className={`chat-turn ${active ? 'active' : 'historical'}`}>
       {active ? <div className="current-divider"><span>Turno actual</span></div> : null}
-      <div className="chat-user"><strong>Tú</strong>{when ? <time>{when}</time> : null}{files.length ? <div className="chat-attachments">{files.map((file, index) => <span className="chat-attachment" key={`${file.name}-${index}`}><Glyph icon={ACTION_ICON.attach} size={16} /><span><strong>{file.name}</strong><small>{file.mime.startsWith('image/') ? 'Imagen' : 'Archivo'}{file.size !== null ? ` · ${formatBytes(file.size)}` : ''}</small></span></span>)}</div> : null}{turn.prompt?.trim() ? <div>{turn.prompt.trim()}</div> : files.length ? null : <div>(continúa de antes)</div>}</div>
+      <div className="chat-user"><strong>Tú</strong>{when ? <time>{when}</time> : null}{files.length ? <div className="chat-attachments">{files.map((file, index) => <span className="chat-attachment" key={`${file.name}-${index}`}><Glyph icon={ACTION_ICON.attach} size={16} /><span><strong>{file.name}</strong><small>{file.mime.startsWith('image/') ? 'Imagen' : 'Archivo'}{file.size !== null ? ` · ${formatBytes(file.size)}` : ''}</small></span></span>)}</div> : null}{turn.prompt?.trim() ? <div>{turn.prompt.trim()}</div> : files.length ? null : <div>(continúa de antes)</div>}<div className="chat-message-actions">{turn.prompt ? <CopyButton text={turn.prompt} label="Copiar mensaje" /> : null}<ForkButton disabled={forking} onClick={() => onFork('user')} /></div></div>
       <div className="chat-assistant"><span className="rail-mark chat-avatar" aria-hidden="true"><Glyph icon={NAV_ICON.brand} size={17} /></span><div className="chat-answer-column"><strong>Jarvis</strong>
-        {turn.kind === 'run' && (active || isRunLive(turn.run.status)) ? <><ActiveRun run={turn.run} fallback={turn.answer} /><button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>Ver flujo del turno</button>{isRunLive(turn.run.status) ? <LiveRunStatus run={turn.run} /> : null}{open ? <div className="chat-flow"><RunTurnBody run={turn.run} /></div> : null}</> : active && turn.kind === 'transcript' ? <>{turn.messages.filter((message) => message.role === 'assistant' && message.kind === 'text').map((message, index) => <div className="chat-bubble active-bubble" key={index}><Markdown source={message.text} /></div>)}<button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>Ver flujo del turno</button>{open ? <div className="chat-flow"><TranscriptTurnBody messages={turn.messages} prompt={turn.prompt} /></div> : null}</> : <>
+        {turn.kind === 'run' && (active || isRunLive(turn.run.status)) ? <><ActiveRun run={turn.run} fallback={turn.answer} forking={forking} onFork={(answers) => onFork('answer', answers)} /><button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>Ver flujo del turno</button>{isRunLive(turn.run.status) ? <LiveRunStatus run={turn.run} /> : null}{open ? <div className="chat-flow"><RunTurnBody run={turn.run} forking={forking} onFork={(answers) => onFork('answer', answers)} /></div> : null}</> : active && turn.kind === 'transcript' ? <>{turn.messages.filter((message) => message.role === 'assistant' && message.kind === 'text').map((message, index, all) => <div className="chat-bubble active-bubble" key={index}><Markdown source={message.text} /><div className="chat-message-actions"><CopyButton text={message.text} /><ForkButton disabled={forking} onClick={() => onFork('answer', all.slice(0, index + 1).map((item) => item.text))} /></div></div>)}<button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>Ver flujo del turno</button>{open ? <div className="chat-flow"><TranscriptTurnBody messages={turn.messages} prompt={turn.prompt} forking={forking} onFork={(answers) => onFork('answer', answers)} /></div> : null}</> : <>
           <div className="chat-bubble historical-bubble"><div>{turn.answer ? oneLine(turn.answer, 260) : 'Sin respuesta'}</div>
             <button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>{open ? '⌄' : '›'} &nbsp; Ver flujo del turno</button>
           </div>
-          {copyable ? <CopyButton text={copyable} label="Copiar la última respuesta" /> : null}
-          {open ? <div className="chat-flow">{turn.kind === 'run' ? <RunTurnBody run={turn.run} /> : <TranscriptTurnBody messages={turn.messages} prompt={turn.prompt} />}</div> : null}
+          <div className="chat-message-actions">{copyable ? <CopyButton text={copyable} label="Copiar la última respuesta" /> : null}{turn.answer ? <ForkButton disabled={forking} onClick={() => onFork('answer')} /> : null}</div>
+          {open ? <div className="chat-flow">{turn.kind === 'run' ? <RunTurnBody run={turn.run} forking={forking} onFork={(answers) => onFork('answer', answers)} /> : <TranscriptTurnBody messages={turn.messages} prompt={turn.prompt} forking={forking} onFork={(answers) => onFork('answer', answers)} />}</div> : null}
         </>}
       </div></div>
     </article>
   );
 }
 
-function ActiveRun({ run, fallback }: { run: Run; fallback: string | null }): JSX.Element {
+function ForkButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }): JSX.Element {
+  return <button type="button" className="copy-btn fork-btn" title="Bifurcar desde aquí" aria-label="Bifurcar desde aquí" disabled={disabled} onClick={onClick}><Glyph icon={ACTION_ICON.fork} size={13} /></button>;
+}
+
+function ActiveRun({ run, fallback, forking, onFork }: { run: Run; fallback: string | null; forking: boolean; onFork: (answers: string[]) => void }): JSX.Element {
   const stream = useRunStream(run.id);
   const live = isRunLive(run.status);
   const groups: Array<{ text: string; events: typeof stream.events }> = [];
@@ -466,6 +508,7 @@ function ActiveRun({ run, fallback }: { run: Run; fallback: string | null }): JS
   return <>
     {groups.map((group, index) => <div className="chat-bubble active-bubble" key={index}>
       <Markdown source={group.text} />
+      <div className="chat-message-actions"><CopyButton text={group.text} /><ForkButton disabled={forking} onClick={() => onFork(groups.slice(0, index + 1).map((item) => item.text))} /></div>
       {group.events.length ? <details className="technical"><summary>Actividad técnica · {group.events.length} eventos</summary><EventTimeline events={group.events} /></details> : null}
     </div>)}
     {!groups.length && pending.length ? <details className="chat-bubble active-bubble technical"><summary>Actividad técnica · {pending.length} eventos</summary><EventTimeline events={pending} live={live} /></details> : null}
@@ -479,7 +522,7 @@ function LiveRunStatus({ run }: { run: Run }): JSX.Element {
 }
 
 /** El turno de un trabajo de Jarvis: su línea de eventos, en directo si sigue vivo. */
-function RunTurnBody({ run }: { run: Run }): JSX.Element {
+function RunTurnBody({ run, onFork, forking }: { run: Run; onFork: (answers: string[]) => void; forking: boolean }): JSX.Element {
   const stream = useRunStream(run.id);
   const live = isRunLive(run.status);
 
@@ -507,6 +550,20 @@ function RunTurnBody({ run }: { run: Run }): JSX.Element {
         key={run.id}
         events={stream.events}
         toolbar={toolbar}
+        forkDisabled={forking}
+        onForkAnswer={(selected) => {
+          const answers: string[] = [];
+          for (const event of stream.events) {
+            if (event.seq > selected.seq) break;
+            const payload = event.payload as Record<string, unknown>;
+            const value = event.type === 'agent.error' ? payload['message'] ?? payload['text'] : payload['text'];
+            if (['agent.text', 'agent.result', 'agent.error'].includes(event.type) && typeof value === 'string' && value.trim()) {
+              const text = value.trim();
+              if (answers.at(-1) !== text) answers.push(text);
+            }
+          }
+          onFork(answers);
+        }}
         live={live}
         empty={live
           ? 'Ya está lanzado; en cuanto el agente diga algo aparece aquí.'
@@ -522,7 +579,7 @@ function RunTurnBody({ run }: { run: Run }): JSX.Element {
  * Un `/model` tecleado en la terminal y su respuesta llegan con `role: "user"` porque así los
  * guarda el fichero de sesión; se pintan como una línea pequeña, no como un mensaje de nadie.
  */
-function TranscriptTurnBody({ messages, prompt }: { messages: TranscriptMessage[]; prompt: string | null }): JSX.Element {
+function TranscriptTurnBody({ messages, prompt, onFork, forking }: { messages: TranscriptMessage[]; prompt: string | null; onFork: (answers: string[]) => void; forking: boolean }): JSX.Element {
   // El primer mensaje es lo que se pidió, y eso ya está escrito entero en la cabecera del turno.
   const rest = prompt && messages[0]?.role === 'user' ? messages.slice(1) : messages;
   const visible = rest.filter((message) => message.role !== 'user' || message.kind !== 'text' || parsePrompt(message.text).text);
@@ -544,7 +601,7 @@ function TranscriptTurnBody({ messages, prompt }: { messages: TranscriptMessage[
               {message.at ? (
                 <span className="faint" title={new Date(message.at).toLocaleString()}>{relativeTime(message.at)}</span>
               ) : null}
-              {message.role === 'assistant' ? <CopyButton text={message.text} className="message-copy" /> : null}
+              {message.role === 'assistant' ? <><CopyButton text={message.text} className="message-copy" /><ForkButton disabled={forking} onClick={() => onFork(visible.slice(0, index + 1).filter((item) => item.role === 'assistant' && item.kind === 'text').map((item) => item.text))} /></> : null}
             </div>
             <div className="body">
               {message.role === 'assistant' ? <Markdown source={message.text} /> : message.text}

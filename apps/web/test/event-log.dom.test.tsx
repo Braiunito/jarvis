@@ -108,3 +108,13 @@ describe('copiar una respuesta', () => {
     expect(host.querySelector('button[aria-label="Copiar la respuesta"]')).toBeNull();
   });
 });
+
+it('ofrece bifurcar junto a la respuesta y entrega el evento exacto', () => {
+  const chosen = event('agent.text', { text: 'El punto elegido' });
+  const onFork = vi.fn();
+  render(<EventTimeline events={[chosen, event('agent.text', { text: 'Después' })]} onForkAnswer={onFork} />);
+  const buttons = host.querySelectorAll<HTMLButtonElement>('button[aria-label="Bifurcar desde aquí"]');
+  expect(buttons).toHaveLength(2);
+  act(() => buttons[0]!.click());
+  expect(onFork).toHaveBeenCalledWith(chosen);
+});

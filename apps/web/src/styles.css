@@ -2485,3 +2485,6 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 .run-toast.ok { border-color: var(--ok); }
 .run-toast.danger { border-color: var(--danger); }
 @media (max-width: 1024px) { .run-toast { right: 12px; bottom: calc(72px + env(safe-area-inset-bottom)); } }
+.chat-message-actions { display: flex; align-items: center; gap: 3px; margin-top: 5px; }
+.chat-user .chat-message-actions { justify-content: flex-end; }
+.fork-btn:disabled { opacity: .45; cursor: wait; }

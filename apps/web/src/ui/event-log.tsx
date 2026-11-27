@@ -286,7 +286,9 @@ function EventDetail({ event, onClose }: { event: RunEvent; onClose: () => void 
   );
 }
 
-function EventCard({ event, onOpen, repeats = 1, quiet = false }: {
+function EventCard({ event, onOpen, onForkAnswer, forkDisabled, repeats = 1, quiet = false }: {
+  onForkAnswer?: (event: RunEvent) => void;
+  forkDisabled?: boolean;
   event: RunEvent;
   onOpen: () => void;
   /** Cuántas veces seguidas llegó lo mismo. Ver `cluster`. */
@@ -333,6 +335,7 @@ function EventCard({ event, onOpen, repeats = 1, quiet = false }: {
         ) : null}
         {/* Lo que contestó el agente se copia de un clic; el resto, desde el crudo. */}
         {answer && body ? <CopyButton text={body} className="event-copy" /> : null}
+        {answer && body && onForkAnswer ? <button type="button" className="copy-btn" aria-label="Bifurcar desde aquí" title="Bifurcar desde aquí" disabled={forkDisabled} onClick={() => onForkAnswer(event)}><Glyph icon={ACTION_ICON.fork} size={13} /></button> : null}
         <button type="button" className="event-more" onClick={onOpen}
           title={`Ver el evento #${event.seq} tal y como llegó`} aria-label={`Ver el evento #${event.seq} en crudo`}>
           <Glyph icon={ACTION_ICON.expandJson} size={13} />
@@ -436,7 +439,9 @@ function UserMessageRow({ text, tail }: { text: string; tail: boolean }): JSX.El
 }
 
 /** Una fila de la línea de tiempo: un evento, con su hora y su punto en el carril. */
-function EventRow({ item, tail, nested, quiet, onOpen }: {
+function EventRow({ item, tail, nested, quiet, onOpen, onForkAnswer, forkDisabled }: {
+  onForkAnswer?: (event: RunEvent) => void;
+  forkDisabled?: boolean;
   item: Cluster;
   tail: boolean;
   quiet?: boolean;
@@ -466,7 +471,7 @@ function EventRow({ item, tail, nested, quiet, onOpen }: {
         </span>
         {tail ? <span className="tl-line" /> : null}
       </div>
-      <EventCard event={item.event} repeats={item.count} quiet={quiet} onOpen={onOpen} />
+      <EventCard event={item.event} repeats={item.count} quiet={quiet} onOpen={onOpen} onForkAnswer={onForkAnswer} forkDisabled={forkDisabled} />
     </div>
   );
 }
@@ -660,7 +665,9 @@ function StepsRow({ steps, live, open, tail, onToggle }: {
  * La hora va fuera de la tarjeta, en su propia columna: al recorrerla se busca «qué pasó», no «a
  * qué hora»; la hora sirve cuando ya has encontrado el sitio.
  */
-export function EventTimeline({ events, empty, limit, userMessage, live = false, toolbar }: {
+export function EventTimeline({ events, empty, limit, userMessage, live = false, toolbar, onForkAnswer, forkDisabled }: {
+  onForkAnswer?: (event: RunEvent) => void;
+  forkDisabled?: boolean;
   events: RunEvent[];
   /** Lo que quien la monta quiere en la misma línea que el resumen: estado, permiso, acciones. */
   toolbar?: ReactNode;
@@ -776,6 +783,7 @@ export function EventTimeline({ events, empty, limit, userMessage, live = false,
               nested={row.nested}
               quiet={row.quiet}
               onOpen={() => setOpen(row.item.event.seq)}
+              onForkAnswer={onForkAnswer} forkDisabled={forkDisabled}
             />
           );
         })}

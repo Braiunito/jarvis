@@ -45,6 +45,8 @@ export type Turn =
     prompt: string | null;
     answer: string | null;
     attachments: PromptAttachment[];
+    /** Texto de la transcripción vinculado al trabajo, cuando el índice lo conoce. */
+    messages?: TranscriptMessage[];
     run: Run;
   }
   | {
@@ -164,7 +166,7 @@ export function buildTurns(messages: TranscriptMessage[], runs: Run[]): Turn[] {
     const entry: Turn = run
       ? {
         kind: 'run', key: `r${run.id}`, at: run.createdAt, prompt: turn.prompt ?? run.promptPreview,
-        answer: runAnswer(run) ?? turn.answer, attachments: turn.attachments, run,
+        answer: runAnswer(run) ?? turn.answer, attachments: turn.attachments, messages: turn.messages, run,
       }
       : turn;
     result.push({ turn: entry, time, order: index });
