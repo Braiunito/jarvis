@@ -202,3 +202,45 @@ it('shows one, two, and blue double checks only from confirmed receipts', async 
   expect(ticks[2]?.classList.contains('read')).toBe(true);
   expect(ticks[0]?.getAttribute('title')).toContain('b: pendiente de recepción');
 });
+
+it('suppresses a transient polling error, reports repeated failures and clears the notice on recovery', async () => {
+  let count = 0;
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    if (!String(input).endsWith('/room-a')) return json({ rooms: [room] });
+    count += 1;
+    if (count === 2 || count === 3) return new Response('bad gateway', { status: 502, headers: { 'x-request-id': 'req-123' } });
+    return json({ room, members: [], messages: [] });
+  }));
+  window.history.replaceState({}, '', '/machine-room/room-a');
+  vi.useFakeTimers();
+  await act(async () => { root.render(<MachineRoomScreen />); });
+  await act(async () => { await Promise.resolve(); });
+  try {
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(host.textContent).not.toContain('No se pudo actualizar la sala');
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(host.textContent).toContain('No se pudo actualizar la sala');
+    expect(host.textContent).toContain('HTTP 502');
+    expect(host.textContent).toContain('req-123');
+    expect(host.textContent).toContain('Se intentará nuevamente');
+    expect(host.textContent).toContain('Sala abierta');
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(host.textContent).not.toContain('No se pudo actualizar la sala');
+  } finally { vi.useRealTimers(); }
+});
+
+it('explains a failed send and preserves the message for review', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/messages') && init?.method === 'POST') return new Response('bad gateway', { status: 502 });
+    return String(input).endsWith('/room-a') ? json({ room, members: [], messages: [] }) : json({ rooms: [room] });
+  }));
+  window.history.replaceState({}, '', '/machine-room/room-a');
+  await act(async () => { root.render(<MachineRoomScreen />); });
+  await settle();
+  const input = host.querySelector('textarea[aria-label="Mensaje"]') as HTMLTextAreaElement;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(input, 'Hola'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  await act(async () => { input.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  expect(host.textContent).toContain('No se pudo confirmar el envío del mensaje');
+  expect(host.textContent).toContain('HTTP 502');
+  expect(input.value).toBe('Hola');
+});

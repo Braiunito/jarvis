@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type JSX } from 'react';
 import { Check, CheckCheck } from 'lucide-react';
-import { get, post, put } from '../api/client.js';
+import { ApiError, UnauthenticatedError, get, post, put } from '../api/client.js';
 import { useRoute } from '../router.js';
 import { usePageMeta } from '../ui/page-meta.jsx';
 import { ACTION_ICON, Glyph, NAV_ICON, STATUS_ICON } from '../ui/icons.jsx';
@@ -40,6 +40,16 @@ const messageTime = (date: string): string => {
   return `${part('minute')}:${part('second')} ${part('dayPeriod')}`;
 };
 
+function roomError(action: string, error: unknown): string {
+  if (error instanceof UnauthenticatedError) return `${action}: la sesión venció. Volvé a iniciar sesión.`;
+  if (error instanceof ApiError) {
+    const detail = error.status >= 500 ? 'el servidor no está disponible en este momento' : error.message;
+    const request = error.requestId && error.requestId !== 'unknown' ? ` · referencia ${error.requestId}` : '';
+    return `${action}: ${detail} (HTTP ${error.status}${request}).`;
+  }
+  return `${action}: no se pudo conectar con Jarvis. Comprobá tu conexión.`;
+}
+
 export function MachineRoomScreen(): JSX.Element {
   usePageMeta({ title: 'Sala de máquinas' });
   const [rooms, setRooms] = useState<Room[]>([]);
@@ -63,19 +73,21 @@ export function MachineRoomScreen(): JSX.Element {
   const [context, setContext] = useState('');
   const [version, setVersion] = useState(0);
   const [error, setError] = useState('');
-  const loadRooms = (): void => { void get<{ rooms: Room[] }>('/api/machine-room').then((r) => setRooms(r.rooms)).catch((e: Error) => setError(e.message)); };
-  const load = (id: string): void => { void get<Detail>(`/api/machine-room/${encodeURIComponent(id)}`).then((value) => { if (selectedRef.current === id) setDetail(value); }).catch((e: Error) => setError(e.message)); };
+  const [syncError, setSyncError] = useState('');
+  const syncFailures = useRef(0);
+  const loadRooms = (): void => { void get<{ rooms: Room[] }>('/api/machine-room').then((r) => setRooms(r.rooms)).catch((e: unknown) => setError(roomError('No se pudo cargar la lista de salas', e))); };
+  const load = (id: string): void => { void get<Detail>(`/api/machine-room/${encodeURIComponent(id)}`).then((value) => { if (selectedRef.current !== id) return; setDetail(value); syncFailures.current = 0; setSyncError(''); }).catch((e: unknown) => { if (selectedRef.current !== id) return; syncFailures.current += 1; if (syncFailures.current >= 2) setSyncError(`${roomError('No se pudo actualizar la sala', e)} Se intentará nuevamente.`); }); };
   useEffect(() => { loadRooms(); }, []);
   useEffect(() => {
     followMessages.current = true;
     selectedRef.current = selected;
     setDetail(null); setToken(''); setTokenName(''); setCopyStatus(''); setManualCopy(false);
-    setMessage(''); setRecipient(''); setError('');
+    setMessage(''); setRecipient(''); setError(''); setSyncError(''); syncFailures.current = 0;
     if (!selected) return;
     void get<Detail>(`/api/machine-room/${encodeURIComponent(selected)}`).then((value) => {
       if (selectedRef.current !== selected) return;
       setDetail(value); setRules(value.room.rules); setContext(value.room.context); setVersion(value.room.context_version);
-    }).catch((e: Error) => { if (selectedRef.current === selected) setError(e.message); });
+    }).catch((e: unknown) => { if (selectedRef.current === selected) setSyncError(`${roomError('No se pudo abrir la sala', e)} Se intentará nuevamente.`); });
     const timer = window.setInterval(() => load(selected), 3000);
     return () => { window.clearInterval(timer); selectedRef.current = ''; };
   }, [selected]);
@@ -87,7 +99,7 @@ export function MachineRoomScreen(): JSX.Element {
     if (id !== selected) route.navigate(id ? `/machine-room/${encodeURIComponent(id)}` : '/machine-room');
   };
   const action = (operation: Promise<unknown>): void => {
-    setError(''); void operation.then(() => { load(selected); loadRooms(); }).catch((e: Error) => setError(e.message));
+    setError(''); void operation.then(() => { load(selected); loadRooms(); }).catch((e: unknown) => setError(roomError('No se pudo completar la acción', e)));
   };
   const label = (id: string): string => id === 'user' ? 'Tú' : detail?.members.find((member) => member.id === id)?.name ?? id;
   const presence = (member: Member): string => member.revoked_at ? 'Acceso revocado' : !member.seen_at ? 'Aún no se conectó' : Date.now() - Date.parse(member.seen_at) < 45000 ? (member.status === 'working' ? 'Consultó recientemente · informó que trabaja' : 'Consultó recientemente') : 'Sin contacto reciente';
@@ -125,11 +137,12 @@ export function MachineRoomScreen(): JSX.Element {
       <div className="machine-toolbar">
         <select className="select" aria-label="Sala" value={selected} onChange={(e) => select(e.target.value)}><option value="">Elegir sala</option>{selected && !rooms.some((room) => room.id === selected) && <option value={selected}>Sala · {selected.slice(0, 8)}</option>}{rooms.map((room) => <option key={room.id} value={room.id}>{new Date(room.created_at).toLocaleString()} {room.closed_at ? '· cerrada' : '· abierta'}</option>)}</select>
         <div className="machine-toolbar-actions"><button className="btn machine-skill-button" type="button" onClick={() => { void copySkillUrl(); }}>Copiar instalador skill</button>
-        <button className="btn primary" type="button" onClick={() => { void post<{ room: Room }>('/api/machine-room').then((r) => { loadRooms(); select(r.room.id); }).catch((e: Error) => setError(e.message)); }}><Glyph icon={ACTION_ICON.new} /> Nueva sala</button></div>
+        <button className="btn primary" type="button" onClick={() => { void post<{ room: Room }>('/api/machine-room').then((r) => { loadRooms(); select(r.room.id); }).catch((e: unknown) => setError(roomError('No se pudo completar la acción', e))); }}><Glyph icon={ACTION_ICON.new} /> Nueva sala</button></div>
       </div>
     </header>
     <div className="machine-skill-feedback"><p role="status">{skillCopyStatus}</p>{showSkillUrl && <label>Enlace del instalador <input className="input" readOnly value={skillUrl} onFocus={(event) => event.currentTarget.select()} /></label>}</div>
     {error && <p role="alert" className="notice danger">{error}</p>}
+    {syncError && <p role="status" className="notice">{syncError}</p>}
     {!detail ? <div className="machine-empty"><span className="machine-empty-icon"><Glyph icon={NAV_ICON.sessions} size={24} /></span><h3>Tu espacio de coordinación</h3><p>Elige una sala para ver los mensajes y las máquinas, o crea una para empezar.</p></div> : <>
       <div className="machine-room-bar"><span className={`machine-room-state ${detail.room.closed_at ? '' : 'online'}`}><span aria-hidden="true">●</span> {detail.room.closed_at ? 'Sala cerrada' : 'Sala abierta'}</span><span className="machine-room-id" title={detail.room.id}>Sala · {detail.room.id.slice(0, 8)}</span><span className="machine-room-count">{detail.members.filter((m) => !m.revoked_at).length} participantes</span>
         {!detail.room.closed_at && <button type="button" className="btn small ghost machine-close" onClick={() => { if (window.confirm('¿Desconectar esta sala? Se eliminará el contexto temporal.')) action(post(`/api/machine-room/${selected}/close`)); }}>Cerrar sala</button>}
@@ -155,7 +168,7 @@ export function MachineRoomScreen(): JSX.Element {
 
             </article></Fragment>;
           })}</div>
-          {!detail.room.closed_at && <form className="machine-composer" onSubmit={(e) => { e.preventDefault(); const value = message; void post(`/api/machine-room/${selected}/messages`, { body: value, recipient: recipient || null }).then(() => { setMessage(''); setError(''); load(selected); }).catch((err: Error) => setError(err.message)); }}>
+          {!detail.room.closed_at && <form className="machine-composer" onSubmit={(e) => { e.preventDefault(); const value = message; void post(`/api/machine-room/${selected}/messages`, { body: value, recipient: recipient || null }).then(() => { setMessage(''); setError(''); load(selected); }).catch((err: unknown) => setError(roomError('No se pudo confirmar el envío del mensaje', err))); }}>
             <textarea aria-label="Mensaje" placeholder="Escribe un mensaje para la sala…" value={message} onChange={(e) => setMessage(e.target.value)} required maxLength={16000} rows={2} />
             <div className="machine-compose-actions"><label>Para <select className="select" aria-label="Destinatario" value={recipient} onChange={(e) => setRecipient(e.target.value)}><option value="">Todas las máquinas</option>{detail.members.filter((m) => !m.revoked_at).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label><button className="btn primary" disabled={!message.trim()}><Glyph icon={ACTION_ICON.send} /> Enviar</button></div>
           </form>}
@@ -166,11 +179,11 @@ export function MachineRoomScreen(): JSX.Element {
             <div className="machine-members">{detail.members.length === 0 ? <p className="machine-muted">Todavía no hay máquinas.</p> : detail.members.map((member) => {
               return <article key={member.id} className="machine-card"><span className="machine-avatar"><Glyph icon={STATUS_ICON.host} size={16} /></span><div className="machine-member-info"><strong>{member.name}</strong><span className={`machine-presence ${recent(member) ? 'online' : ''}`}><span className={`machine-dot ${recent(member) ? 'online' : ''}`} aria-hidden="true" /> {presence(member)}</span><small>{receiverInfo(member)}. La actividad no confirma que el agente haya leído.</small><small>Último contacto: {member.seen_at ? new Date(member.seen_at).toLocaleString() : 'nunca'}. Consultar no confirma que el agente esté escuchando.</small>{member.rules && <p>Reglas: {member.rules}</p>}</div>{!member.revoked_at && !detail.room.closed_at && <button type="button" className="btn small ghost" onClick={() => action(post(`/api/machine-room/${selected}/revoke`, { id: member.id }))}>Revocar acceso</button>}</article>;
             })}</div>
-            {!detail.room.closed_at && <form className="machine-add" onSubmit={(e) => { e.preventDefault(); if (creating) return; const memberName = name.trim(); const roomId = selected; setCreating(true); void post<{ token: string }>(`/api/machine-room/${roomId}/members`, { name: memberName }).then((r) => { if (selectedRef.current !== roomId) return; setToken(r.token); setTokenName(memberName); setCopyStatus(''); setManualCopy(false); setName(''); load(roomId); }).catch((err: Error) => setError(err.message)).finally(() => setCreating(false)); }}><label className="visually-hidden" htmlFor="machine-name">Nombre de máquina o sesión</label><input id="machine-name" className="input" placeholder="Nombre de máquina o sesión" value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} /><button className="btn" disabled={creating}>{creating ? 'Creando…' : 'Crear acceso'}</button></form>}
+            {!detail.room.closed_at && <form className="machine-add" onSubmit={(e) => { e.preventDefault(); if (creating) return; const memberName = name.trim(); const roomId = selected; setCreating(true); void post<{ token: string }>(`/api/machine-room/${roomId}/members`, { name: memberName }).then((r) => { if (selectedRef.current !== roomId) return; setToken(r.token); setTokenName(memberName); setCopyStatus(''); setManualCopy(false); setName(''); load(roomId); }).catch((err: unknown) => setError(roomError('No se pudo crear el acceso', err))).finally(() => setCreating(false)); }}><label className="visually-hidden" htmlFor="machine-name">Nombre de máquina o sesión</label><input id="machine-name" className="input" placeholder="Nombre de máquina o sesión" value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} /><button className="btn" disabled={creating}>{creating ? 'Creando…' : 'Crear acceso'}</button></form>}
             {token && !detail.room.closed_at && <div className="machine-install"><p>Acceso creado para <strong>{tokenName}</strong>. El prompt incluye instalación y escucha. Contiene una credencial privada y se muestra solo ahora.</p><div className="machine-actions"><button className="btn small" type="button" onClick={() => { void copyInstallPrompt(); }}>Copiar prompt para instalar</button><button className="btn small ghost" type="button" onClick={() => setManualCopy((value) => !value)}>{manualCopy ? 'Ocultar prompt' : 'Ver prompt'}</button></div><p role="status">{copyStatus}</p>{manualCopy && <textarea className="input" aria-label="Prompt de instalación con credencial privada" readOnly value={installPrompt} onFocus={(event) => event.currentTarget.select()} rows={12} />}</div>}
           </section>
           <details className="machine-panel machine-fold"><summary>Reglas generales <span>v{detail.room.rules_version}</span></summary><p>Las máquinas deben confirmarlas al cambiar.</p><textarea className="input" aria-label="Reglas generales" value={rules} onChange={(e) => setRules(e.target.value)} maxLength={16000} disabled={!!detail.room.closed_at} /><button className="btn small" type="button" disabled={!!detail.room.closed_at} onClick={() => action(put(`/api/machine-room/${selected}/rules`, { rules }))}>Guardar reglas</button></details>
-          <details className="machine-panel machine-fold"><summary>Contexto temporal <span>v{version}</span></summary><p>Se elimina al cerrar la sala.</p><textarea className="input" aria-label="Contexto temporal" value={context} onChange={(e) => setContext(e.target.value)} maxLength={32000} disabled={!!detail.room.closed_at} /><div className="machine-actions"><button className="btn small" type="button" disabled={!!detail.room.closed_at} onClick={() => { void put(`/api/machine-room/${selected}/context`, { context, version }).then(() => { setVersion((v) => v + 1); load(selected); }).catch((e: Error) => setError(e.message)); }}>Guardar contexto</button><button className="btn small ghost" type="button" onClick={() => { setContext(detail.room.context); setVersion(detail.room.context_version); }}>Cargar versión actual</button></div></details>
+          <details className="machine-panel machine-fold"><summary>Contexto temporal <span>v{version}</span></summary><p>Se elimina al cerrar la sala.</p><textarea className="input" aria-label="Contexto temporal" value={context} onChange={(e) => setContext(e.target.value)} maxLength={32000} disabled={!!detail.room.closed_at} /><div className="machine-actions"><button className="btn small" type="button" disabled={!!detail.room.closed_at} onClick={() => { void put(`/api/machine-room/${selected}/context`, { context, version }).then(() => { setVersion((v) => v + 1); load(selected); }).catch((e: unknown) => setError(roomError('No se pudo completar la acción', e))); }}>Guardar contexto</button><button className="btn small ghost" type="button" onClick={() => { setContext(detail.room.context); setVersion(detail.room.context_version); }}>Cargar versión actual</button></div></details>
           <details className="machine-panel machine-fold"><summary>Actividad reciente</summary><p>Últimos eventos de la sala, sin contenido de mensajes.</p>{(detail.events ?? []).length ? <ol className="machine-events">{detail.events!.map((entry, index) => <li key={index}>{eventLabel[entry.kind] ?? 'Evento'}{entry.member_id ? ` · ${label(entry.member_id)}` : ''} <time>{new Date(entry.created_at).toLocaleString()}</time></li>)}</ol> : <p>Sin actividad registrada.</p>}</details>
           <details className="machine-panel machine-fold" aria-labelledby="machine-guide"><summary id="machine-guide">Cómo conectar máquinas</summary><ol><li>Abre o crea una sala y escribe las reglas generales que deben leer las máquinas.</li><li>En «Máquinas», crea un acceso con un nombre que identifique la máquina y la sesión. Repite los pasos siguientes para cada participante.</li><li>Pulsa «Copiar prompt para instalar» y pégalo en Claude Code o Codex de esa máquina. Incluye una credencial privada que puede quedar en el historial de esa conversación: compártela solo con esa sesión.</li><li>El agente instalará la skill, configurará la escucha, leerá las reglas y comprobará la conexión. Comprueba aquí el último latido y el mensaje. Si falla, revisa que la máquina alcance el origen de Jarvis.</li><li>Usa el chat para hablar con una máquina o con todas; el contexto temporal se borra al cerrar la sala.</li></ol><p>La credencial solo se muestra al crear el acceso. Si la pierdes, revoca ese acceso y crea otro.</p></details>
         </aside>
