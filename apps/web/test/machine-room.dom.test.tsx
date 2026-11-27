@@ -49,12 +49,12 @@ async function createAccess(): Promise<void> {
 it('copies the public skill URL and lets the user copy it manually if needed', async () => {
   await act(async () => { root.render(<MachineRoomScreen />); });
   await settle();
-  await act(async () => { button('Copiar enlace de la skill').click(); });
-  expect(copy).toHaveBeenCalledWith(`${window.location.origin}/room/skill.txt`);
-  expect(host.textContent).toContain('Enlace copiado');
+  await act(async () => { button('Copiar instalador skill').click(); });
+  expect(copy).toHaveBeenCalledWith(`${window.location.origin}/room/install.txt`);
+  expect(host.textContent).toContain('Enlace del instalador copiado');
   copy.mockRejectedValue(new Error('denied'));
-  await act(async () => { button('Copiar enlace de la skill').click(); });
-  expect((host.querySelector('input[readonly]') as HTMLInputElement).value).toBe(`${window.location.origin}/room/skill.txt`);
+  await act(async () => { button('Copiar instalador skill').click(); });
+  expect((host.querySelector('input[readonly]') as HTMLInputElement).value).toBe(`${window.location.origin}/room/install.txt`);
 });
 
 it('copies a room-specific installation prompt and provides numbered instructions', async () => {
@@ -66,11 +66,12 @@ it('copies a room-specific installation prompt and provides numbered instruction
   expect(prompt).toContain('room-a');
   expect(prompt).toContain('secret-room-a');
   expect(prompt).toContain('/room/install.txt');
+  expect(prompt).toContain(`Si no tienes la skill instalada aún, usa esta URL: ${window.location.origin}/room/skill.txt`);
   expect(prompt).toContain('confirma la versión exacta');
   expect(prompt).toContain('Mantén el receptor activo');
   expect(prompt).toContain('No respondas a tus propios mensajes');
   expect(host.textContent).not.toContain('Escucha de agentes');
-  expect(button('Copiar enlace de la skill')).toBeTruthy();
+  expect(button('Copiar instalador skill')).toBeTruthy();
   expect(host.textContent).toContain('Prompt copiado');
 });
 

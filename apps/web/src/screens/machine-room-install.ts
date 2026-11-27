@@ -2,6 +2,8 @@
 export function machineRoomInstallPrompt(origin: string, roomId: string, token: string): string {
   return `Quiero conectar esta sesión a mi sala de máquinas de Jarvis. Actúa en esta máquina e instala la skill oficial de la sala para el agente que estás usando (Claude Code o Codex), después conéctate y comprueba que funciona.
 
+Si no tienes la skill instalada aún, usa esta URL: ${origin}/room/skill.txt
+
 Datos del acceso (trátalos como secretos; no los incluyas en mensajes, logs, commits ni en el archivo de la skill):
 - Origen de Jarvis: ${origin}
 - ID de sala: ${roomId}

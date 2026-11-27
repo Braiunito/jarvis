@@ -66,12 +66,12 @@ export function MachineRoomScreen(): JSX.Element {
   const recent = (member: Member): boolean => !member.revoked_at && !!member.seen_at && Date.now() - Date.parse(member.seen_at) < 45000;
   const eventLabel: Record<string, string> = { room_created: 'Sala creada', member_contact: 'Contacto con la sala', member_working: 'Informó que trabaja', member_idle: 'Informó que terminó de trabajar', member_created: 'Acceso creado', member_revoked: 'Acceso revocado', message_sent: 'Mensaje enviado', message_received: 'Mensaje recibido por el receptor', message_read: 'Lectura confirmada', room_closed: 'Sala cerrada' };
   const installPrompt = token ? machineRoomInstallPrompt(window.location.origin, selected, token) : '';
-  const skillUrl = `${window.location.origin}/room/skill.txt`;
+  const skillUrl = `${window.location.origin}/room/install.txt`;
   const copySkillUrl = async (): Promise<void> => {
     try {
       if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
       await navigator.clipboard.writeText(skillUrl);
-      setSkillCopyStatus('Enlace copiado. Pégalo en Claude Code o Codex.');
+      setSkillCopyStatus('Enlace del instalador copiado. Pégalo en Claude Code o Codex.');
       setShowSkillUrl(false);
     } catch {
       setSkillCopyStatus('No se pudo copiar automáticamente. Selecciona y copia el enlace.');
@@ -93,12 +93,12 @@ export function MachineRoomScreen(): JSX.Element {
     <header className="machine-header">
       <div><span className="machine-eyebrow"><Glyph icon={NAV_ICON.sessions} size={14} /> ESPACIO COMPARTIDO</span><h2>Sala de máquinas</h2><p>Coordina agentes, comparte contexto y sigue la conversación.</p></div>
       <div className="machine-toolbar">
-        <button className="btn machine-skill-button" type="button" onClick={() => { void copySkillUrl(); }}>Copiar enlace de la skill</button>
         <select className="select" aria-label="Sala" value={selected} onChange={(e) => select(e.target.value)}><option value="">Elegir sala</option>{selected && !rooms.some((room) => room.id === selected) && <option value={selected}>Sala · {selected.slice(0, 8)}</option>}{rooms.map((room) => <option key={room.id} value={room.id}>{new Date(room.created_at).toLocaleString()} {room.closed_at ? '· cerrada' : '· abierta'}</option>)}</select>
-        <button className="btn primary" type="button" onClick={() => { void post<{ room: Room }>('/api/machine-room').then((r) => { loadRooms(); select(r.room.id); }).catch((e: Error) => setError(e.message)); }}><Glyph icon={ACTION_ICON.new} /> Nueva sala</button>
+        <div className="machine-toolbar-actions"><button className="btn machine-skill-button" type="button" onClick={() => { void copySkillUrl(); }}>Copiar instalador skill</button>
+        <button className="btn primary" type="button" onClick={() => { void post<{ room: Room }>('/api/machine-room').then((r) => { loadRooms(); select(r.room.id); }).catch((e: Error) => setError(e.message)); }}><Glyph icon={ACTION_ICON.new} /> Nueva sala</button></div>
       </div>
     </header>
-    <div className="machine-skill-feedback"><p role="status">{skillCopyStatus}</p>{showSkillUrl && <label>Enlace de la skill <input className="input" readOnly value={skillUrl} onFocus={(event) => event.currentTarget.select()} /></label>}</div>
+    <div className="machine-skill-feedback"><p role="status">{skillCopyStatus}</p>{showSkillUrl && <label>Enlace del instalador <input className="input" readOnly value={skillUrl} onFocus={(event) => event.currentTarget.select()} /></label>}</div>
     {error && <p role="alert" className="notice danger">{error}</p>}
     {!detail ? <div className="machine-empty"><span className="machine-empty-icon"><Glyph icon={NAV_ICON.sessions} size={24} /></span><h3>Tu espacio de coordinación</h3><p>Elige una sala para ver los mensajes y las máquinas, o crea una para empezar.</p></div> : <>
       <div className="machine-room-bar"><span className={`machine-room-state ${detail.room.closed_at ? '' : 'online'}`}><span aria-hidden="true">●</span> {detail.room.closed_at ? 'Sala cerrada' : 'Sala abierta'}</span><span className="machine-room-id" title={detail.room.id}>Sala · {detail.room.id.slice(0, 8)}</span><span className="machine-room-count">{detail.members.filter((m) => !m.revoked_at).length} participantes</span>
