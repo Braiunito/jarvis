@@ -108,7 +108,7 @@ it('shows receipt states per recipient and distinguishes contact from confirmed 
   const select = host.querySelector('select[aria-label="Sala"]') as HTMLSelectElement;
   await act(async () => { select.value = 'room-a'; select.dispatchEvent(new Event('change', { bubbles: true })); });
   await settle();
-  expect(host.textContent).toContain('Ana · Pendiente de recepción');
+  expect(host.querySelector('[aria-label="Enviado · pendiente de recepción"]')?.getAttribute('title')).toContain('Ana: pendiente de recepción');
   expect(host.textContent).toContain('Aún no se conectó');
   expect(host.textContent).toContain('Consultar no confirma que el agente esté escuchando');
 });
@@ -178,4 +178,26 @@ it('groups messages by local day and places recipient and time inside each bubbl
   expect(rows[0]?.querySelector('.machine-agent-header')?.children[1]?.classList.contains('machine-dot')).toBe(true);
   expect(rows[1]?.querySelector('.machine-agent-header')?.children[1]?.classList.contains('machine-dot')).toBe(true);
   expect(rows[1]?.querySelector('.machine-agent-header')?.firstElementChild?.classList.contains('machine-robot')).toBe(true);
+});
+
+
+it('shows one, two, and blue double checks only from confirmed receipts', async () => {
+  const members = ['a', 'b'].map((id) => ({ id, name: id, status: 'idle', seen_at: new Date().toISOString(), rules: '', revoked_at: null }));
+  messages = [1, 2, 3, 4].map((seq) => ({ seq, sender: 'user', recipient: null, body: `Mensaje ${seq}`, created_at: '2026-01-01T00:00:00Z' }));
+  const receipts = [
+    { message_seq: 1, member_id: 'a', received_at: 'now', read_at: null }, { message_seq: 1, member_id: 'b', received_at: null, read_at: null },
+    { message_seq: 2, member_id: 'a', received_at: 'now', read_at: 'now' }, { message_seq: 2, member_id: 'b', received_at: 'now', read_at: null },
+    { message_seq: 3, member_id: 'a', received_at: 'now', read_at: 'now' }, { message_seq: 3, member_id: 'b', received_at: 'now', read_at: 'now' },
+  ];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => String(input).endsWith('/room-a') ? json({ room, members, messages, receipts }) : json({ rooms: [room] })));
+  window.history.replaceState({}, '', '/machine-room/room-a');
+  await act(async () => { root.render(<MachineRoomScreen />); });
+  await settle();
+  const ticks = [...host.querySelectorAll('.machine-ticks')];
+  expect(ticks.map((tick) => tick.getAttribute('aria-label'))).toEqual(['Enviado · pendiente de recepción', 'Recibido por todos', 'Leído por todos', 'Enviado · sin confirmaciones disponibles']);
+  expect(ticks[0]?.querySelector('.lucide-check')).toBeTruthy();
+  expect(ticks[1]?.querySelector('.lucide-check-check')).toBeTruthy();
+  expect(ticks[1]?.classList.contains('read')).toBe(false);
+  expect(ticks[2]?.classList.contains('read')).toBe(true);
+  expect(ticks[0]?.getAttribute('title')).toContain('b: pendiente de recepción');
 });

@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef, useState, type JSX } from 'react';
+import { Check, CheckCheck } from 'lucide-react';
 import { get, post, put } from '../api/client.js';
 import { useRoute } from '../router.js';
 import { usePageMeta } from '../ui/page-meta.jsx';
@@ -140,12 +141,17 @@ export function MachineRoomScreen(): JSX.Element {
             const member = detail.members.find((item) => item.id === m.sender);
             const slot = identities[m.sender] ?? 0;
             const dayChanged = index === 0 || dayKey(detail.messages[index - 1]!.created_at) !== dayKey(m.created_at);
-            const footer = <div className="machine-message-footer"><span>{m.recipient ? label(m.recipient) : 'Todos'}</span><span aria-hidden="true"> · </span><time dateTime={m.created_at}>{messageTime(m.created_at)}</time></div>;
+            const receipts = (detail.receipts ?? []).filter((receipt) => receipt.message_seq === m.seq);
+            const received = receipts.length > 0 && receipts.every((receipt) => !!receipt.received_at);
+            const read = received && receipts.every((receipt) => !!receipt.read_at);
+            const receiptSummary = receipts.length === 0 ? 'Enviado · sin confirmaciones disponibles' : read ? 'Leído por todos' : received ? 'Recibido por todos' : 'Enviado · pendiente de recepción';
+            const receiptDetails = receipts.map((receipt) => `${label(receipt.member_id)}: ${receipt.read_at ? 'lectura confirmada' : receipt.received_at ? 'recibido por el receptor' : 'pendiente de recepción'}`).join(' · ');
+            const footer = <div className="machine-message-footer"><span>{m.recipient ? label(m.recipient) : 'Todos'}</span><span aria-hidden="true"> · </span><time dateTime={m.created_at}>{messageTime(m.created_at)}</time><span className={`machine-ticks ${read ? 'read' : ''}`} aria-label={receiptSummary} role="img" title={[receiptSummary, receiptDetails].filter(Boolean).join(' — ')}>{received ? <CheckCheck aria-hidden="true" size={16} /> : <Check aria-hidden="true" size={16} />}</span></div>;
             const avatar = <span className="rail-mark chat-avatar machine-robot"><Glyph icon={STATUS_ICON.host} size={17} /><img src={`https://robohash.org/${encodeURIComponent(m.sender)}.png?set=set1&size=64x64`} alt="" referrerPolicy="no-referrer" onError={(event) => { event.currentTarget.hidden = true; }} /></span>;
             const status = member && <span className={`machine-dot ${recent(member) ? 'online' : ''}`} title={presence(member)} aria-label={presence(member)} />;
             return <Fragment key={m.seq}>{dayChanged && <div className="machine-day-divider"><span>{dayLabel(m.created_at)}</span></div>}<article className={`machine-message ${mine ? 'mine' : `machine-agent machine-color-${slot % 8} ${slot % 2 ? 'right' : 'left'}`}`}>
               {mine ? <div className="chat-user"><div className="machine-message-meta"><strong>Tú</strong></div><p>{m.body}</p>{footer}</div> : <div className="machine-agent-layout"><div className="machine-agent-header">{avatar}{status}<strong>{label(m.sender)}</strong></div><div className="chat-bubble historical-bubble"><p>{m.body}</p>{footer}</div></div>}
-              <div className="machine-receipts">{(detail.receipts ?? []).filter((receipt) => receipt.message_seq === m.seq).map((receipt) => <span key={receipt.member_id} className={`machine-receipt ${receipt.read_at ? 'read' : receipt.received_at ? 'received' : ''}`}><span className="machine-dot" aria-hidden="true" />{label(receipt.member_id)} · {receipt.read_at ? 'Lectura confirmada' : receipt.received_at ? 'Recibido por receptor' : 'Pendiente de recepción'}</span>)}</div>
+
             </article></Fragment>;
           })}</div>
           {!detail.room.closed_at && <form className="machine-composer" onSubmit={(e) => { e.preventDefault(); const value = message; void post(`/api/machine-room/${selected}/messages`, { body: value, recipient: recipient || null }).then(() => { setMessage(''); setError(''); load(selected); }).catch((err: Error) => setError(err.message)); }}>

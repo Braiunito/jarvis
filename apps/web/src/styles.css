@@ -2553,3 +2553,7 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 .machine-agent-header .chat-avatar { flex: 0 0 28px; }
 .machine-message-footer { display: flex; justify-content: flex-end; align-items: center; gap: 4px; margin-top: 9px; color: var(--text-muted); font-size: 10px; line-height: 1.4; }
 .machine-message-footer time, .machine-message .chat-user .machine-message-footer time { float: none; margin: 0; color: inherit; font-size: inherit; }
+
+.machine-ticks { display: inline-flex; align-items: center; color: var(--text-muted); }
+.machine-ticks.read { color: #2395f3; }
+@media (prefers-color-scheme: light) { .machine-ticks.read { color: #0066b8; } }
