@@ -42,6 +42,12 @@ it('two clients exchange through the real gateway and receive the manual closure
   expect((await request('/agent/messages', 'POST', { body: 'ready' }, a.token)).status).toBe(200);
   const received = await (await request('/agent/poll', 'GET', undefined, b.token)).json() as { messages: Array<{ body: string }> };
   expect(received.messages[0]?.body).toBe('ready');
+  const next = await (await request('/agent/poll', 'GET', undefined, b.token)).json() as { room: { rules_version: number }; messages: Array<{ seq: number }> };
+  expect((await request('/agent/ack', 'POST', { version: next.room.rules_version }, b.token)).status).toBe(200);
+  expect((await request('/agent/messages', 'POST', { body: 'reply from B' }, b.token)).status).toBe(200);
+  expect((await request(`/${room}/messages`, 'POST', { body: 'instruction from user' })).status).toBe(200);
+  const later = await (await request(`/agent/poll?after=${next.messages[0]!.seq}`, 'GET', undefined, a.token)).json() as { messages: Array<{ body: string }> };
+  expect(later.messages.map((message) => message.body)).toEqual(['reply from B', 'instruction from user']);
   expect((await request(`/${room}/close`, 'POST')).status).toBe(200);
   expect(await (await request('/agent/poll', 'GET', undefined, b.token)).json()).toMatchObject({ closed: true });
 });

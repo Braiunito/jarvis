@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type JSX } from 'react';
 import { get, post, put } from '../api/client.js';
 import { usePageMeta } from '../ui/page-meta.jsx';
-import { machineRoomInstallPrompt } from './machine-room-install.js';
+import { machineRoomInstallPrompt, machineRoomListenPrompt } from './machine-room-install.js';
 
 type Room = { id: string; created_at: string; closed_at: string | null; rules: string; rules_version: number; context: string; context_version: number };
 type Member = { id: string; name: string; status: string; seen_at: string | null; rules: string; revoked_at: string | null };
@@ -21,6 +21,8 @@ export function MachineRoomScreen(): JSX.Element {
   const [manualCopy, setManualCopy] = useState(false);
   const [skillCopyStatus, setSkillCopyStatus] = useState('');
   const [showSkillUrl, setShowSkillUrl] = useState(false);
+  const [listenStatus, setListenStatus] = useState('');
+  const [showListenPrompt, setShowListenPrompt] = useState(false);
   const [creating, setCreating] = useState(false);
   const [message, setMessage] = useState('');
   const [recipient, setRecipient] = useState('');
@@ -62,6 +64,18 @@ export function MachineRoomScreen(): JSX.Element {
       setShowSkillUrl(true);
     }
   };
+  const listenPrompt = machineRoomListenPrompt(window.location.origin, selected);
+  const copyListenPrompt = async (): Promise<void> => {
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
+      await navigator.clipboard.writeText(listenPrompt);
+      setListenStatus('Instrucción copiada. Pégala en cada sesión ya conectada.');
+      setShowListenPrompt(false);
+    } catch {
+      setListenStatus('No se pudo copiar automáticamente. Copia el texto de abajo.');
+      setShowListenPrompt(true);
+    }
+  };
   const copyInstallPrompt = async (): Promise<void> => {
     try {
       if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
@@ -96,10 +110,17 @@ export function MachineRoomScreen(): JSX.Element {
         </ol>
         <p>La credencial solo se muestra al crear el acceso. Si la pierdes, revoca ese acceso y crea otro. La skill no despierta sesiones inactivas: el agente debe consultar la sala.</p>
       </section>
+      <section><h2>Activar la escucha</h2>
+        <p>Conectarse una vez no mantiene un receptor activo. Para esta sala, pega esta instrucción en cada sesión ya enrolada; usa su credencial guardada y mantiene la escucha mientras el turno siga activo.</p>
+        <button className="btn" type="button" disabled={!!detail.room.closed_at} onClick={() => { void copyListenPrompt(); }}>Copiar instrucción de escucha</button>
+        <button className="btn" type="button" disabled={!!detail.room.closed_at} onClick={() => setShowListenPrompt((value) => !value)}>{showListenPrompt ? 'Ocultar instrucción' : 'Ver instrucción'}</button>
+        <p role="status">{listenStatus}</p>
+        {showListenPrompt && <textarea aria-label="Instrucción de escucha" readOnly value={listenPrompt} onFocus={(event) => event.currentTarget.select()} rows={10} />}
+      </section>
       <section><h2>Máquinas</h2>
         <div className="machine-members">{detail.members.map((member) => {
           const online = !member.revoked_at && !!member.seen_at && Date.now() - Date.parse(member.seen_at) < 45000;
-          return <article key={member.id} className="machine-card"><strong>{member.name}</strong><p>{member.revoked_at ? 'Revocada' : online ? `Conectada · ${member.status === 'working' ? 'trabajando' : 'inactiva'}` : 'Sin conexión reciente'}</p><small>Último latido: {member.seen_at ? new Date(member.seen_at).toLocaleString() : 'nunca'}</small>{member.rules && <p>Reglas: {member.rules}</p>}{!member.revoked_at && !detail.room.closed_at && <button type="button" className="btn small" onClick={() => action(post(`/api/machine-room/${selected}/revoke`, { id: member.id }))}>Revocar acceso</button>}</article>;
+          return <article key={member.id} className="machine-card"><strong>{member.name}</strong><p>{member.revoked_at ? 'Revocada' : online ? `Latido reciente · ${member.status === 'working' ? 'trabajando' : 'inactiva'}` : 'Sin consulta reciente'}</p><small>Último latido: {member.seen_at ? new Date(member.seen_at).toLocaleString() : 'nunca'}</small>{member.rules && <p>Reglas: {member.rules}</p>}{!member.revoked_at && !detail.room.closed_at && <button type="button" className="btn small" onClick={() => action(post(`/api/machine-room/${selected}/revoke`, { id: member.id }))}>Revocar acceso</button>}</article>;
         })}</div>
         {!detail.room.closed_at && <form onSubmit={(e) => { e.preventDefault(); if (creating) return; const memberName = name.trim(); const roomId = selected; setCreating(true); void post<{ token: string }>(`/api/machine-room/${roomId}/members`, { name: memberName }).then((r) => { if (selectedRef.current !== roomId) return; setToken(r.token); setTokenName(memberName); setCopyStatus(''); setManualCopy(false); setName(''); load(roomId); }).catch((err: Error) => setError(err.message)).finally(() => setCreating(false)); }}><label>Nombre de máquina o sesión <input value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} /></label> <button className="btn" disabled={creating}>{creating ? 'Creando…' : 'Crear acceso'}</button></form>}
         {token && !detail.room.closed_at && <div className="machine-install">
