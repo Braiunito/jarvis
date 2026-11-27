@@ -106,7 +106,7 @@ export function securityHeaders(reply: FastifyReply, { isHtml }: { isHtml: boole
       "frame-src 'self'",
       "script-src 'self'",
       "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' data: blob:",
+      "img-src 'self' data: blob: https://robohash.org",
       "font-src 'self' data:",
       "worker-src 'self' blob:",
       "connect-src 'self'",

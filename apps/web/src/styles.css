@@ -2505,3 +2505,35 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 .machine-events { max-height: 220px; overflow-y: auto; }
 .machine-events time { color: var(--text-faint); }
 .fork-context-note { display: flex; align-items: center; gap: 6px; margin: 0; }
+
+/* Identidad visual de cada participante de la sala. */
+.machine-message.machine-agent { width: min(85%, 620px); }
+.machine-message.machine-agent.right { align-self: flex-end; }
+.machine-message.machine-agent.right .machine-agent-layout { flex-direction: row-reverse; }
+.machine-message.machine-agent.right .chat-bubble { border-radius: 14px 4px 14px 14px; }
+.machine-message .chat-user { max-width: 100%; min-width: 0; }
+.machine-message .chat-bubble p, .machine-message .chat-user p { margin: 0; }
+.machine-message .chat-user .machine-message-meta { margin-bottom: 5px; }
+.machine-robot { position: relative; overflow: hidden; }
+.machine-robot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: var(--bg-elevated); }
+.machine-robot img[hidden] { display: none; }
+.machine-agent .machine-message-meta strong { color: var(--participant-color); }
+.machine-color-0 { --participant-color: #c4a3ff; }
+.machine-color-1 { --participant-color: #5de1b1; }
+.machine-color-2 { --participant-color: #ffb86b; }
+.machine-color-3 { --participant-color: #75c9ff; }
+.machine-color-4 { --participant-color: #ff9cb5; }
+.machine-color-5 { --participant-color: #d8d473; }
+.machine-color-6 { --participant-color: #73dedc; }
+.machine-color-7 { --participant-color: #efadf5; }
+@media (prefers-color-scheme: light) {
+  .machine-color-0 { --participant-color: #6430ae; }
+  .machine-color-1 { --participant-color: #006c4b; }
+  .machine-color-2 { --participant-color: #a24700; }
+  .machine-color-3 { --participant-color: #005d9f; }
+  .machine-color-4 { --participant-color: #ad2853; }
+  .machine-color-5 { --participant-color: #666400; }
+  .machine-color-6 { --participant-color: #006a6a; }
+  .machine-color-7 { --participant-color: #932e9b; }
+}
+@media (max-width: 600px) { .machine-message.machine-agent { width: 94%; } }

@@ -17,6 +17,7 @@ const button = (label: string): HTMLButtonElement => {
 };
 beforeEach(() => {
   window.history.replaceState({}, '', '/machine-room');
+  window.localStorage.clear();
   copy = vi.fn().mockResolvedValue(undefined);
   messages = [];
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: copy } });
@@ -93,8 +94,8 @@ it('uses the same chat bubble classes for room participants and user messages', 
   const select = host.querySelector('select[aria-label="Sala"]') as HTMLSelectElement;
   await act(async () => { select.value = 'room-a'; select.dispatchEvent(new Event('change', { bubbles: true })); });
   await settle();
-  expect(host.querySelector('.machine-message.chat-user')?.textContent).toContain('Hola');
-  expect(host.querySelector('.machine-message.chat-bubble.historical-bubble')?.textContent).toContain('Hola también');
+  expect(host.querySelector('.machine-message .chat-user')?.textContent).toContain('Hola');
+  expect(host.querySelector('.machine-message .chat-bubble.historical-bubble')?.textContent).toContain('Hola también');
 });
 
 it('shows receipt states per recipient and distinguishes contact from confirmed reading', async () => {
@@ -131,4 +132,26 @@ it('opens a room from its URL, preserves it on remount and follows navigation', 
   await act(async () => { window.history.pushState({}, '', '/machine-room/room-a'); window.dispatchEvent(new PopStateEvent('popstate')); });
   await settle();
   expect(host.textContent).toContain('Sala abierta');
+});
+
+it('keeps participant colors and sides stable while placing your messages on the right', async () => {
+  const member = (id: string, name: string) => ({ id, name, status: 'idle', seen_at: null, rules: '', revoked_at: null });
+  const participants = [member('a', 'Ana'), member('b', 'Braian')];
+  messages = [
+    { seq: 1, sender: 'a', recipient: null, body: 'Uno', created_at: '2026-01-01T00:00:00Z' },
+    { seq: 2, sender: 'b', recipient: null, body: 'Dos', created_at: '2026-01-01T00:00:01Z' },
+    { seq: 3, sender: 'a', recipient: null, body: 'Tres', created_at: '2026-01-01T00:00:02Z' },
+    { seq: 4, sender: 'user', recipient: null, body: 'Inyección', created_at: '2026-01-01T00:00:03Z' },
+  ];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => String(input).endsWith('/room-a')
+    ? json({ room, members: participants, messages }) : json({ rooms: [room] })));
+  window.history.replaceState({}, '', '/machine-room/room-a');
+  await act(async () => { root.render(<MachineRoomScreen />); });
+  await settle();
+  const rows = host.querySelectorAll('.machine-message');
+  expect(rows[0]?.className).toBe(rows[2]?.className);
+  expect(rows[0]?.classList.contains('left')).toBe(true);
+  expect(rows[1]?.classList.contains('right')).toBe(true);
+  expect(rows[3]?.classList.contains('mine')).toBe(true);
+  expect(rows[0]?.querySelector('img')?.getAttribute('src')).toContain('robohash.org/a.png');
 });

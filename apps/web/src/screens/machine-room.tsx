@@ -12,6 +12,25 @@ type Receipt = { message_seq: number; member_id: string; received_at: string | n
 type RoomEvent = { kind: string; member_id: string | null; created_at: string };
 type Detail = { room: Room; members: Member[]; messages: Message[]; receipts?: Receipt[]; events?: RoomEvent[] };
 
+function roomIdentities(roomId: string, members: Member[], messages: Message[]): Record<string, number> {
+  const key = `jarvis.room.identities.${roomId}`;
+  const saved: Record<string, number> = {};
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(key) ?? '{}');
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      for (const [id, value] of Object.entries(parsed)) if (Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) < 10000 && !Object.values(saved).includes(value as number)) saved[id] = value as number;
+    }
+  } catch { /* Sin almacenamiento se usan las identidades de la conversación actual. */ }
+  const ids = [...members.map((member) => member.id), ...messages.map((message) => message.sender)].filter((id) => id !== 'user');
+  for (const id of ids) if (saved[id] === undefined) {
+    let next = 0;
+    while (Object.values(saved).includes(next)) next++;
+    saved[id] = next;
+  }
+  try { window.localStorage.setItem(key, JSON.stringify(saved)); } catch { /* El chat sigue disponible. */ }
+  return saved;
+}
+
 export function MachineRoomScreen(): JSX.Element {
   usePageMeta({ title: 'Sala de máquinas' });
   const [rooms, setRooms] = useState<Room[]>([]);
@@ -65,6 +84,7 @@ export function MachineRoomScreen(): JSX.Element {
   const presence = (member: Member): string => member.revoked_at ? 'Acceso revocado' : !member.seen_at ? 'Aún no se conectó' : Date.now() - Date.parse(member.seen_at) < 45000 ? (member.status === 'working' ? 'Consultó recientemente · informó que trabaja' : 'Consultó recientemente') : 'Sin contacto reciente';
   const recent = (member: Member): boolean => !member.revoked_at && !!member.seen_at && Date.now() - Date.parse(member.seen_at) < 45000;
   const eventLabel: Record<string, string> = { room_created: 'Sala creada', member_contact: 'Contacto con la sala', member_working: 'Informó que trabaja', member_idle: 'Informó que terminó de trabajar', member_created: 'Acceso creado', member_revoked: 'Acceso revocado', message_sent: 'Mensaje enviado', message_received: 'Mensaje recibido por el receptor', message_read: 'Lectura confirmada', room_closed: 'Sala cerrada' };
+  const identities = detail ? roomIdentities(detail.room.id, detail.members, detail.messages) : {};
   const installPrompt = token ? machineRoomInstallPrompt(window.location.origin, selected, token) : '';
   const skillUrl = `${window.location.origin}/room/install.txt`;
   const copySkillUrl = async (): Promise<void> => {
@@ -107,15 +127,20 @@ export function MachineRoomScreen(): JSX.Element {
       <div className="machine-layout">
         <section className="machine-chat" aria-label="Conversación de la sala">
           <div className="machine-section-head"><div><h3>Conversación</h3><p>Mensajes entre tú y las máquinas</p></div><span className="machine-counter">{detail.messages.length}</span></div>
-          <div className="machine-messages" ref={messagesRef} onScroll={(event) => { const panel = event.currentTarget; followMessages.current = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 80; }} aria-live="polite">{detail.messages.length === 0 ? <div className="machine-chat-empty"><Glyph icon={ACTION_ICON.message} size={22} /><p>La conversación empieza aquí</p><small>Envía un mensaje a una máquina o a todas.</small></div> : detail.messages.map((m) => <article className={`machine-message ${m.sender === 'user' ? 'chat-user mine' : 'chat-bubble historical-bubble'}`} key={m.seq}>
-            <div className="machine-message-meta">{m.sender !== 'user' && detail.members.find((member) => member.id === m.sender) && <span className={`machine-dot ${recent(detail.members.find((member) => member.id === m.sender)!) ? 'online' : ''}`} title={presence(detail.members.find((member) => member.id === m.sender)!)} aria-label={presence(detail.members.find((member) => member.id === m.sender)!)} />}<strong>{label(m.sender)}</strong><span>→ {m.recipient ? label(m.recipient) : 'Todas'}</span><time>{new Date(m.created_at).toLocaleString()}</time></div><p>{m.body}</p>
-            <div className="machine-receipts">{(detail.receipts ?? []).filter((receipt) => receipt.message_seq === m.seq).map((receipt) => <span key={receipt.member_id} className={`machine-receipt ${receipt.read_at ? 'read' : receipt.received_at ? 'received' : ''}`}><span className="machine-dot" aria-hidden="true" />{label(receipt.member_id)} · {receipt.read_at ? 'Lectura confirmada' : receipt.received_at ? 'Recibido por receptor' : 'Pendiente de recepción'}</span>)}</div>
-          </article>)}</div>
+          <div className="machine-messages" ref={messagesRef} onScroll={(event) => { const panel = event.currentTarget; followMessages.current = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 80; }} aria-live="polite">{detail.messages.length === 0 ? <div className="machine-chat-empty"><Glyph icon={ACTION_ICON.message} size={22} /><p>La conversación empieza aquí</p><small>Envía un mensaje a una máquina o a todas.</small></div> : detail.messages.map((m) => {
+            const mine = m.sender === 'user';
+            const member = detail.members.find((item) => item.id === m.sender);
+            const slot = identities[m.sender] ?? 0;
+            return <article className={`machine-message ${mine ? 'mine' : `machine-agent machine-color-${slot % 8} ${slot % 2 ? 'right' : 'left'}`}`} key={m.seq}>
+              {mine ? <div className="chat-user"><div className="machine-message-meta"><strong>Tú</strong><span>→ {m.recipient ? label(m.recipient) : 'Todas'}</span><time>{new Date(m.created_at).toLocaleString()}</time></div><p>{m.body}</p></div> : <div className="chat-assistant machine-agent-layout"><span className="rail-mark chat-avatar machine-robot"><Glyph icon={STATUS_ICON.host} size={17} /><img src={`https://robohash.org/${encodeURIComponent(m.sender)}.png?set=set1&size=64x64`} alt="" referrerPolicy="no-referrer" onError={(event) => { event.currentTarget.hidden = true; }} /></span><div className="chat-answer-column"><div className="machine-message-meta"><strong>{label(m.sender)}</strong>{member && <span className={`machine-dot ${recent(member) ? 'online' : ''}`} title={presence(member)} aria-label={presence(member)} />}<span>→ {m.recipient ? label(m.recipient) : 'Todas'}</span><time>{new Date(m.created_at).toLocaleString()}</time></div><div className="chat-bubble historical-bubble"><p>{m.body}</p></div></div></div>}
+              <div className="machine-receipts">{(detail.receipts ?? []).filter((receipt) => receipt.message_seq === m.seq).map((receipt) => <span key={receipt.member_id} className={`machine-receipt ${receipt.read_at ? 'read' : receipt.received_at ? 'received' : ''}`}><span className="machine-dot" aria-hidden="true" />{label(receipt.member_id)} · {receipt.read_at ? 'Lectura confirmada' : receipt.received_at ? 'Recibido por receptor' : 'Pendiente de recepción'}</span>)}</div>
+            </article>;
+          })}</div>
           {!detail.room.closed_at && <form className="machine-composer" onSubmit={(e) => { e.preventDefault(); const value = message; void post(`/api/machine-room/${selected}/messages`, { body: value, recipient: recipient || null }).then(() => { setMessage(''); setError(''); load(selected); }).catch((err: Error) => setError(err.message)); }}>
             <textarea aria-label="Mensaje" placeholder="Escribe un mensaje para la sala…" value={message} onChange={(e) => setMessage(e.target.value)} required maxLength={16000} rows={2} />
             <div className="machine-compose-actions"><label>Para <select className="select" aria-label="Destinatario" value={recipient} onChange={(e) => setRecipient(e.target.value)}><option value="">Todas las máquinas</option>{detail.members.filter((m) => !m.revoked_at).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label><button className="btn primary" disabled={!message.trim()}><Glyph icon={ACTION_ICON.send} /> Enviar</button></div>
           </form>}
-          <p className="machine-hint">Los mensajes se entregan cuando cada agente consulta la sala.</p>
+          <p className="machine-hint">Los mensajes se entregan cuando cada agente consulta la sala. Avatares por <a href="https://robohash.org/" target="_blank" rel="noreferrer">RoboHash</a>.</p>
         </section>
         <aside className="machine-side" aria-label="Detalles de la sala">
           <section className="machine-panel"><div className="machine-section-head"><div><h3>Máquinas</h3><p>Participantes de esta sala</p></div><Glyph icon={STATUS_ICON.host} size={16} /></div>
