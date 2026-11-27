@@ -32,6 +32,8 @@ it('crea otra sesión y guarda solo el contexto hasta la respuesta elegida', asy
     if (url === '/api/workspaces/child/draft' && init?.method === 'PUT') return new Response('{}', { status: 200 });
     throw new Error(`unexpected ${url}`);
   });
+  const tab = { opener: window, closed: false, location: { replace: vi.fn() }, close: vi.fn() };
+  vi.stubGlobal('open', vi.fn(() => tab));
   vi.stubGlobal('fetch', fetchMock);
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.stubGlobal('scrollTo', () => {});
@@ -51,7 +53,9 @@ it('crea otra sesión y guarda solo el contexto hasta la respuesta elegida', asy
     expect(draft?.context).toContain('Sesión original: sid');
     expect(draft?.context).toContain('/w/origin');
     expect(draft?.context).not.toContain('Pregunta posterior');
-    expect(window.location.pathname).toBe('/w/child');
+    expect(tab.location.replace).toHaveBeenCalledWith('/w/child');
+    expect(tab.opener).toBeNull();
+    expect(window.location.pathname).not.toBe('/w/child');
   } finally { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); window.history.replaceState({}, '', '/'); }
 });
 
@@ -74,4 +78,21 @@ it('muestra completa la respuesta histórica y permite contraerla sin abrir el f
     expect(historical.textContent).toContain('FIN DE RESPUESTA');
     expect(historical.textContent).toContain('Ver flujo del turno');
   } finally { messages[1]!.text = previous; act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+});
+
+it('avisa si el navegador bloquea la pestaña sin crear la conversación', async () => {
+  const fetchMock = vi.fn();
+  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('open', vi.fn(() => null));
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('scrollTo', () => {});
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<WorkspaceScreen workspaceId="origin" />); });
+    const button = host.querySelector<HTMLButtonElement>('button[aria-label="Bifurcar desde aquí"]')!;
+    await act(async () => { button.click(); });
+    expect(host.textContent).toContain('El navegador bloqueó la pestaña nueva');
+    expect(fetchMock).not.toHaveBeenCalled();
+  } finally { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
 });

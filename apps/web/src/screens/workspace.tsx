@@ -32,7 +32,6 @@ import { Composer } from '../ui/composer.jsx';
 import { findForkTurn, forkContext } from '../ui/fork-context.js';
 import { attachForkContext, decodeForkDraft, encodeForkDraft } from '../ui/fork-metadata.js';
 import { get, post, put } from '../api/client.js';
-import { navigate } from '../router.js';
 import { useChatFollow } from '../ui/chat-follow.js';
 import { RunToast } from '../ui/run-toast.jsx';
 import { readPermissionPreference, savePermissionPreference } from '../ui/permission-preference.js';
@@ -364,10 +363,16 @@ function Thread({ workspace, runs, attachments, messages, loading, error, trunca
   const [manual, setManual] = useState<Record<string, boolean>>({});
   const [forking, setForking] = useState(false);
   const [forkError, setForkError] = useState<string | null>(null);
+  const [forkLink, setForkLink] = useState<string | null>(null);
   const fork = async (turn: Turn, point: 'user' | 'answer', answers?: string[]): Promise<void> => {
     if (forking) return;
     setForkError(null);
+    setForkLink(null);
+    const newTab = window.open('about:blank', '_blank');
+    if (!newTab) { setForkError('El navegador bloqueó la pestaña nueva. Permití las ventanas emergentes y volvé a intentarlo.'); return; }
+    newTab.opener = null;
     setForking(true);
+    let createdTarget: string | null = null;
     try {
       let sourceTurns = turns;
       let sourceKey = turn.key;
@@ -391,8 +396,13 @@ function Thread({ workspace, runs, attachments, messages, loading, error, trunca
         host: workspace.ref.host, provider: workspace.ref.provider, cwd: workspace.cwd, mode: 'task',
       });
       await put(`/api/workspaces/${created.workspace.id}/draft`, { body: encodeForkDraft(context, ''), expectedVersion: 0 });
-      navigate(`/w/${created.workspace.id}`);
+      const target = `/w/${encodeURIComponent(created.workspace.id)}`;
+      createdTarget = target;
+      if (newTab.closed) { setForkLink(target); setForkError('La pestaña nueva se cerró. Podés abrir la conversación creada desde el enlace.'); }
+      else newTab.location.replace(target);
     } catch (error) {
+      if (!newTab.closed) newTab.close();
+      if (createdTarget) setForkLink(createdTarget);
       setForkError(error instanceof Error ? error.message : 'No se pudo bifurcar la conversación.');
     } finally { setForking(false); }
   };
@@ -423,7 +433,7 @@ function Thread({ workspace, runs, attachments, messages, loading, error, trunca
   return (
     <section className="thread" aria-label="Conversación">
       {error ? <ErrorNote error={error} onRetry={onRetry} /> : null}
-      {forkError ? <p className="notice danger" role="alert">{forkError}</p> : null}
+      {forkError ? <p className="notice danger" role="alert">{forkError} {forkLink ? <a href={forkLink} target="_blank" rel="noopener noreferrer">Abrir conversación</a> : null}</p> : null}
 
       {lastFailing && !isOpen(lastFailing) ? (
         <button type="button" className="notice danger" onClick={() => {
