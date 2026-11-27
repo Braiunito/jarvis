@@ -2384,6 +2384,7 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 .machine-message.mine { align-self: flex-end; }
 .machine-message-meta { display: flex; flex-wrap: wrap; gap: 5px 8px; align-items: center; font-size: 11px; color: var(--text-muted); }
 .machine-message-meta strong { color: var(--running); font-size: 12px; }
+.machine-message-status { color: var(--text-muted); font-size: 11px; white-space: nowrap; }
 .machine-message.mine .machine-message-meta strong { color: var(--accent); }
 .machine-message-meta time { float: none; margin-left: auto; font-size: 10px; }
 .machine-messages .machine-message p { margin: 5px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }

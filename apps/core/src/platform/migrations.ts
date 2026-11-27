@@ -791,4 +791,9 @@ export const MIGRATIONS: Migration[] = [
     name: 'machine_member_roles',
     sql: `ALTER TABLE machine_members ADD COLUMN role TEXT NOT NULL DEFAULT '';`,
   },
+  {
+    version: 27,
+    name: 'machine_message_sender_status',
+    sql: `ALTER TABLE machine_messages ADD COLUMN sender_status TEXT;`,
+  },
 ];

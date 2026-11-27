@@ -44,7 +44,7 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
     active(room);
     if (member.ack_version !== room.rules_version) fail('read and acknowledge the current rules first');
   };
-  const messages = (room: string, after: number, member?: string): unknown[] => db.prepare(`SELECT seq, sender, recipient, body, created_at FROM machine_messages WHERE room_id = ? AND seq > ? ${member ? 'AND (recipient IS NULL OR recipient = ? OR sender = ?)' : ''} ORDER BY seq LIMIT 200`).all(...(member ? [room, after, member, member] : [room, after]));
+  const messages = (room: string, after: number, member?: string): unknown[] => db.prepare(`SELECT seq, sender, recipient, body, created_at, sender_status FROM machine_messages WHERE room_id = ? AND seq > ? ${member ? 'AND (recipient IS NULL OR recipient = ? OR sender = ?)' : ''} ORDER BY seq LIMIT 200`).all(...(member ? [room, after, member, member] : [room, after]));
   const send = (room: Room, sender: string, data: Record<string, unknown>): void => {
     active(room);
     const time = Date.now();
@@ -55,7 +55,8 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
     const recipient = data.recipient == null || data.recipient === '' ? null : text(data.recipient, 100, true);
     if (recipient && !members(room.id).some((m) => m.id === recipient && !m.revoked_at)) fail('unknown recipient');
     db.transaction(() => {
-      const inserted = db.prepare('INSERT INTO machine_messages(room_id, sender, recipient, body, created_at) VALUES (?, ?, ?, ?, ?)').run(room.id, sender, recipient, content, now());
+      const senderStatus = sender === 'user' ? null : (db.prepare('SELECT status FROM machine_members WHERE room_id = ? AND id = ?').get(room.id, sender) as { status: string } | undefined)?.status ?? null;
+      const inserted = db.prepare('INSERT INTO machine_messages(room_id, sender, recipient, body, created_at, sender_status) VALUES (?, ?, ?, ?, ?, ?)').run(room.id, sender, recipient, content, now(), senderStatus);
       const receipt = db.prepare('INSERT INTO machine_message_receipts(message_seq, member_id) VALUES (?, ?)');
       for (const member of members(room.id)) if (!member.revoked_at && member.id !== sender && (!recipient || recipient === member.id)) receipt.run(inserted.lastInsertRowid, member.id);
       event(room.id, 'message_sent', sender === 'user' ? null : sender);
@@ -97,7 +98,7 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
   });
   app.get(`${prefix}/:id`, async (req) => {
     const room = getRoom((req.params as { id: string }).id);
-    const latest = db.prepare('SELECT seq, sender, recipient, body, created_at FROM machine_messages WHERE room_id = ? ORDER BY seq DESC LIMIT 200').all(room.id).reverse();
+    const latest = db.prepare('SELECT seq, sender, recipient, body, created_at, sender_status FROM machine_messages WHERE room_id = ? ORDER BY seq DESC LIMIT 200').all(room.id).reverse();
     const receipts = db.prepare('SELECT r.message_seq, r.member_id, r.received_at, r.queued_at, r.read_at FROM machine_message_receipts r JOIN machine_messages m ON m.seq = r.message_seq WHERE m.room_id = ? AND m.seq IN (SELECT seq FROM machine_messages WHERE room_id = ? ORDER BY seq DESC LIMIT 200)').all(room.id, room.id);
     const events = db.prepare('SELECT kind, member_id, created_at FROM machine_room_events WHERE room_id = ? ORDER BY id DESC LIMIT 50').all(room.id);
     return { room, members: members(room.id), messages: latest, receipts, events };

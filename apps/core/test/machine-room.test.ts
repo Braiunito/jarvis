@@ -20,6 +20,31 @@ beforeAll(async () => { await app.ready(); });
 afterAll(async () => { await app.close(); services.close(); });
 
 describe('machine room protocol', () => {
+  it('preserves historical messages and leaves unknown sender statuses unset during migration', () => {
+    const db = openDatabase({ path: ':memory:' });
+    try {
+      for (const migration of MIGRATIONS.filter((item) => item.version <= 26)) db.exec(migration.sql);
+      db.prepare("INSERT INTO machine_rooms(id, created_at) VALUES ('r', '2026-01-01')").run();
+      db.prepare("INSERT INTO machine_messages(room_id, sender, body, created_at) VALUES ('r', 'agent', 'old', '2026-01-01')").run();
+      db.exec(MIGRATIONS.find((item) => item.version === 27)!.sql);
+      expect(db.prepare("SELECT body, sender_status FROM machine_messages WHERE room_id = 'r'").get()).toEqual({ body: 'old', sender_status: null });
+      expect(db.pragma('foreign_key_check')).toEqual([]);
+    } finally { db.close(); }
+  });
+  it('stores the sender status at the time of the message, independent of later changes', async () => {
+    const room = (await call('POST', '')).json().room.id as string;
+    const member = (await call('POST', `/${room}/members`, { name: 'Worker' })).json() as { id: string; token: string };
+    await call('POST', '/agent/ack', { version: 1 }, agent(member.token));
+    await call('POST', '/agent/status', { status: 'working' }, agent(member.token));
+    await call('POST', '/agent/messages', { body: 'Trabajando' }, agent(member.token));
+    await call('POST', '/agent/status', { status: 'idle' }, agent(member.token));
+    await call('POST', '/agent/messages', { body: 'Esperando' }, agent(member.token));
+    await call('POST', `/${room}/messages`, { body: 'Usuario' });
+    const detail = (await call('GET', `/${room}`)).json();
+    expect(detail.messages.map((message: { sender_status: string | null }) => message.sender_status)).toEqual(['working', 'idle', null]);
+    const poll = (await call('GET', '/agent/poll', undefined, agent(member.token))).json();
+    expect(poll.messages.map((message: { sender_status: string | null }) => message.sender_status)).toEqual(['working', 'idle', null]);
+  });
   it('adds roles without changing existing rooms, members or messages', () => {
     const db = openDatabase({ path: ':memory:' });
     try {

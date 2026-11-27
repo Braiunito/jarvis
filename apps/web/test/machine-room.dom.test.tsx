@@ -7,7 +7,7 @@ const room = { id: 'room-a', created_at: '2026-01-01T00:00:00Z', closed_at: null
 let host: HTMLDivElement;
 let root: Root;
 let copy: ReturnType<typeof vi.fn>;
-let messages: Array<{ seq: number; sender: string; recipient: null; body: string; created_at: string }>;
+let messages: Array<{ seq: number; sender: string; recipient: null; body: string; created_at: string; sender_status?: string | null }>;
 const json = (value: unknown): Response => new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } });
 const settle = async (): Promise<void> => { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); }); };
 const button = (label: string): HTMLButtonElement => {
@@ -132,8 +132,8 @@ it('shows receipt states per recipient and distinguishes contact from confirmed 
   await act(async () => { select.value = 'room-a'; select.dispatchEvent(new Event('change', { bubbles: true })); });
   await settle();
   expect(host.querySelector('[aria-label="Enviado · pendiente de recepción"]')?.getAttribute('title')).toContain('Ana: pendiente de recepción');
-  expect(host.textContent).toContain('Aún no se conectó');
-  expect(host.textContent).toContain('Consultar no confirma que el agente esté escuchando');
+  expect(host.textContent).toContain('Sin conectar');
+  expect(host.textContent).not.toContain('Consultar no confirma que el agente esté escuchando');
 });
 
 
@@ -182,8 +182,8 @@ it('keeps participant colors and sides stable while placing your messages on the
 it('groups messages by local day and places recipient and time inside each bubble', async () => {
   const member = (id: string, name: string) => ({ id, name, status: 'idle', seen_at: null, rules: '', revoked_at: null });
   messages = [
-    { seq: 1, sender: 'a', recipient: null, body: 'Uno', created_at: '2026-01-01T12:10:04Z' },
-    { seq: 2, sender: 'b', recipient: null, body: 'Dos', created_at: '2026-01-01T13:11:05Z' },
+    { seq: 1, sender: 'a', recipient: null, body: 'Uno', created_at: '2026-01-01T12:48:52Z', sender_status: 'working' },
+    { seq: 2, sender: 'b', recipient: null, body: 'Dos', created_at: '2026-01-01T13:11:05Z', sender_status: 'idle' },
     { seq: 3, sender: 'user', recipient: null, body: 'Tres', created_at: '2026-01-02T13:12:06Z' },
   ];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => String(input).endsWith('/room-a')
@@ -193,14 +193,30 @@ it('groups messages by local day and places recipient and time inside each bubbl
   await settle();
   expect(host.querySelectorAll('.machine-day-divider')).toHaveLength(2);
   const rows = host.querySelectorAll('.machine-message');
-  expect(rows[0]?.querySelector('.chat-bubble .machine-message-footer')?.textContent).toMatch(/Todos.*\d{2}:\d{2} [AP]M/);
+  const expectedTime = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date('2026-01-01T12:48:52Z')).replace(/\s+/g, ' ');
+  expect(rows[0]?.querySelector('.machine-message-footer time')?.textContent?.replace(/\s+/g, ' ')).toBe(expectedTime);
   expect(rows[2]?.querySelector('.chat-user .machine-message-footer')).toBeTruthy();
-  expect([...rows[0]!.querySelector('.machine-agent-header')!.children].map((element) => element.tagName)).toEqual(['SPAN', 'SPAN', 'STRONG']);
-  expect([...rows[1]!.querySelector('.machine-agent-header')!.children].map((element) => element.tagName)).toEqual(['SPAN', 'SPAN', 'STRONG']);
+  expect([...rows[0]!.querySelector('.machine-agent-header')!.children].map((element) => element.tagName)).toEqual(['SPAN', 'SPAN', 'STRONG', 'SPAN']);
+  expect(rows[0]?.querySelector('.machine-message-status')?.textContent).toBe('[ Trabajando ]');
+  expect(rows[1]?.querySelector('.machine-message-status')?.textContent).toBe('[ Esperando ]');
   expect(rows[0]?.querySelector('.machine-agent-header')?.firstElementChild?.classList.contains('machine-robot')).toBe(true);
   expect(rows[0]?.querySelector('.machine-agent-header')?.children[1]?.classList.contains('machine-dot')).toBe(true);
   expect(rows[1]?.querySelector('.machine-agent-header')?.children[1]?.classList.contains('machine-dot')).toBe(true);
   expect(rows[1]?.querySelector('.machine-agent-header')?.firstElementChild?.classList.contains('machine-robot')).toBe(true);
+});
+
+it('muestra la presencia actual de forma breve sin atribuir estados históricos', async () => {
+  const now = new Date().toISOString();
+  const members = [{ id: 'a', name: 'Ana', status: 'working', seen_at: now, rules: '', revoked_at: null }, { id: 'b', name: 'B', status: 'idle', seen_at: now, rules: '', revoked_at: null }];
+  messages = [{ seq: 1, sender: 'a', recipient: null, body: 'Histórico', created_at: now }];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => String(input).endsWith('/room-a') ? json({ room, members, messages }) : json({ rooms: [room] })));
+  window.history.replaceState({}, '', '/machine-room/room-a');
+  await act(async () => { root.render(<MachineRoomScreen />); });
+  await settle();
+  expect([...host.querySelectorAll('.machine-presence')].map((element) => element.textContent)).toEqual(expect.arrayContaining([expect.stringContaining('Trabajando'), expect.stringContaining('Esperando')]));
+  expect(host.querySelector('.machine-message-status')?.textContent).toBe('[ Sin registro ]');
+  expect(host.textContent).not.toContain('La actividad no confirma');
+  expect(host.textContent).not.toContain('Consultar no confirma');
 });
 
 
