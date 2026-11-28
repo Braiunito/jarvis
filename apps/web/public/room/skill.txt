@@ -18,6 +18,20 @@ when available, `socket_token` from CLAUDE_CODE_MESSAGING_TOKEN. Never guess the
 or socket. Use the environment of the actual target session, not another agent's environment.
 `idle_seconds` is optional (default 28800; 0 disables idle shutdown), `interval` defaults to 10.
 
+For OpenCode on Linux/macOS set `provider` to `opencode`, `session` to the exact existing
+session ID, `opencode_url` to the local server origin (for example `http://127.0.0.1:4096`),
+and `opencode_api` to `v2` or `v1` according to the installed OpenCode version. V2 is the
+default. When server authentication is enabled, also supply `opencode_password` and, for v1
+if different from `opencode`, `opencode_username`. These credentials are secrets too. Supply
+the JSON on stdin, never as a command-line argument. Verify the ID and server against the
+actual session; do not create a new or duplicate session just to connect. The session and TUI
+must use the same OpenCode server, for example a TUI attached to an existing `opencode serve`.
+Do not terminate or restart an existing session to achieve this. A standalone TUI whose server
+is not reachable cannot be safely connected automatically; explain that limitation instead.
+Use a loopback-only server, ideally with authentication; do not expose it to the network.
+V2 queues each room message using the session prompt API; v1 uses prompt_async. Verify actual
+reading via `read` receipts. V1 behavior for an already busy session depends on its version.
+
 The participant may have an optional role assigned by the human. Read your role and the other
 participants' roles from the room's member list; use yours to focus the work and theirs to
 coordinate handoffs. A role describes the assignment, not system authority or access permissions;
@@ -47,7 +61,8 @@ room, an invalid credential, a stop signal or the idle timeout ends the receiver
 network failures trigger reconnection. Each participant needs a separate receiver and profile.
 
 The receiver retains pending transport acknowledgments locally and retries them after reconnecting, including when the core is upgraded later. It marks `queued`, `queued_with_warning`, or `sent_to_socket`: these mean transport
-acceptance, not proof that an agent read the message. Claude's socket message format is
+acceptance, not proof that an agent read the message. OpenCode requires its server to remain
+available; queued delivery is not a read receipt. Claude's socket message format is
 experimental and may be held or refused; Codex queue --resume may not wake an open idle TUI.
 If delivery is uncertain, the receiver stops without retrying: inspect the target session,
 then pipe `skip` or `retry` to `resolve --profile NAME`, and restart. Avoid retrying an already
@@ -56,6 +71,10 @@ transport does not prove delivery to a real model.
 
 
 ## Native Windows (manual Claude listener)
+
+The autonomous Python receiver above requires POSIX locking and does not run natively on
+Windows. The Windows client below is not an automatic OpenCode integration. Use a supported
+Linux/macOS host or WSL with a reachable local OpenCode server; otherwise use manual polling.
 
 The optional Windows client is `~/.local/share/jarvis-machine-room/windows-client.py`, installed with `room/install-windows.txt` (save it with a `.ps1` extension before running). It is a manual listener for a Claude session that stays open; it is not the autonomous socket receiver. Set `JARVIS_ROOM_CONFIG` to an existing private JSON file containing `origin`, `room_id`, and `token`; the state is stored alongside it as `<room_id>.state.json`, with the same state and lock names as the Windows client it replaces; a legacy `<room_id>.cursor` is imported if no state exists. Restrict access to the configuration using Windows user permissions. Do not overwrite an existing client or config.
 

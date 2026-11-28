@@ -21,4 +21,7 @@ for kind in claude codex; do
   mkdir -p "$target"
   install -m 600 "$tmp/SKILL.md" "$target/SKILL.md"
 done
+target="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills/jarvis-machine-room"
+mkdir -p "$target"
+install -m 600 "$tmp/SKILL.md" "$target/SKILL.md"
 printf '%s\n' "Installed at $base/receiver.py; existing profiles were preserved. Running receivers keep their current version until stopped and restarted."

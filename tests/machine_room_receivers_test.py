@@ -3,11 +3,13 @@ import contextlib
 import importlib.machinery
 import importlib.util
 import io
+import http.server
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import types
 import unittest
 from unittest.mock import patch
@@ -24,6 +26,39 @@ def load_script(name, path):
 
 
 class ReceiverTests(unittest.TestCase):
+    def test_opencode_transport_posts_to_selected_session_without_exposing_credentials(self):
+        receiver = load_script('opencode_room_receiver', 'apps/web/public/room/receiver.txt')
+        requests = []
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                requests.append((self.path, json.loads(self.rfile.read(int(self.headers['Content-Length']))), self.headers.get('Authorization')))
+                self.send_response(200 if self.path.startswith('/api/') else 204)
+                self.end_headers()
+            def log_message(self, *_args):
+                pass
+        server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            config = {'provider': 'opencode', 'session': 'ses_example', 'opencode_url': 'http://127.0.0.1:' + str(server.server_port), 'opencode_password': 'secret'}
+            self.assertEqual(receiver.inject(config, 'hola'), 'queued')
+            self.assertEqual(receiver.inject({**config, 'opencode_api': 'v1'}, 'hola'), 'queued')
+            self.assertEqual(requests[0][0:2], ('/api/session/ses_example/prompt', {'text': 'hola', 'delivery': 'queue', 'resume': True}))
+            self.assertEqual(requests[1][0:2], ('/session/ses_example/prompt_async', {'parts': [{'type': 'text', 'text': 'hola'}]}))
+            self.assertTrue(all(auth and auth.startswith('Basic ') for _, _, auth in requests))
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
+    def test_opencode_config_only_accepts_local_servers(self):
+        receiver = load_script('opencode_config_receiver', 'apps/web/public/room/receiver.txt')
+        with tempfile.TemporaryDirectory() as temp:
+            config = {'origin': 'https://jarvis.example', 'room_id': 'room', 'token': 'secret', 'provider': 'opencode', 'session': 'ses_123', 'opencode_url': 'http://example.com:4096'}
+            with patch.object(receiver, 'directory', return_value=Path(temp)), patch.object(sys, 'argv', ['receiver.py', 'configure']), patch.object(sys, 'stdin', io.StringIO(json.dumps(config))):
+                with self.assertRaisesRegex(ValueError, 'local HTTP origin'):
+                    receiver.main()
+
     def test_injected_room_message_encourages_useful_coordination(self):
         receiver = load_script('instructions_room_receiver', 'apps/web/public/room/receiver.txt')
         message = receiver.room_message('Otra máquina', 42, 'Aquí está el resultado', 'ejemplo', 'Validar planos')

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Lightweight room transport; polling does not invoke a model."""
 import argparse
+import base64
 import fcntl
 import json
 import os
@@ -20,7 +21,7 @@ import urllib.request
 
 ROOT = Path.home() / '.local/share/jarvis-machine-room'
 RUNNING = True
-RECEIVER_VERSION = '2.4'
+RECEIVER_VERSION = '2.5'
 
 
 def directory(profile):
@@ -71,6 +72,24 @@ def inject(config, text):
         if result.returncode:
             raise RuntimeError('codex queue rejected the message')
         return 'queued_with_warning' if result.stderr.strip() else 'queued'
+    if config['provider'] == 'opencode':
+        session = urllib.parse.quote(config['session'], safe='')
+        version = config.get('opencode_api', 'v2')
+        path = ('/api/session/' + session + '/prompt') if version == 'v2' else ('/session/' + session + '/prompt_async')
+        data = {'text': text, 'delivery': 'queue', 'resume': True} if version == 'v2' else {'parts': [{'type': 'text', 'text': text}]}
+        headers = {'Content-Type': 'application/json'}
+        if config.get('opencode_password'):
+            user = config.get('opencode_username', 'opencode')
+            credentials = (user + ':' + config['opencode_password']).encode()
+            headers['Authorization'] = 'Basic ' + base64.b64encode(credentials).decode()
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+        req = urllib.request.Request(config['opencode_url'].rstrip('/') + path, data=json.dumps(data, ensure_ascii=False).encode(), headers=headers)
+        with opener.open(req, timeout=30) as response:
+            if response.status not in (200, 204):
+                raise RuntimeError('OpenCode did not accept the message')
+        return 'queued'
+    if config['provider'] != 'claude':
+        raise ValueError('unsupported provider')
     address = config['socket'].removeprefix('uds:')
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         conn.settimeout(10)
@@ -209,6 +228,9 @@ def run(profile):
                         save(folder / 'cursor.json', cursor)
                 delay = interval
             except urllib.error.HTTPError as error:
+                if (folder / 'inflight.json').exists():
+                    status(folder, 'delivery_uncertain', **load(folder / 'inflight.json'))
+                    break
                 if error.code in (401, 403):
                     status(folder, 'authentication_failed')
                     break
@@ -271,14 +293,25 @@ def main():
             raise ValueError('token, room_id and provider required')
         if not re.fullmatch(r'[a-zA-Z0-9_-]{1,128}', config['token']):
             raise ValueError('invalid participant credential')
-        if config['provider'] not in ('claude', 'codex'):
+        if config['provider'] not in ('claude', 'codex', 'opencode'):
             raise ValueError('unsupported provider')
-        if not config.get('thread' if config['provider'] == 'codex' else 'socket'):
+        target = {'codex': 'thread', 'claude': 'socket', 'opencode': 'session'}[config['provider']]
+        if not config.get(target):
             raise ValueError('target session is required')
         if config['provider'] == 'codex' and (not isinstance(config['thread'], str) or config['thread'].startswith('-') or len(config['thread']) > 256):
             raise ValueError('invalid Codex thread')
         if config['provider'] == 'claude' and (not isinstance(config['socket'], str) or not config['socket'].removeprefix('uds:').startswith('/')):
             raise ValueError('Claude socket must be an absolute path')
+        if config['provider'] == 'opencode':
+            if not isinstance(config['session'], str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,256}', config['session']):
+                raise ValueError('invalid OpenCode session ID')
+            endpoint = urllib.parse.urlparse(config.get('opencode_url', ''))
+            if endpoint.scheme != 'http' or endpoint.hostname not in ('127.0.0.1', 'localhost', '::1') or not endpoint.port or endpoint.path not in ('', '/') or endpoint.username or endpoint.query or endpoint.fragment:
+                raise ValueError('OpenCode server must be a local HTTP origin with a port')
+            if config.get('opencode_api', 'v2') not in ('v1', 'v2'):
+                raise ValueError('OpenCode API must be v1 or v2')
+            if any(k in config and not isinstance(config[k], str) for k in ('opencode_username', 'opencode_password')):
+                raise ValueError('invalid OpenCode server credentials')
         if (folder / 'config.json').exists():
             raise ValueError('profile already exists')
         save(folder / 'config.json', config)

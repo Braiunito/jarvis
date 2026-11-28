@@ -151,7 +151,7 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
     if (!member.seen_at || Date.now() - Date.parse(member.seen_at) >= 45000) event(room.id, 'member_contact', member.id);
     db.prepare('UPDATE machine_members SET seen_at = ? WHERE id = ?').run(now(), member.id);
     const query = req.query as { after?: string; receiver?: string; provider?: string; version?: string };
-    if (query.receiver === '1' && (query.provider === 'codex' || query.provider === 'claude') && typeof query.version === 'string' && /^[a-zA-Z0-9._-]{1,32}$/.test(query.version)) {
+    if (query.receiver === '1' && (query.provider === 'codex' || query.provider === 'claude' || query.provider === 'opencode') && typeof query.version === 'string' && /^[a-zA-Z0-9._-]{1,32}$/.test(query.version)) {
       db.prepare('UPDATE machine_members SET receiver_seen_at = ?, receiver_provider = ?, receiver_version = ? WHERE id = ?').run(now(), query.provider, query.version, member.id);
     }
     const input = Number(query.after ?? 0);
