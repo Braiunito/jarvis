@@ -14,7 +14,7 @@ import {
 } from '../api/queries.js';
 import { useRunStream } from '../api/run-stream.js';
 import { Empty, ErrorNote, Link, Loading, RunStatusBadge, relativeTime } from '../ui/bits.jsx';
-import { PERMISSION, RUN_STATUS, isRunLive, runTitle } from '../ui/labels.js';
+import { PERMISSION, RUN_STATUS, isRunLive, runTitle, engineLabel, runEffort, runModel } from '../ui/labels.js';
 import {
   ACTION_ICON, Glyph, NAV_ICON, PERMISSION_ICON, RUN_STATUS_ICON,
 } from '../ui/icons.jsx';
@@ -110,6 +110,7 @@ export function RunCenterScreen({ runId }: { runId: string | null }): JSX.Elemen
                   <span className="run-row-title truncate" title={item.promptPreview ?? undefined}>{runTitle(item)}</span>
                   <span className="run-row-sub truncate">
                     {folderName(item.cwd)} · {item.executionHost} · {item.provider}
+                    {` · ${engineLabel(runModel(item), runEffort(item), item.provider)}`}
                     {duration(item) !== null ? ` · ${formatDuration(duration(item))}` : ''}
                   </span>
                 </span>
@@ -159,7 +160,8 @@ function RunDetail({ runId, onClose }: { runId: string | null; onClose: () => vo
         </div>
 
         <div className="row">
-          <RunStatusBadge status={run.status} />
+          <RunStatusBadge status={run.status} steered={Boolean(run.steeredIntoRunId)} />
+          <span className="badge">{engineLabel(runModel(run), runEffort(run), run.provider)}</span>
           <span className={`badge ${PERMISSION[run.permissionProfile].tone}`}>
             <Glyph icon={PERMISSION_ICON[run.permissionProfile]} size={13} />
             {PERMISSION[run.permissionProfile].name}

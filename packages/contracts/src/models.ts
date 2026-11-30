@@ -36,3 +36,20 @@ export const ModelCatalog = Type.Object({
   models: Type.Array(ModelOption),
 });
 export type ModelCatalog = Static<typeof ModelCatalog>;
+
+/**
+ * Cuánto razona el modelo.
+ *
+ * Cada CLI tiene sus niveles; los de aquí son los que se pueden pedir. OpenCode no tiene una
+ * escala común (cada proveedor nombra sus variantes), así que allí no se elige.
+ */
+export const EFFORT_LEVELS: Readonly<Record<'claude' | 'codex' | 'opencode', readonly string[]>> = Object.freeze({
+  claude: ['low', 'medium', 'high', 'xhigh', 'max'],
+  codex: ['low', 'medium', 'high', 'xhigh'],
+  opencode: [],
+});
+
+export const isEffortFor = (provider: 'claude' | 'codex' | 'opencode', value: string): boolean =>
+  EFFORT_LEVELS[provider].includes(value);
+
+export const Effort = Type.String({ pattern: '^[a-z]{1,16}$', maxLength: 16 });

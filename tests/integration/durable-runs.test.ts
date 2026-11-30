@@ -511,6 +511,46 @@ describe('A2 · un trabajo cuyo runner desaparece', () => {
   });
 });
 
+describe('ENVIAR AHORA · un mensaje en cola entra en el turno en marcha', () => {
+  const sendNow = (runId: string, mode = 'inject') => harness.app.inject({
+    method: 'POST', url: `/api/runs/${runId}/send-now`, payload: { mode },
+  });
+
+  it('lo entrega al agente sin pararlo, y el mensaje no se ejecuta otra vez', async () => {
+    const workspaceId = await openWorkspace(harness.app);
+    const first = (await createRun(harness.app, workspaceId, '@@slow:25 tarea larga')).json<{ run: Run }>().run;
+    await waitFor(() => eventsOf(harness.app, first.id), (events) => events.some((event) => event.type === 'agent.text'),
+      { what: 'que el agente esté trabajando', timeoutMs: 20_000 });
+    const second = (await createRun(harness.app, workspaceId, 'añade BANANA')).json<{ run: Run }>().run;
+    expect(second.status).toBe('queued');
+
+    expect((await sendNow(second.id)).statusCode).toBe(202);
+    // Un doble toque no lo manda dos veces.
+    expect((await sendNow(second.id)).statusCode).toBe(202);
+
+    const delivered = await waitFor(() => runOf(harness.app, second.id), (value) => value.status === 'cancelled', {
+      what: 'la entrega', timeoutMs: 20_000,
+    });
+    expect(delivered.steeredIntoRunId).toBe(first.id);
+    expect(delivered.startedAt).toBeNull();
+
+    const finished = await waitFor(() => runOf(harness.app, first.id), (value) => value.status === 'completed', {
+      what: 'que termine el turno', timeoutMs: 40_000,
+    });
+    expect(finished.resultSummary).toContain('añade BANANA');
+    const steers = (await eventsOf(harness.app, first.id)).filter((event) => event.type === 'run.steer');
+    expect(steers).toHaveLength(1);
+    expect((await runOf(harness.app, second.id)).startedAt).toBeNull();
+  });
+
+  it('sin nada por delante o con el turno terminado se rechaza', async () => {
+    const workspaceId = await openWorkspace(harness.app);
+    const only = (await createRun(harness.app, workspaceId, 'una sola')).json<{ run: Run }>().run;
+    await waitFor(() => runOf(harness.app, only.id), (value) => value.status === 'completed', { what: 'fin', timeoutMs: 30_000 });
+    expect((await sendNow(only.id)).statusCode).toBe(409);
+  });
+});
+
 describe('M3 · fallos y límites', () => {
   it('un agente que falla termina en failed con su código de salida', async () => {
     const workspaceId = await openWorkspace(harness.app);

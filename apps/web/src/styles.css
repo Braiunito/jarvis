@@ -2673,3 +2673,59 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 .machine-member-actions { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
 .machine-credential-feedback { flex-basis: 100%; min-width: 0; }
 .machine-credential-feedback p { color: var(--text-muted); font-size: 11px; margin: 3px 0; }
+
+/* ---- modelo y effort a la vista ---- */
+.engine-chip { flex: 0 1 auto; min-width: 0; padding: 2px 8px; border: 1px solid var(--border-strong); border-radius: 999px; color: var(--text-muted); font-size: 11.5px; line-height: 1.5; }
+.engine-meta { color: var(--text); font-weight: 600; }
+.turn-engine { margin-left: 8px; color: var(--text-muted); font-size: 11px; font-weight: 400; }
+.effort-picker { display: inline-flex; align-items: center; gap: 5px; min-width: 0; color: var(--text-muted); font-size: 12.5px; }
+.effort-picker .select { width: auto; min-height: 32px; padding: 4px 8px; font-size: 12.5px; }
+.effort-current { display: none; }
+
+/* ---- enviar ahora ---- */
+.queue-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.queue-actions:empty { display: none; }
+.queue-notice .queue-actions .btn { margin-top: 0; }
+.steered-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--text-muted); }
+.steered-message { max-width: 100%; }
+
+/* ---- detalles: hoja flotante cuando no hay sitio para una columna ---- */
+.ws-details-backdrop { display: none; }
+@media (max-width: 900px) {
+  .ws-details-backdrop { display: block; position: fixed; inset: 0; z-index: 59; border: 0; padding: 0; background: rgb(0 0 0 / 55%); cursor: default; }
+  .workspace-page .ws-details {
+    position: fixed;
+    z-index: 60;
+    top: auto;
+    left: 8px;
+    right: 8px;
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    margin: 0;
+    box-shadow: 0 12px 40px #000a;
+  }
+  .workspace-page .ws-details .mono { overflow-wrap: anywhere; }
+}
+
+@media (max-width: 1024px) {
+  .shell:has(.workspace-page) .engine-chip { font-size: 11px; }
+  /* Segunda fila del compositor: modelo y effort, siempre legibles. */
+  .workspace-page .ws-composer .composer-controls,
+  .workspace-page .ws-composer .composer-controls:not(:has(.side-question-trigger)) { grid-template-columns: 34px 38px minmax(0, 1fr) minmax(0, 1fr) 38px; }
+  .workspace-page .ws-composer .composer-controls .permission-picker { grid-column: 3 / 5; grid-row: 1; }
+  .workspace-page .ws-composer .composer-controls .composer-send { grid-column: 5; grid-row: 1; }
+  .workspace-page .ws-composer .composer-controls:not(:has(.side-question-trigger)) .permission-picker { grid-column: 2 / 5; }
+  .workspace-page .ws-composer .composer-controls .model-picker,
+  .workspace-page .ws-composer .composer-controls:not(:has(.side-question-trigger)) .model-picker { grid-column: 1 / 4; grid-row: 2; }
+  .workspace-page .ws-composer .composer-controls:not(:has(.effort-picker)) .model-picker { grid-column: 1 / 6; }
+  .workspace-page .ws-composer .composer-controls .effort-picker { position: relative; grid-column: 4 / 6; grid-row: 2; min-height: 40px; gap: 4px; padding: 0 6px; border: 1px solid var(--border-strong); border-radius: var(--radius); font-size: 11px; }
+  .workspace-page .ws-composer .effort-picker .effort-current { display: block; flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text); }
+  .workspace-page .ws-composer .effort-picker::after { content: '⌄'; flex: 0 0 auto; }
+  .workspace-page .ws-composer .effort-picker .select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+  .workspace-page .ws-composer .effort-picker:focus-within { outline: 2px solid var(--border-accent); outline-offset: 1px; }
+  .workspace-page .ws-composer .composer-controls .model-picker:has(input) { grid-column: 1 / 6; grid-row: 3; }
+}
+
+/* En el panel estrecho, el destino parte en líneas en vez de taparse con su etiqueta. */
+.ws-details .badge { white-space: normal; text-align: right; }
+.ws-details .row.tight { flex-wrap: wrap; min-width: 0; }

@@ -150,6 +150,35 @@ export function modelLabel(id: string): string {
   return id;
 }
 
+export const EFFORT_NAME: Readonly<Record<string, string>> = {
+  minimal: 'mínimo', low: 'bajo', medium: 'medio', high: 'alto', xhigh: 'muy alto', max: 'máximo',
+};
+
+export const effortLabel = (effort: string): string => EFFORT_NAME[effort] ?? effort;
+
+/** Los niveles que se ofrecen. Los mismos que `EFFORT_LEVELS` del contrato; una prueba lo comprueba. */
+export const EFFORT_CHOICES: Readonly<Record<string, readonly string[]>> = {
+  claude: ['low', 'medium', 'high', 'xhigh', 'max'],
+  codex: ['low', 'medium', 'high', 'xhigh'],
+  opencode: [],
+};
+
+/**
+ * Con qué trabaja un turno: lo que el agente dice y, mientras no lo diga, lo que se pidió.
+ */
+export const runModel = (run: { model?: string | null; reportedModel?: string | null }): string | null =>
+  run.reportedModel || run.model || null;
+export const runEffort = (run: { effort?: string | null; reportedEffort?: string | null }): string | null =>
+  run.reportedEffort || run.effort || null;
+
+/** «Opus 5.5 · effort alto». Lo que falta se dice que falta, salvo en OpenCode, que no lo tiene. */
+export function engineLabel(model: string | null, effort: string | null, provider?: string): string {
+  const parts = [model ? modelLabel(model) : 'modelo sin dato'];
+  if (effort) parts.push(`effort ${effortLabel(effort)}`);
+  else if (provider !== 'opencode') parts.push('effort sin dato');
+  return parts.join(' · ');
+}
+
 /**
  * Los checks de salud se identifican por una clave técnica —la que va en «copiar diagnóstico» y
  * la que se nombra al pedir ayuda—, pero al lado conviene decir qué es cada cosa.

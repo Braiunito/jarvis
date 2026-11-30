@@ -27,6 +27,7 @@ import { ErrorNote } from './bits.jsx';
 import { ACTION_ICON, Glyph, NAV_ICON, PERMISSION_ICON, STATUS_ICON } from './icons.jsx';
 import { PERMISSION } from './labels.js';
 import { ModelPicker, isUsableModel } from './model-picker.jsx';
+import { EffortPicker } from './effort-picker.jsx';
 import { Segmented, type SegmentOption } from './primitives.jsx';
 
 const PROVIDERS: Provider[] = ['claude', 'codex', 'opencode'];
@@ -83,6 +84,7 @@ export function NewSessionDialog(): JSX.Element | null {
   const [prompt, setPrompt] = useState('');
   /** El de la primera tarea; los siguientes se eligen en el compositor, que empieza con éste. */
   const [model, setModel] = useState('');
+  const [effort, setEffort] = useState('');
 
   // Dos consultas, porque responden a dos preguntas. Qué máquinas hay sale de lo que ya se sabe y
   // contesta al momento. Qué tiene cada una exige sondear —un SSH por máquina, la misma consulta
@@ -133,6 +135,7 @@ export function NewSessionDialog(): JSX.Element | null {
     setOpen(false);
     setPrompt('');
     setModel('');
+    setEffort('');
     start.reset();
   };
 
@@ -143,7 +146,7 @@ export function NewSessionDialog(): JSX.Element | null {
       mode,
       cwd: cwd.trim() || null,
       permissionProfile: profile,
-      ...(mode === 'task' && prompt.trim() ? { prompt, ...(model ? { model } : {}) } : {}),
+      ...(mode === 'task' && prompt.trim() ? { prompt, ...(model ? { model } : {}), ...(effort ? { effort } : {}) } : {}),
     });
     close();
     if (created.mode === 'terminal') {
@@ -207,6 +210,7 @@ export function NewSessionDialog(): JSX.Element | null {
                     setProvider(event.target.value as Provider);
                     // Un modelo de Claude no le sirve a Codex.
                     setModel('');
+                    setEffort('');
                   }}>
                   {PROVIDERS.map((candidate) => (
                     <option key={candidate} value={candidate}>{candidate}</option>
@@ -270,6 +274,7 @@ export function NewSessionDialog(): JSX.Element | null {
               <div className="stack" style={{ gap: 6 }}>
                 <span className="small muted">Con qué modelo · opcional</span>
                 <ModelPicker provider={provider} value={model} onChange={setModel} />
+                <EffortPicker provider={provider} value={effort} onChange={setEffort} />
               </div>
             ) : null}
 

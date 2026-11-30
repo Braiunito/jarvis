@@ -54,7 +54,7 @@ export const codexAdapter: AgentAdapter = {
     return sandboxFor(profile);
   },
 
-  buildRun({ sessionId, prompt, permissionProfile, sourceRoot, model, resume = true }: BuildRunOptions): Invocation {
+  buildRun({ sessionId, prompt, permissionProfile, sourceRoot, model, effort, resume = true }: BuildRunOptions): Invocation {
     const argv = ['codex', 'exec'];
     if (resume && sessionId) argv.push('resume', sessionId);
     argv.push(prompt, '--json');
@@ -68,6 +68,7 @@ export const codexAdapter: AgentAdapter = {
       argv.push('-c', `sandbox_mode=${sandboxFor(permissionProfile)}`);
     }
     if (model) argv.push('-m', model);
+    if (effort) argv.push('-c', `model_reasoning_effort=${effort}`);
 
     const env: Record<string, string> = {};
     if (sourceRoot && !isDefaultCodexHome(sourceRoot)) env['CODEX_HOME'] = sourceRoot;

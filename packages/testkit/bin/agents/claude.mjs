@@ -23,7 +23,9 @@ if (argv[0] === 'auth' && argv[1] === 'status') {
 }
 
 const promptIndex = argv.indexOf('-p');
-const prompt = promptIndex !== -1 ? (argv[promptIndex + 1] ?? '') : '';
+// Con `--input-format stream-json` el encargo no va en la línea de comandos: llega por la entrada.
+const streaming = argv.includes('--input-format');
+let prompt = promptIndex !== -1 && !streaming ? (argv[promptIndex + 1] ?? '') : '';
 const resumeIndex = argv.indexOf('--resume');
 const sessionId = resumeIndex !== -1 ? argv[resumeIndex + 1] : 'sid-claude-new';
 const modeIndex = argv.indexOf('--permission-mode');
@@ -34,6 +36,33 @@ const model = modelIndex !== -1 ? argv[modelIndex + 1] : 'claude-opus-5';
 
 const emit = (record) => process.stdout.write(`${JSON.stringify(record)}\n`);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Los mensajes que van llegando por la entrada, como los lee el CLI de verdad. */
+const inbox = [];
+let wake = () => {};
+let inputClosed = false;
+if (streaming) {
+  let buffered = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (chunk) => {
+    buffered += chunk;
+    const lines = buffered.split('\n');
+    buffered = lines.pop() ?? '';
+    for (const line of lines) if (line.trim()) inbox.push(JSON.parse(line));
+    wake();
+  });
+  process.stdin.on('end', () => { inputClosed = true; wake(); });
+}
+
+/** Incorpora lo pendiente entre dos pasos y lo repite, que es como el CLI confirma que lo leyó. */
+const steered = [];
+function absorb() {
+  while (inbox.length) {
+    const message = inbox.shift();
+    steered.push(message.message.content);
+    emit({ ...message, isReplay: true, session_id: sessionId });
+  }
+}
 
 const directive = (name) => {
   const match = prompt.match(new RegExp(`@@${name}(?::(\\d+))?`));
@@ -75,8 +104,16 @@ async function main() {
     return;
   }
 
+  let first = null;
+  if (streaming) {
+    while (!inbox.length && !inputClosed) await new Promise((resolve) => { wake = resolve; });
+    first = inbox.shift();
+    prompt = first?.message.content ?? '';
+  }
+
   emit({ type: 'system', subtype: 'init', session_id: sessionId, model,
     cwd: process.cwd(), permissionMode, tools: ['Bash', 'Read'] });
+  if (first) emit({ ...first, isReplay: true, session_id: sessionId });
 
   if (directive('fail') !== null) {
     process.stderr.write('claude: session not found\n');
@@ -106,6 +143,7 @@ async function main() {
       emit({ type: 'assistant', session_id: sessionId,
         message: { content: [{ type: 'text', text: `paso ${i}/${slow}\n` }] } });
       await sleep(200);
+      absorb();
     }
   }
 
@@ -123,8 +161,12 @@ async function main() {
     id: 'tu_1', name: 'Bash', input: { command: 'tail -n 5 app.log' } }] } });
   emit({ type: 'user', session_id: sessionId, message: { content: [{ type: 'tool_result',
     tool_use_id: 'tu_1', content: 'ERROR timeout' }] } });
+  absorb();
   emit({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId,
-    result: `respuesta a: ${prompt.slice(0, 400)}`, num_turns: 2, total_cost_usd: 0.01, duration_ms: 900 });
+    result: `respuesta a: ${prompt.slice(0, 400)}${steered.map((text) => ` + ${text.slice(0, 200)}`).join('')}`,
+    num_turns: 2, total_cost_usd: 0.01, duration_ms: 900 });
+  // Como el de verdad: no sale hasta que le cierran la entrada.
+  if (streaming && !inputClosed) await new Promise((resolve) => { wake = () => { if (inputClosed) resolve(); }; });
 }
 
 main();

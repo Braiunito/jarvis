@@ -42,6 +42,13 @@ export interface RunRow {
   acknowledged_at: string | null;
   acknowledged_by: string | null;
   starts_session: number | null;
+  effort: string | null;
+  reported_model: string | null;
+  reported_effort: string | null;
+  injectable: number;
+  steer_target_run_id: string | null;
+  steer_claimed: number;
+  steered_into_run_id: string | null;
 }
 
 /**
@@ -74,6 +81,12 @@ export const toRun = (row: RunRow): Run => ({
   cwd: row.cwd,
   permissionProfile: row.permission_profile as Run['permissionProfile'],
   model: row.model,
+  effort: row.effort,
+  reportedModel: row.reported_model,
+  reportedEffort: row.reported_effort,
+  injectable: row.injectable === 1,
+  steeringIntoRunId: row.steer_target_run_id,
+  steeredIntoRunId: row.steered_into_run_id,
   status: row.status as RunStatus,
   attempt: row.attempt,
   parentRunId: row.parent_run_id,
@@ -107,6 +120,7 @@ export interface NewRunRecord {
   cwd: string | null;
   permissionProfile: string;
   model: string | null;
+  effort?: string | null;
   attempt: number;
   parentRunId: string | null;
   remoteName: string;
@@ -137,14 +151,58 @@ export class RunRepository {
       (id, workspace_id, created_by, provider, session_id, prompt, work_host, execution_host,
        strategy, strategy_reason, cwd, permission_profile, model, status, attempt, parent_run_id,
        remote_name, remote_spool_dir, remote_cursor_bytes, last_event_seq, created_at, deadline_at,
-       starts_session)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, 0, -1, ?, ?, ?)`).run(
+       starts_session, effort)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, 0, -1, ?, ?, ?, ?)`).run(
       record.id, record.workspaceId, record.createdBy, record.provider, record.sessionId,
       record.prompt, record.workHost, record.executionHost, record.strategy, record.strategyReason,
       record.cwd, record.permissionProfile, record.model, record.attempt, record.parentRunId,
       record.remoteName, record.remoteSpoolDir, record.createdAt, record.deadlineAt,
-      record.startsSession ? 1 : 0,
+      record.startsSession ? 1 : 0, record.effort ?? null,
     );
+  }
+
+  setInjectable(runId: string, injectable: boolean): void {
+    this.#db.prepare('UPDATE runs SET injectable = ? WHERE id = ?').run(injectable ? 1 : 0, runId);
+  }
+
+  /** Lo que el agente cuenta de sí mismo. Un dato ausente no borra el que ya había. */
+  setReported(runId: string, { model, effort }: { model?: string | null; effort?: string | null }): void {
+    this.#db.prepare('UPDATE runs SET reported_model = COALESCE(?, reported_model), reported_effort = COALESCE(?, reported_effort) WHERE id = ?')
+      .run(model ?? null, effort ?? null, runId);
+  }
+
+  /**
+   * Reserva un trabajo en cola para entregarlo dentro de otro. Sólo gana una vez, y sólo mientras
+   * siga en cola: es lo que impide que un doble toque mande el mensaje dos veces.
+   */
+  claimSteer(runId: string, targetRunId: string): boolean {
+    return this.#db.prepare(
+      "UPDATE runs SET steer_target_run_id = ?, steer_claimed = 0 WHERE id = ? AND status = 'queued' AND steer_target_run_id IS NULL",
+    ).run(targetRunId, runId).changes === 1;
+  }
+
+  markSteerClaimed(runId: string): void {
+    this.#db.prepare('UPDATE runs SET steer_claimed = 1 WHERE id = ?').run(runId);
+  }
+
+  clearSteer(runId: string): void {
+    this.#db.prepare('UPDATE runs SET steer_target_run_id = NULL, steer_claimed = 0 WHERE id = ?').run(runId);
+  }
+
+  completeSteer(runId: string, targetRunId: string): void {
+    this.#db.prepare('UPDATE runs SET steered_into_run_id = ?, steer_target_run_id = NULL WHERE id = ?')
+      .run(targetRunId, runId);
+  }
+
+  /** Los trabajos en cola que se estaban entregando dentro de éste. */
+  steeringInto(targetRunId: string): RunRow[] {
+    return this.#db.prepare("SELECT * FROM runs WHERE steer_target_run_id = ? AND status = 'queued'")
+      .all(targetRunId) as RunRow[];
+  }
+
+  steeredInto(targetRunId: string): string[] {
+    return (this.#db.prepare('SELECT id FROM runs WHERE steered_into_run_id = ?').all(targetRunId) as Array<{ id: string }>)
+      .map((row) => row.id);
   }
 
   row(runId: string): RunRow | null {

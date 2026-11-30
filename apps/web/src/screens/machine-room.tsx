@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState, type JSX } from 'react';
 import { Check, CheckCheck } from 'lucide-react';
 import { ApiError, UnauthenticatedError, api, get, post, put } from '../api/client.js';
 import { useRoute } from '../router.js';
+import { isSubmitKey } from '../ui/submit-key.js';
 import { usePageMeta } from '../ui/page-meta.jsx';
 import { ACTION_ICON, Glyph, NAV_ICON, STATUS_ICON } from '../ui/icons.jsx';
 import { readRoomCursor, useRoomFollow } from '../ui/room-follow.js';
@@ -275,7 +276,7 @@ export function MachineRoomScreen(): JSX.Element {
             </article></Fragment>;
           })}</div>{unread > 0 && <button className="btn small machine-unread" type="button" onClick={showLatest}>{unread} {unread === 1 ? 'mensaje nuevo' : 'mensajes nuevos'} ↓</button>}</div>
           {!detail.room.closed_at && <form className="machine-composer" onSubmit={(e) => { e.preventDefault(); const value = message; void post(`/api/machine-room/${selected}/messages`, { body: value, recipient: recipient || null }).then(() => { setMessage(''); setError(''); load(selected); }).catch((err: unknown) => setError(roomError('No se pudo confirmar el envío del mensaje', err))); }}>
-            <textarea aria-label="Mensaje" placeholder="Escribe un mensaje para la sala…" value={message} onChange={(e) => setMessage(e.target.value)} required maxLength={16000} rows={2} />
+            <textarea aria-label="Mensaje" placeholder="Escribe un mensaje para la sala…" value={message} onChange={(e) => setMessage(e.target.value)} onKeyDown={(e) => { if (!isSubmitKey(e)) return; e.preventDefault(); e.currentTarget.form?.requestSubmit(); }} required maxLength={16000} rows={2} />
             <div className="machine-compose-actions"><label>Para <select className="select" aria-label="Destinatario" value={recipient} onChange={(e) => setRecipient(e.target.value)}><option value="">Todas las máquinas</option>{detail.members.filter((m) => !m.revoked_at).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label><button className="btn primary" disabled={!message.trim()}><Glyph icon={ACTION_ICON.send} /> Enviar</button></div>
           </form>}
           <p className="machine-hint">Los mensajes dirigidos se notifican al destinatario; todos los participantes pueden consultar el historial. Avatares por <a href="https://robohash.org/" target="_blank" rel="noreferrer">RoboHash</a>.</p>

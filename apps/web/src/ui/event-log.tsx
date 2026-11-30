@@ -11,6 +11,7 @@
  * El `seq` se conserva siempre: es la identidad durable de un evento —lo que permite reengancharse
  * a un stream sin repetir ni perder— y tiene que poder citarse.
  */
+import { parsePrompt } from './turns.js';
 import type { JSX, ReactNode } from 'react';
 import { useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -32,6 +33,7 @@ const VISUALS: Record<string, EventVisual> = {
   'run.target': { icon: ACTION_ICON.connect, tone: 'accent' },
   'run.status': { icon: STATUS_ICON.activity, tone: '' },
   'run.cancel_requested': { icon: ACTION_ICON.stop, tone: 'warn' },
+  'run.steer': { icon: ACTION_ICON.send, tone: 'accent' },
   'runner.stderr': { icon: ACTION_ICON.error, tone: 'danger' },
   'agent.started': { icon: ACTION_ICON.go, tone: 'running' },
   'agent.text': { icon: ACTION_ICON.message, tone: 'running' },
@@ -129,6 +131,12 @@ function describe(event: RunEvent): Rendered {
       ...(result.text ? { body: result.text } : {}),
       ...(extra ? { extra } : {}),
     };
+  }
+
+  if (event.type === 'run.steer') {
+    const steer = payload as { state?: string; prompt?: string; reason?: string };
+    const headline = steer.state === 'rejected' ? 'mensaje no admitido: sigue en cola' : 'mensaje entregado durante el turno';
+    return { kind: 'text', headline, ...(steer.prompt ? { body: parsePrompt(steer.prompt).text } : {}), ...(steer.reason ? { extra: steer.reason } : {}) };
   }
 
   if (typeof payload['text'] === 'string' && event.type !== 'agent.raw') {

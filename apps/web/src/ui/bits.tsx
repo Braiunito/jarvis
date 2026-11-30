@@ -85,7 +85,11 @@ export function CopyButton({ text, label = 'Copiar la respuesta', className = ''
   );
 }
 
-export function RunStatusBadge({ status }: { status: RunStatus }): JSX.Element {
+export function RunStatusBadge({ status, steered = false }: { status: RunStatus; steered?: boolean }): JSX.Element {
+  // Un mensaje entregado dentro de otro turno no se canceló: eso es sólo cómo se guarda.
+  if (steered) {
+    return <span className="badge ok" title="Entró en el turno que estaba en marcha"><Glyph icon={RUN_STATUS_ICON.completed} />Entregado</span>;
+  }
   const label = RUN_STATUS[status];
   // El icono es la mitad del mensaje: sin él, «trabajando» y «falló» sólo se diferencian por el
   // color, y eso deja fuera a quien no lo distingue.

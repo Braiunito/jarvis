@@ -47,6 +47,15 @@ export function registerRunRoutes(app: FastifyInstance, services: CoreServices):
     return reply.send({ run: await services.runs.cancel(id, identityOf(request), String(request.id)) });
   });
 
+  /** Un mensaje en cola, ya: dentro del turno en marcha o interrumpiéndolo, según se pida. */
+  app.post('/api/runs/:id/send-now', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const mode = ((request.body ?? {}) as { mode?: unknown }).mode ?? 'inject';
+    if (mode !== 'inject' && mode !== 'interrupt') throw new JarvisError('BAD_REQUEST', 'mode must be inject or interrupt');
+    const run = await services.runs.sendNow(id, mode, identityOf(request), String(request.id));
+    return reply.code(202).send({ run, mode });
+  });
+
   /**
    * Dar por visto lo que pedía atención.
    *

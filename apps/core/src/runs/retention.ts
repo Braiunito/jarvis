@@ -33,6 +33,7 @@ const STRUCTURAL: ReadonlySet<string> = new Set<RunEventType>([
   'run.status',
   'run.target',
   'run.cancel_requested',
+  'run.steer',
   'agent.started',
   'agent.result',
   'agent.error',

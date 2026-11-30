@@ -21,7 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Attachment, PermissionProfile, Provider, Run, RunEvent, TranscriptMessage, Workspace } from '@jarvis/contracts';
 import {
   useCancelRun, useCreateRun, useRenameWorkspace, useSaveDraft, useTarget, useTranscript,
-  useUploadAttachment, useUsage, useWorkspace, awaitingTranscriptIndex,
+  useSendNow, useUploadAttachment, useUsage, useWorkspace, awaitingTranscriptIndex,
 } from '../api/queries.js';
 import { useRunStream } from '../api/run-stream.js';
 import { terminalHref } from '../api/links.js';
@@ -37,7 +37,9 @@ import { useChatKeyboard } from '../ui/chat-keyboard.js';
 import { RunToast } from '../ui/run-toast.jsx';
 import { SideQuestion } from '../ui/side-question.jsx';
 import { readPermissionPreference, savePermissionPreference } from '../ui/permission-preference.js';
-import { PERMISSION, RUN_STATUS, isRunLive, modelLabel } from '../ui/labels.js';
+import { PERMISSION, RUN_STATUS, effortLabel, engineLabel, isRunLive, modelLabel, runEffort, runModel } from '../ui/labels.js';
+import { EffortPicker } from '../ui/effort-picker.jsx';
+import { currentEngine } from '../ui/engine.js';
 import { ModelPicker, isUsableModel } from '../ui/model-picker.jsx';
 import {
   ACTION_ICON, Glyph, NAV_ICON, PERMISSION_ICON, PROVIDER_ICON, STATUS_ICON,
@@ -49,6 +51,8 @@ import { usePageMeta } from '../ui/page-meta.jsx';
 import { UsageBadge } from '../ui/usage.jsx';
 import { DataRow, formatDuration } from '../ui/primitives.jsx';
 import { buildTurns, oneLine, parsePrompt, RESULT_SUMMARY_MAX, type Turn } from '../ui/turns.js';
+import type { Engine } from '../ui/engine.js';
+import { canInject } from '../ui/send-now.js';
 import { folderName } from './explorer.jsx';
 
 
@@ -89,6 +93,15 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }): JSX.E
   const workspace = detail.data?.workspace;
   const transcript = useTranscript(workspace, detail.data?.runs ?? []);
   const { thread, scrollToLatest } = useChatFollow(workspaceId, Boolean(workspace) && !transcript.isLoading);
+  useEffect(() => {
+    if (!details) return;
+    const close = (event: KeyboardEvent): void => { if (event.key === 'Escape') setDetails(false); };
+    window.addEventListener('keydown', close);
+    return () => window.removeEventListener('keydown', close);
+  }, [details]);
+  const engine = currentEngine(transcript.data, detail.data?.runs ?? []);
+  const engineText = workspace && (engine.model || engine.effort)
+    ? engineLabel(engine.model, engine.effort, workspace.ref.provider) : null;
 
   /*
    * Arriba, dónde está: «Sesiones › app», y la miga lleva al grupo abierto. El nombre de la sesión
@@ -98,7 +111,8 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }): JSX.E
   usePageMeta({
     title: folder ?? 'Sesión',
     parent: { label: 'Sesiones', to: folder ? `/?g=${encodeURIComponent(folder)}` : '/' },
-    ...(workspace?.title ? { documentTitle: workspace.title } : {}),
+    ...(engineText ? { badge: engineText } : {}),
+    ...(workspace?.title ? { documentTitle: engineText ? `${workspace.title} — ${engineText}` : workspace.title } : {}),
   });
 
   if (detail.isLoading) {
@@ -133,9 +147,10 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }): JSX.E
 
   return (
     <div className={`page narrow workspace-page ${details ? 'details-open' : ''}`}>
-      <Header workspace={workspace} model={transcript.data?.model ?? null} details={details} setDetails={setDetails} />
+      <Header workspace={workspace} engine={engine} details={details} setDetails={setDetails} />
+      {details ? <button type="button" className="ws-details-backdrop" aria-label="Cerrar los detalles" tabIndex={-1} onClick={() => setDetails(false)} /> : null}
       {details ? <DetailsPanel workspace={workspace} runs={runs} attachments={detail.data.attachments}
-        messageCount={transcript.data?.messageCount ?? null} model={transcript.data?.model ?? null}
+        messageCount={transcript.data?.messageCount ?? null} engine={engine}
         onClose={() => setDetails(false)} onExpandAll={() => setExpandAll((value) => value + 1)} /> : null}
 
       {/* Por sesión: lo abierto a mano en una no tiene nada que ver con otra. */}
@@ -169,7 +184,8 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }): JSX.E
       ) : (
         <WorkspaceComposer key={workspaceId} workspaceId={workspaceId} draftBody={detail.data.draft.body}
           draftVersion={detail.data.draft.version} attachments={detail.data.attachments}
-          provider={workspace.ref.provider} lastModel={runs[0]?.model ?? null} onSend={scrollToLatest} />
+          provider={workspace.ref.provider} lastModel={runs[0]?.model ?? null} lastEffort={runs[0]?.effort ?? null}
+          engine={engine} onSend={scrollToLatest} />
       )}
       <RunToast key={`toast:${workspaceId}`} runs={runs} />
     </div>
@@ -178,9 +194,9 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }): JSX.E
 
 // ---- cabecera -----------------------------------------------------------------
 
-function Header({ workspace, model, details, setDetails }: {
+function Header({ workspace, engine, details, setDetails }: {
   workspace: Workspace;
-  model: string | null;
+  engine: Engine;
   details: boolean;
   setDetails: (value: boolean | ((previous: boolean) => boolean)) => void;
 }): JSX.Element {
@@ -241,6 +257,10 @@ function Header({ workspace, model, details, setDetails }: {
         )}
 
         <div className="ws-meta">
+          <span className="meta-item engine-meta" title={`Modelo: ${engine.model ?? 'sin dato'} · effort: ${engine.effort ?? 'sin dato'}`}>
+            <Glyph icon={STATUS_ICON.model} size={13} />
+            {engineLabel(engine.model, engine.effort, workspace.ref.provider)}
+          </span>
           <button type="button" className="meta-item linklike-plain" onClick={() => setDetails((value) => !value)}
             title={workspace.cwd ?? 'sin carpeta'} aria-expanded={details}>
             <Glyph icon={STATUS_ICON.folder} size={13} />
@@ -254,12 +274,6 @@ function Header({ workspace, model, details, setDetails }: {
             <Glyph icon={PROVIDER_ICON[workspace.ref.provider] ?? NAV_ICON.terminal} size={13} />
             {workspace.ref.provider}
           </span>
-          {model ? (
-            <span className="meta-item" title={`Modelo: ${model}`}>
-              <Glyph icon={STATUS_ICON.model} size={13} />
-              {modelLabel(model)}
-            </span>
-          ) : null}
           {workspace.sessionLaunched === false ? (
             <span className="meta-item warn" title="El agente todavía no ha abierto esta sesión en la máquina">
               sin estrenar
@@ -286,12 +300,12 @@ function Header({ workspace, model, details, setDetails }: {
   );
 }
 
-function DetailsPanel({ workspace, runs, attachments, messageCount, model, onClose, onExpandAll }: {
+function DetailsPanel({ workspace, runs, attachments, messageCount, engine, onClose, onExpandAll }: {
   workspace: Workspace;
   runs: Run[];
   attachments: Attachment[];
   messageCount: number | null;
-  model: string | null;
+  engine: Engine;
   onClose: () => void;
   onExpandAll: () => void;
 }): JSX.Element {
@@ -300,6 +314,12 @@ function DetailsPanel({ workspace, runs, attachments, messageCount, model, onClo
   return (
         <aside className="ws-details" aria-label="Detalles de la sesión">
           <div className="ws-details-heading"><h2>Detalles de la sesión</h2><button type="button" className="btn small ghost" onClick={onClose} aria-label="Cerrar detalles" title="Cerrar detalles"><Glyph icon={ACTION_ICON.reject} /><span>Cerrar</span></button></div>
+          <DataRow label="Modelo">
+            {engine.model ? <span title={engine.model}>{modelLabel(engine.model)} <span className="mono faint">{engine.model}</span></span> : <span className="faint">todavía sin dato</span>}
+          </DataRow>
+          <DataRow label="Effort">
+            {engine.effort ? effortLabel(engine.effort) : <span className="faint">{workspace.ref.provider === 'opencode' ? 'OpenCode no lo informa' : 'todavía sin dato'}</span>}
+          </DataRow>
           <DataRow label="Servidor">{workspace.ref.host}</DataRow>
           <DataRow label="Agente">{workspace.ref.provider}</DataRow>
           <UsageBadge query={usage} />
@@ -316,9 +336,6 @@ function DetailsPanel({ workspace, runs, attachments, messageCount, model, onClo
             <span className="row tight" style={{ justifyContent: 'flex-end' }}>
               <TargetChip target={target.data?.target} />
             </span>
-          </DataRow>
-          <DataRow label="Modelo">
-            {model ? <span className="mono">{model}</span> : <span className="faint">el índice no lo sabe</span>}
           </DataRow>
           <DataRow label="Mensajes">{messageCount ?? '—'}</DataRow>
           <DataRow label="Trabajos desde Jarvis">
@@ -413,7 +430,7 @@ function Thread({ workspace, runs, attachments, messages, loading, error, trunca
   useEffect(() => {
     if (expandAll > 0) { setShowAll(true); setManual(Object.fromEntries(turns.map((turn) => [turn.key, true]))); }
   }, [expandAll]);
-  const last = turns.at(-1);
+  const last = [...turns].reverse().find((turn) => !(turn.kind === 'run' && turn.run.steeredIntoRunId));
   const isOpen = (turn: Turn): boolean => manual[turn.key] ?? false;
   const toggle = (turn: Turn): void => setManual((previous) => ({ ...previous, [turn.key]: !isOpen(turn) }));
 
@@ -460,7 +477,7 @@ function Thread({ workspace, runs, attachments, messages, loading, error, trunca
 
       {shown.map((turn) => (
         <Boundary key={turn.key} what="este turno">
-          <TurnCard turn={turn} attachments={attachments} active={turn === last} blockingRun={findBlockingRun(turn, runs)} open={isOpen(turn)} onToggle={() => toggle(turn)} forking={forking} onFork={(point, answers) => void fork(turn, point, answers)} />
+          <TurnCard turn={turn} attachments={attachments} active={turn === last} blockingRun={findBlockingRun(turn, runs)} older={hasOlderQueued(turn, runs)} open={isOpen(turn)} onToggle={() => toggle(turn)} forking={forking} onFork={(point, answers) => void fork(turn, point, answers)} />
         </Boundary>
       ))}
 
@@ -482,14 +499,44 @@ function findBlockingRun(turn: Turn, runs: Run[]): Run | undefined {
   return runs.find((candidate) => candidate.id !== queued.id && candidate.status !== 'queued' && isRunLive(candidate.status) && candidate.createdAt <= queued.createdAt);
 }
 
-export function QueueNotice({ blockingRunId }: { blockingRunId?: string }): JSX.Element {
-  return <div className="chat-bubble active-bubble queue-notice">
-    <p>{blockingRunId ? 'Este mensaje está en cola. Empezará cuando termine el trabajo anterior de esta sesión.' : 'Este mensaje está en cola y comenzará cuando haya disponibilidad.'}</p>
-    {blockingRunId ? <button type="button" className="btn small" onClick={() => document.getElementById(`turn-r${blockingRunId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>Ir al trabajo en curso</button> : null}
+function hasOlderQueued(turn: Turn, runs: Run[]): boolean {
+  if (turn.kind !== 'run') return false;
+  return runs.some((other) => other.id !== turn.run.id && other.status === 'queued' && !other.steeringIntoRunId && other.createdAt < turn.run.createdAt);
+}
+
+const goToRun = (runId: string): void => {
+  document.getElementById(`turn-r${runId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+};
+
+/**
+ * Un mensaje esperando turno.
+ *
+ * «Enviar ahora» lo mete en el turno en marcha cuando ese trabajo lo admite. Si no, lo único que
+ * adelanta el mensaje es parar lo que corre, y eso se llama por su nombre y se confirma.
+ */
+export function QueueNotice({ run, blocking, older = false }: { run: Run; blocking?: Run; older?: boolean }): JSX.Element {
+  const sendNow = useSendNow();
+  const delivering = Boolean(run.steeringIntoRunId);
+  const inject = Boolean(blocking) && canInject(run, blocking!);
+  const interrupt = Boolean(blocking) && !inject && !older && ['running', 'waiting'].includes(blocking!.status);
+  return <div className="chat-bubble active-bubble queue-notice" role="status">
+    <p>{delivering ? 'Entregando este mensaje al turno en curso… El agente lo lee en cuanto termina el paso que está haciendo.'
+      : blocking ? 'Este mensaje está en cola. Empezará cuando termine el trabajo anterior de esta sesión.'
+        : 'Este mensaje está en cola y comenzará cuando haya disponibilidad.'}</p>
+    <div className="queue-actions">
+      {!delivering && inject ? <button type="button" className="btn small primary" disabled={sendNow.isPending}
+        title="Entra en el turno en marcha, sin pararlo"
+        onClick={() => sendNow.mutate({ runId: run.id, mode: 'inject' })}><Glyph icon={ACTION_ICON.send} /> Enviar ahora</button> : null}
+      {!delivering && interrupt ? <button type="button" className="btn small" disabled={sendNow.isPending}
+        title="Este turno no admite mensajes a mitad de camino: se para para que empiece éste"
+        onClick={() => { if (window.confirm('El turno en curso no admite mensajes a mitad de camino. ¿Pararlo y empezar ya con este mensaje?')) sendNow.mutate({ runId: run.id, mode: 'interrupt' }); }}>Interrumpir y enviar</button> : null}
+      {blocking ? <button type="button" className="btn small" onClick={() => goToRun(blocking.id)}>Ir al trabajo en curso</button> : null}
+    </div>
+    <ErrorNote error={sendNow.error} />
   </div>;
 }
 
-function TurnCard({ turn, attachments, active, blockingRun, open, onToggle, onFork, forking }: { turn: Turn; attachments: Attachment[]; active: boolean; blockingRun?: Run; open: boolean; onToggle: () => void; onFork: (point: 'user' | 'answer', answers?: string[]) => void; forking: boolean }): JSX.Element {
+function TurnCard({ turn, attachments, active, blockingRun, older, open, onToggle, onFork, forking }: { turn: Turn; attachments: Attachment[]; active: boolean; blockingRun?: Run; older: boolean; open: boolean; onToggle: () => void; onFork: (point: 'user' | 'answer', answers?: string[]) => void; forking: boolean }): JSX.Element {
   const when = turn.at ? relativeTime(turn.at) : null;
   const files = [...turn.attachments];
   if (turn.kind === 'run') for (const file of attachments.filter((item) => item.claimedRunId === turn.run.id)) {
@@ -499,8 +546,8 @@ function TurnCard({ turn, attachments, active, blockingRun, open, onToggle, onFo
     <article id={`turn-${turn.key}`} className={`chat-turn ${active ? 'active' : 'historical'}`}>
       {active ? <div className="current-divider"><span>{turn.kind === 'run' && turn.run.status === 'queued' ? 'Turno en espera' : 'Turno actual'}</span></div> : null}
       <div className="chat-user"><strong>Tú</strong>{when ? <time>{when}</time> : null}{files.length ? <div className="chat-attachments">{files.map((file, index) => <span className="chat-attachment" key={`${file.name}-${index}`}><Glyph icon={ACTION_ICON.attach} size={16} /><span><strong>{file.name}</strong><small>{file.mime.startsWith('image/') ? 'Imagen' : 'Archivo'}{file.size !== null ? ` · ${formatBytes(file.size)}` : ''}</small></span></span>)}</div> : null}{turn.prompt?.trim() ? <div>{turn.prompt.trim()}</div> : files.length ? null : <div>(continúa de antes)</div>}<div className="chat-message-actions">{turn.prompt ? <CopyButton text={turn.prompt} label="Copiar mensaje" /> : null}<ForkButton disabled={forking} onClick={() => onFork('user')} /></div></div>
-      <div className="chat-assistant"><span className="rail-mark chat-avatar" aria-hidden="true"><Glyph icon={NAV_ICON.brand} size={17} /></span><div className="chat-answer-column"><strong>Jarvis</strong>
-        {turn.kind === 'run' && (active || isRunLive(turn.run.status)) ? <><ActiveRun run={turn.run} fallback={turn.answer} forking={forking} onFork={(answers) => onFork('answer', answers)} />{turn.run.status === 'queued' ? <QueueNotice blockingRunId={blockingRun?.id} /> : null}<button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>Ver flujo del turno</button>{isRunLive(turn.run.status) ? <LiveRunStatus run={turn.run} /> : null}{open ? <div className="chat-flow"><RunTurnBody run={turn.run} forking={forking} onFork={(answers) => onFork('answer', answers)} /></div> : null}</> : active && turn.kind === 'transcript' ? <>{turn.messages.filter((message) => message.role === 'assistant' && message.kind === 'text').map((message, index, all) => <div className="chat-bubble active-bubble" key={index}><Markdown source={message.text} /><div className="chat-message-actions"><CopyButton text={message.text} /><ForkButton disabled={forking} onClick={() => onFork('answer', all.slice(0, index + 1).map((item) => item.text))} /></div></div>)}<button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>Ver flujo del turno</button>{open ? <div className="chat-flow"><TranscriptTurnBody messages={turn.messages} prompt={turn.prompt} forking={forking} onFork={(answers) => onFork('answer', answers)} /></div> : null}</> : <>
+      <div className="chat-assistant"><span className="rail-mark chat-avatar" aria-hidden="true"><Glyph icon={NAV_ICON.brand} size={17} /></span><div className="chat-answer-column"><strong>Jarvis{turn.kind === 'run' && !turn.run.steeredIntoRunId && turn.run.status !== 'queued' && (runModel(turn.run) || runEffort(turn.run)) ? <span className="turn-engine">{engineLabel(runModel(turn.run), runEffort(turn.run), turn.run.provider)}</span> : null}</strong>
+        {turn.kind === 'run' && turn.run.steeredIntoRunId ? <div className="chat-bubble steered-note"><RunStatusBadge status={turn.run.status} steered /><span>Entregado al trabajo en curso: la respuesta está en ese turno.</span><button type="button" className="btn small" onClick={() => goToRun(turn.run.steeredIntoRunId!)}>Ir a ese turno</button></div> : turn.kind === 'run' && (active || isRunLive(turn.run.status)) ? <><ActiveRun run={turn.run} fallback={turn.answer} forking={forking} onFork={(answers) => onFork('answer', answers)} />{turn.run.status === 'queued' ? <QueueNotice run={turn.run} blocking={blockingRun} older={older} /> : null}<button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>Ver flujo del turno</button>{isRunLive(turn.run.status) ? <LiveRunStatus run={turn.run} /> : null}{open ? <div className="chat-flow"><RunTurnBody run={turn.run} forking={forking} onFork={(answers) => onFork('answer', answers)} /></div> : null}</> : active && turn.kind === 'transcript' ? <>{turn.messages.filter((message) => message.role === 'assistant' && message.kind === 'text').map((message, index, all) => <div className="chat-bubble active-bubble" key={index}><Markdown source={message.text} /><div className="chat-message-actions"><CopyButton text={message.text} /><ForkButton disabled={forking} onClick={() => onFork('answer', all.slice(0, index + 1).map((item) => item.text))} /></div></div>)}<button type="button" className="flow-toggle" aria-expanded={open} onClick={onToggle}>Ver flujo del turno</button>{open ? <div className="chat-flow"><TranscriptTurnBody messages={turn.messages} prompt={turn.prompt} forking={forking} onFork={(answers) => onFork('answer', answers)} /></div> : null}</> : <>
           <HistoricalAnswer turn={turn} open={open} onToggle={onToggle} forking={forking} onFork={() => onFork('answer')} />
           {open ? <div className="chat-flow">{turn.kind === 'run' ? <RunTurnBody run={turn.run} forking={forking} onFork={(answers) => onFork('answer', answers)} /> : <TranscriptTurnBody messages={turn.messages} prompt={turn.prompt} forking={forking} onFork={(answers) => onFork('answer', answers)} />}</div> : null}
         </>}
@@ -557,10 +604,14 @@ function ForkButton({ disabled, onClick }: { disabled: boolean; onClick: () => v
 function ActiveRun({ run, fallback, forking, onFork }: { run: Run; fallback: string | null; forking: boolean; onFork: (answers: string[]) => void }): JSX.Element {
   const stream = useRunStream(run.id);
   const live = isRunLive(run.status);
-  const groups: Array<{ text: string; events: typeof stream.events }> = [];
+  const groups: Array<{ text: string; events: typeof stream.events; mine?: boolean }> = [];
   let pending: typeof stream.events = [];
   for (const event of stream.events) {
     const payload = event.payload as Record<string, unknown>;
+    if (event.type === 'run.steer' && payload['state'] === 'delivered' && typeof payload['prompt'] === 'string') {
+      groups.push({ text: parsePrompt(payload['prompt']).text, events: pending, mine: true }); pending = [];
+      continue;
+    }
     const message = (event.type === 'agent.text' || event.type === 'agent.result') && typeof payload['text'] === 'string' ? payload['text'].trim() : '';
     if (message) {
       if (groups.at(-1)?.text === message) { pending.push(event); continue; }
@@ -570,9 +621,11 @@ function ActiveRun({ run, fallback, forking, onFork }: { run: Run; fallback: str
   if (pending.length && groups.length) groups[groups.length - 1]!.events.push(...pending);
   if (!groups.length && fallback) groups.push({ text: fallback, events: pending });
   return <>
-    {groups.map((group, index) => <div className="chat-bubble active-bubble" key={index}>
-      <Markdown source={group.text} />
-      <div className="chat-message-actions"><CopyButton text={group.text} /><ForkButton disabled={forking} onClick={() => onFork(groups.slice(0, index + 1).map((item) => item.text))} /></div>
+    {groups.map((group, index) => <div className={group.mine ? 'chat-user steered-message' : 'chat-bubble active-bubble'} key={index}>
+      {group.mine ? <><strong>Tú · enviado durante el turno</strong><div>{group.text}</div></> : <>
+        <Markdown source={group.text} />
+        <div className="chat-message-actions"><CopyButton text={group.text} /><ForkButton disabled={forking} onClick={() => onFork(groups.slice(0, index + 1).filter((item) => !item.mine).map((item) => item.text))} /></div>
+      </>}
       {group.events.length ? <details className="technical"><summary>Actividad técnica · {group.events.length} eventos</summary><EventTimeline events={group.events} /></details> : null}
     </div>)}
     {!groups.length && pending.length ? <details className="chat-bubble active-bubble technical"><summary>Actividad técnica · {pending.length} eventos</summary><EventTimeline events={pending} live={live} /></details> : null}
@@ -593,6 +646,7 @@ function RunTurnBody({ run, onFork, forking }: { run: Run; onFork: (answers: str
   const toolbar = (
     <span className="turn-tools">
       <RunStatusBadge status={run.status} />
+      <span className="badge" title="Modelo y effort de este trabajo">{engineLabel(runModel(run), runEffort(run), run.provider)}</span>
       <span className={`badge ${PERMISSION[run.permissionProfile].tone}`} title={PERMISSION[run.permissionProfile].help}>
         <Glyph icon={PERMISSION_ICON[run.permissionProfile]} />
         {PERMISSION[run.permissionProfile].name}
@@ -679,7 +733,9 @@ function TranscriptTurnBody({ messages, prompt, onFork, forking }: { messages: T
 
 // ---- el compositor --------------------------------------------------------------
 
-function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, provider, lastModel, onSend }: {
+function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, provider, lastModel, lastEffort, engine, onSend }: {
+  lastEffort: string | null;
+  engine: Engine;
   onSend: () => void;
   workspaceId: string;
   draftBody: string;
@@ -693,6 +749,9 @@ function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, 
   const chooseProfile = (value: PermissionProfile): void => { setProfile(value); savePermissionPreference(value); };
   const [model, setModel] = useState(lastModel ?? '');
   const modelOk = isUsableModel(model);
+  const [effort, setEffort] = useState(lastEffort ?? '');
+  const nextModel = model || engine.model;
+  const nextEffort = effort || engine.effort;
   const target = useTarget(workspaceId, profile);
   const createRun = useCreateRun(workspaceId);
   const upload = useUploadAttachment(workspaceId);
@@ -739,13 +798,14 @@ function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, 
   async function send(): Promise<void> {
     if (!body.trim()) return;
     // La clave de idempotencia es del envío, no del render: un doble toque manda la misma.
-    const idempotencyKey = `${workspaceId}:${draftVersion}:${model}:${body.length}:${body.slice(0, 24)}`;
+    const idempotencyKey = `${workspaceId}:${draftVersion}:${model}:${effort}:${body.length}:${body.slice(0, 24)}`;
     if (timer.current) { window.clearTimeout(timer.current); timer.current = null; }
     await createRun.mutateAsync({
       prompt: inheritedContext ? attachForkContext(body, inheritedContext) : body,
       permissionProfile: profile,
       idempotencyKey,
       ...(model ? { model } : {}),
+      ...(effort ? { effort } : {}),
       ...(attached.length ? { attachmentIds: attached.map((file) => file.id) } : {}),
     });
     // El borrador sólo se limpia cuando el servidor ya tiene el trabajo.
@@ -778,7 +838,7 @@ function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, 
         autoGrow
         controls={<>{provider === 'claude' || provider === 'codex' ? <SideQuestion workspaceId={workspaceId} model={model} /> : null}<span className={`permission-picker permission-${profile}`}><Glyph icon={PERMISSION_ICON[profile]} size={16} /><span className="permission-current" aria-hidden="true">{PERMISSION[profile].name}</span><select className="select" aria-label="Permisos" value={profile} onChange={(event) => chooseProfile(event.target.value as PermissionProfile)} title={PERMISSION[profile].help}>
           <option value="safe">◉ Sólo lectura</option><option value="auto">✎ Puede editar</option><option value="yolo">⚡ Sin restricciones</option>
-        </select></span><span className="composer-spacer" /><ModelPicker provider={provider} value={model} onChange={setModel} /></>}
+        </select></span><span className="composer-spacer" /><ModelPicker provider={provider} value={model} onChange={setModel} current={engine.model} /><EffortPicker provider={provider} value={effort} onChange={setEffort} current={engine.effort} /></>}
         uploading={upload.isPending}
         onFiles={(chosen) => {
           // De uno en uno: el core reserva cuota por fichero y así un rechazo dice cuál falló.
@@ -819,7 +879,7 @@ function WorkspaceComposer({ workspaceId, draftBody, draftVersion, attachments, 
               */}
             <p className="tiny muted permission-help">
               <Glyph icon={PERMISSION_ICON[profile]} size={13} />
-              <span>{profile === 'yolo' ? 'Sin aislamiento' : PERMISSION[profile].help} · {target.data?.target ? `${target.data.target.provider} en ${target.data.target.executionHost}` : target.isLoading ? 'resolviendo destino…' : 'destino no disponible'}{dirty ? ' · guardando…' : ''}</span>
+              <span>{nextModel || nextEffort ? `${engineLabel(nextModel, nextEffort, provider)} · ` : ''}{profile === 'yolo' ? 'Sin aislamiento' : PERMISSION[profile].help} · {target.data?.target ? `${target.data.target.provider} en ${target.data.target.executionHost}` : target.isLoading ? 'resolviendo destino…' : 'destino no disponible'}{dirty ? ' · guardando…' : ''}</span>
             </p>
             {modelOk ? null : (
               <p className="tiny model-invalid" role="status">

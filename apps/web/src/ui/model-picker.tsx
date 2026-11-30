@@ -26,7 +26,9 @@ const EXAMPLE: Record<Provider, string> = {
 /** Vacío es «el de la máquina»; cualquier otra cosa tiene que parecer un nombre de modelo. */
 export const isUsableModel = (value: string): boolean => value === '' || MODEL_ID.test(value);
 
-export function ModelPicker({ provider, value, onChange, className = '' }: {
+export function ModelPicker({ provider, value, onChange, className = '', current = null }: {
+  /** El que está usando la sesión: se enseña mientras no se elija otro. */
+  current?: string | null;
   provider: Provider;
   /** `''` es el modelo por defecto de la máquina. */
   value: string;
@@ -47,7 +49,7 @@ export function ModelPicker({ provider, value, onChange, className = '' }: {
   return (
     <span className={`model-picker ${className}`}>
       <Glyph icon={STATUS_ICON.model} size={14} />
-      <span className="model-current" aria-hidden="true">{value ? modelLabel(value) : 'Auto'}</span>
+      <span className="model-current" aria-hidden="true">{value ? modelLabel(value) : current ? `Auto · ${modelLabel(current)}` : 'Auto'}</span>
       <select
         className="select"
         aria-label="Modelo"
@@ -64,7 +66,7 @@ export function ModelPicker({ provider, value, onChange, className = '' }: {
           onChange(next);
         }}
       >
-        <option value="">Modelo por defecto</option>
+        <option value="">{current ? `Por defecto (ahora ${modelLabel(current)})` : 'Modelo por defecto'}</option>
         {unlisted ? <option value={unlisted}>{modelLabel(unlisted)}</option> : null}
         {aliases.length ? (
           <optgroup label="El más reciente de cada familia">

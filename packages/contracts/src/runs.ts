@@ -1,7 +1,7 @@
 import { Type, type Static } from '@sinclair/typebox';
 import { HostName, Iso8601, PermissionProfile, Provider, Strategy } from './common.js';
 import { TargetPlan } from './target.js';
-import { ModelId } from './models.js';
+import { Effort, ModelId } from './models.js';
 
 /**
  * Estados de un run. `interrupted` del stack viejo se normaliza a `cancelled`; el motivo viaja
@@ -92,6 +92,8 @@ export const RUN_EVENT_TYPES = [
   'run.status',
   'run.target',
   'run.cancel_requested',
+  /** Un mensaje que se intenta entregar, o se entregó, dentro de un turno en marcha. */
+  'run.steer',
   'runner.stderr',
   'agent.started',
   'agent.text',
@@ -131,6 +133,17 @@ export const Run = Type.Object({
   cwd: Type.Union([Type.String(), Type.Null()]),
   permissionProfile: PermissionProfile,
   model: Type.Union([Type.String(), Type.Null()]),
+  /** El esfuerzo que se pidió; `null` es el configurado en la máquina. */
+  effort: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+  /** Con qué modelo y esfuerzo dice el agente que está trabajando de verdad. */
+  reportedModel: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+  reportedEffort: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+  /** Este trabajo en marcha admite mensajes nuevos dentro de su turno. */
+  injectable: Type.Optional(Type.Boolean()),
+  /** En cola, y ahora mismo entregándose dentro de este otro trabajo. */
+  steeringIntoRunId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+  /** Entregado dentro de este otro trabajo: la respuesta está en aquel turno. */
+  steeredIntoRunId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
   status: RunStatusSchema,
   attempt: Type.Integer({ minimum: 1 }),
   parentRunId: Type.Union([Type.String(), Type.Null()]),
@@ -172,6 +185,7 @@ export const CreateRunRequest = Type.Object({
   preferredStrategy: Type.Optional(Type.Union([Type.Literal('auto'), Type.Literal('A'), Type.Literal('B')])),
   /** Sin modelo, la CLI usa el que tenga configurado esa máquina. */
   model: Type.Optional(Type.Union([ModelId, Type.Null()])),
+  effort: Type.Optional(Type.Union([Effort, Type.Null()])),
   attachmentIds: Type.Optional(Type.Array(Type.String())),
   /*
    * Aquí **no** hay `startsSession`, y su ausencia es la garantía.
@@ -187,6 +201,27 @@ export const CreateRunRequest = Type.Object({
 });
 export type CreateRunRequest = Static<typeof CreateRunRequest>;
 
+/** De menos a más: cuánto puede tocar un agente. */
+const PERMISSION_RANK: Readonly<Record<string, number>> = { safe: 0, auto: 1, yolo: 2 };
+
+/**
+ * Si un mensaje en cola puede entrar en el turno en marcha.
+ *
+ * El turno conserva su permiso, así que un mensaje que pedía menos no puede entrar: acabaría
+ * ejecutándose con más del que la persona eligió. Lo usan el core, que decide, y la consola, que
+ * no debe ofrecer lo que se le va a rechazar.
+ */
+export function canInject(
+  message: Pick<Run, 'provider' | 'executionHost' | 'permissionProfile'>,
+  target: Pick<Run, 'provider' | 'executionHost' | 'permissionProfile' | 'status' | 'injectable'>,
+): boolean {
+  return Boolean(target.injectable)
+    && (target.status === 'running' || target.status === 'waiting')
+    && message.provider === target.provider
+    && message.executionHost === target.executionHost
+    && (PERMISSION_RANK[message.permissionProfile] ?? 0) >= (PERMISSION_RANK[target.permissionProfile] ?? 0);
+}
+
 export const CreateRunResponse = Type.Object({
   run: Run,
   target: TargetPlan,
@@ -194,3 +229,15 @@ export const CreateRunResponse = Type.Object({
   replayed: Type.Boolean(),
 });
 export type CreateRunResponse = Static<typeof CreateRunResponse>;
+
+/**
+ * «Enviar ahora» sobre un mensaje en cola.
+ *
+ * `inject`: se está metiendo en el turno en marcha. `interrupt`: ese trabajo no admite mensajes
+ * a mitad de turno, así que se paró para que éste arranque ya.
+ */
+export const SendNowResponse = Type.Object({
+  run: Run,
+  mode: Type.Union([Type.Literal('inject'), Type.Literal('interrupt')]),
+});
+export type SendNowResponse = Static<typeof SendNowResponse>;

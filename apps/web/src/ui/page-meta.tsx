@@ -10,6 +10,8 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 export interface PageMeta {
   title: string;
   subtitle?: string;
+  /** Un dato que conviene tener siempre a la vista junto al título: modelo y effort. */
+  badge?: string;
   /** Migas: de dónde viene esta pantalla, cuando venir de algún sitio significa algo. */
   parent?: { label: string; to: string };
   /** El título de la pestaña del navegador, cuando no es el de la cabecera. */
@@ -35,10 +37,10 @@ export function usePageMetaValue(): PageMeta {
 
 export function usePageMeta(meta: PageMeta): void {
   const store = useContext(PageMetaContext);
-  const { title, subtitle, parent, documentTitle } = meta;
+  const { title, subtitle, parent, documentTitle, badge } = meta;
   useEffect(() => {
-    store?.set({ title, ...(subtitle ? { subtitle } : {}), ...(parent ? { parent } : {}) });
+    store?.set({ title, ...(subtitle ? { subtitle } : {}), ...(parent ? { parent } : {}), ...(badge ? { badge } : {}) });
     document.title = `${documentTitle ?? title} · Jarvis`;
     // Las dependencias son los valores, no el objeto: si no, esto se dispararía en cada render.
-  }, [store, title, subtitle, parent?.label, parent?.to, documentTitle]);
+  }, [store, title, subtitle, parent?.label, parent?.to, documentTitle, badge]);
 }

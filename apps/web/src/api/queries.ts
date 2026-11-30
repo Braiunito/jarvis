@@ -213,6 +213,7 @@ export const useTranscript = (workspace: Workspace | undefined, runs: Run[] = []
     resumable?: boolean;
     /** El último modelo con el que trabajó la sesión, si el índice lo sabe. */
     model?: string | null;
+    effort?: string | null;
   }>(
     `/api/sessions/transcript?host=${encodeURIComponent(workspace!.ref.host)}`
     + `&provider=${workspace!.ref.provider}&sessionId=${encodeURIComponent(workspace!.ref.sessionId)}&last=${TRANSCRIPT_PAGE}`,
@@ -335,6 +336,7 @@ export function useStartSession() {
       permissionProfile?: string;
       prompt?: string;
       model?: string;
+      effort?: string;
     }) => post<StartSessionResult>('/api/sessions/new', input),
     onSuccess: (_data, variables) => {
       void client.invalidateQueries({ queryKey: ['sessions'] });
@@ -423,7 +425,7 @@ export function useCreateRun(workspaceId: string | null) {
     // Nunca se reintenta sola una mutación con efectos: la clave de idempotencia la pone quien
     // llama, y sólo entonces repetir es seguro.
     retry: 0,
-    mutationFn: (input: { prompt: string; permissionProfile: string; idempotencyKey: string; attachmentIds?: string[]; model?: string }) =>
+    mutationFn: (input: { prompt: string; permissionProfile: string; idempotencyKey: string; attachmentIds?: string[]; model?: string; effort?: string }) =>
       post<{ run: Run; target: TargetPlan; replayed: boolean }>('/api/runs', { workspaceId, ...input }),
     onSuccess: (_data, variables) => {
       void client.invalidateQueries({ queryKey: keys.runs });
@@ -528,6 +530,20 @@ export function useCancelRun() {
       client.setQueryData(keys.run(run.id), { run });
       void client.invalidateQueries({ queryKey: keys.runs });
       void client.invalidateQueries({ queryKey: ['metrics'] });
+    },
+  });
+}
+
+/** Sacar un mensaje de la cola: dentro del turno en marcha, o parándolo. */
+export function useSendNow() {
+  const client = useQueryClient();
+  return useMutation({
+    retry: 0,
+    mutationFn: (input: { runId: string; mode: 'inject' | 'interrupt' }) =>
+      post<{ run: Run }>(`/api/runs/${input.runId}/send-now`, { mode: input.mode }),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: keys.runs });
+      void client.invalidateQueries({ queryKey: ['workspace'] });
     },
   });
 }

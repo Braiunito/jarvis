@@ -4,6 +4,19 @@ Todas las entradas describen **qué cambió para quien usa esto**, no qué fiche
 
 ## [0.1.0] — en curso · migración desde LiteChat
 
+### Añadido — enviar ahora, modelo y effort a la vista (2026-11-30)
+
+- **«Enviar ahora»** en un mensaje en cola: entra en el turno que está en marcha sin pararlo, en
+  Claude Code y en Codex. Si no llega a entrar, sale como un trabajo normal; si no se puede saber,
+  falla con aviso en vez de repetirse. Donde el turno no admite mensajes (OpenCode, trabajos
+  lanzados antes de esta versión, o un mensaje con menos permiso que el turno) se ofrece
+  **«Interrumpir y enviar»**, con confirmación.
+- **Modelo y effort siempre visibles**: junto al título, en la cabecera de la sesión, en Detalles,
+  en cada turno, en el compositor y en Trabajo. Y se puede **elegir el effort** al enviar.
+- **Enter envía** en escritorio y Shift+Enter hace salto de línea. En el teléfono Enter sigue
+  siendo salto de línea.
+- **Detalles en el móvil** es una hoja flotante: se ve entera sin desplazar la conversación.
+
 ### Añadido — alertas, notificaciones y la consola instalable (2026-11-10)
 
 - **Una campana al lado del escudo** con las alertas sin leer, del color de la más grave, que lleva

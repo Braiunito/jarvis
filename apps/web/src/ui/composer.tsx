@@ -16,6 +16,7 @@
 import type { JSX, ReactNode } from 'react';
 import { useLayoutEffect, useRef } from 'react';
 import { ACTION_ICON, Glyph } from './icons.jsx';
+import { isSubmitKey } from './submit-key.js';
 
 export interface ComposerProps {
   value: string;
@@ -28,14 +29,6 @@ export interface ComposerProps {
   submitting?: boolean;
   /** Además de estar vacío: el workspace no deja enviar mientras sube un fichero. */
   disabled?: boolean;
-  /**
-   * Enter envía.
-   *
-   * En el chat sí, que es lo que espera quien viene de cualquier mensajería. En el borrador de un
-   * workspace **no**: ahí se escribe una tarea de varias líneas y un Enter accidental lanzaría
-   * trabajo en una máquina. La diferencia no es de estilo.
-   */
-  submitOnEnter?: boolean;
   /** Si se pasa, aparece el clip. Sin esto no hay adjuntos y el hueco no se dibuja. */
   onFiles?: (files: File[]) => void;
   uploading?: boolean;
@@ -51,7 +44,7 @@ export interface ComposerProps {
 
 export function Composer({
   value, onChange, onSubmit, placeholder, label, submitLabel,
-  submitting = false, disabled = false, submitOnEnter = false,
+  submitting = false, disabled = false,
   onFiles, uploading = false, before, after, controls, className = '', rows = 2, autoGrow = false,
 }: ComposerProps): JSX.Element {
   const field = useRef<HTMLTextAreaElement | null>(null);
@@ -62,12 +55,29 @@ export function Composer({
     field.current.style.height = `${Math.min(field.current.scrollHeight, 160)}px`;
   }, [autoGrow, value]);
 
+  const textarea = (
+    <textarea
+      ref={field}
+      className="composer-field"
+      value={value}
+      rows={rows}
+      placeholder={placeholder}
+      aria-label={label}
+      onChange={(event) => onChange(event.target.value)}
+      onKeyDown={(event) => {
+        if (!isSubmitKey(event)) return;
+        event.preventDefault();
+        if (!blocked) onSubmit();
+      }}
+    />
+  );
+
   return (
     <div className={`composer ${className}`}>
       {before}
 
       <div className="composer-bar">
-        {controls ? <textarea ref={field} className="composer-field" value={value} rows={rows} placeholder={placeholder} aria-label={label} onChange={(event) => onChange(event.target.value)} /> : null}
+        {controls ? textarea : null}
         <div className="composer-controls">
         {onFiles ? (
           /*
@@ -91,23 +101,7 @@ export function Composer({
           </label>
         ) : null}
 
-        {!controls ? <textarea
-          ref={field}
-          className="composer-field"
-          value={value}
-          rows={rows}
-          placeholder={placeholder}
-          aria-label={label}
-          onChange={(event) => onChange(event.target.value)}
-          onKeyDown={(event) => {
-            if (!submitOnEnter) return;
-            // Enter envía; Shift+Enter hace párrafo. Es lo que espera quien viene de un chat.
-            if (event.key === 'Enter' && !event.shiftKey) {
-              event.preventDefault();
-              if (!blocked) onSubmit();
-            }
-          }}
-        /> : null}
+        {!controls ? textarea : null}
 
         {controls}
         <button

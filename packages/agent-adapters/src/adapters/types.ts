@@ -6,6 +6,7 @@ export interface BuildRunOptions {
   permissionProfile: PermissionProfile;
   sourceRoot?: string | null;
   model?: string | null;
+  effort?: string | null;
   resume?: boolean;
 }
 

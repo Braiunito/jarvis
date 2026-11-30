@@ -24,7 +24,7 @@ export function RunToast({ runs }: { runs: Run[] }): JSX.Element | null {
     if (!before) return;
     const completed = runs.find((run) => {
       const old = before.get(run.id);
-      return old !== undefined && isRunLive(old) && !isRunLive(run.status);
+      return old !== undefined && isRunLive(old) && !isRunLive(run.status) && !run.steeredIntoRunId;
     });
     if (completed) setNotice({ id: completed.id, status: completed.status });
   }, [runs]);

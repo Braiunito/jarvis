@@ -122,8 +122,10 @@ const b64 = (text: string): string => Buffer.from(text, 'utf8').toString('base64
  * el agente, que es la peor forma de fallar.
  */
 export function buildPrepareCommand({
-  layout, meta, agentCommand, cwd,
+  layout, meta, agentCommand, cwd, files = {},
 }: {
+  /** Ficheros de trabajo que el comando del agente espera encontrar en el spool. */
+  files?: Record<string, string>;
   layout: SpoolLayout;
   meta: RunnerMeta;
   agentCommand: string;
@@ -141,6 +143,11 @@ export function buildPrepareCommand({
     `chmod 700 ${shellQuote(layout.wrapper)}`,
     `touch ${shellQuote(layout.events)} ${shellQuote(layout.stderr)}`,
     `chmod 600 ${shellQuote(layout.events)} ${shellQuote(layout.stderr)}`,
+    ...Object.entries(files).flatMap(([name, content]) => {
+      if (!/^[a-z][a-z0-9._-]*$/.test(name)) throw new RunnerError(`unusable spool file name: ${name}`);
+      const path = shellQuote(`${layout.dir}/${name}`);
+      return [`printf '%s' ${shellQuote(b64(content))} | base64 -d > ${path}`, `chmod 600 ${path}`];
+    }),
     // Un estado terminal ya publicado significa que este run ya corrió: no se repite.
     `if [ -f ${shellQuote(layout.status)} ] && grep -q '"state":"\\(completed\\|failed\\|cancelled\\|timed_out\\)"' ${shellQuote(layout.status)} 2>/dev/null; then`,
     '  printf \'%s\\n\' "jarvis:already-finished"',
@@ -291,6 +298,33 @@ export function buildSweepCommand(root: string, olderThanDays: number): string {
     'done',
     `printf '%s\\n' "jarvis:swept"`,
   ].join('\n');
+}
+
+/**
+ * Deja un mensaje en el buzón de un run en marcha.
+ *
+ * Se escribe aparte y se mueve dentro: el puente nunca lee medio fichero, y si cerró el buzón
+ * entre medias el `mv` falla y se sabe que no entró.
+ */
+export function buildSubmitCommand(layout: SpoolLayout, messageId: string, text: string): string {
+  if (!RUN_ID_PATTERN.test(messageId)) throw new RunnerError(`unusable message id: ${JSON.stringify(messageId)}`);
+  const inbox = `${layout.dir}/inbox`;
+  const tmp = shellQuote(`${layout.dir}/.${messageId}.tmp`);
+  const body = b64(JSON.stringify({ id: messageId, text }));
+  return [
+    'umask 077',
+    `if [ ! -d ${shellQuote(inbox)} ]; then printf '%s\\n' "jarvis:closed"; exit 0; fi`,
+    `printf '%s' ${shellQuote(body)} | base64 -d > ${tmp} || exit 1`,
+    `if mv ${tmp} ${shellQuote(`${inbox}/${messageId}.msg`)} 2>/dev/null; then printf '%s\\n' "jarvis:accepted"`,
+    `else rm -f ${tmp}; printf '%s\\n' "jarvis:closed"; fi`,
+  ].join('\n');
+}
+
+/** Retira un mensaje que el puente todavía no ha recogido. */
+export function buildRevokeCommand(layout: SpoolLayout, messageId: string): string {
+  if (!RUN_ID_PATTERN.test(messageId)) throw new RunnerError(`unusable message id: ${JSON.stringify(messageId)}`);
+  const base = `${layout.dir}/inbox/${messageId}`;
+  return `if mv ${shellQuote(`${base}.msg`)} ${shellQuote(`${base}.revoked`)} 2>/dev/null; then printf '%s\\n' "jarvis:revoked"; else printf '%s\\n' "jarvis:taken"; fi`;
 }
 
 /** Cómo se traduce un estado remoto a un estado de run del core. */

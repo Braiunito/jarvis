@@ -13,10 +13,10 @@ import type {
   AgentEvent, CreateRunRequest, PermissionProfile, Provider, Run, RunEvent, RunEventType, RunStatus,
   TargetPlan, UserIdentity, Workspace,
 } from '@jarvis/contracts';
-import { canTransition, isModelId, isTerminalStatus, JarvisError, PERMISSION_PROFILES } from '@jarvis/contracts';
+import { canTransition, canInject, isEffortFor, isModelId, isTerminalStatus, JarvisError, PERMISSION_PROFILES } from '@jarvis/contracts';
 import {
-  explainResumeFailure, getAdapter, remoteScript, resolveTarget, strategyPreamble, tmuxRunName,
-  type CapabilityCache, type RunnerMeta, type SshConfig,
+  BRIDGE_SCRIPT, explainResumeFailure, getAdapter, remoteScript, resolveTarget, strategyPreamble, tmuxRunName,
+  type BridgeRequest, type CapabilityCache, type RunnerMeta, type SshConfig,
 } from '@jarvis/agent-adapters';
 import type { Clock } from '../platform/clock.js';
 import { newRunId } from '../platform/ids.js';
@@ -216,6 +216,7 @@ export class RunService {
       permissionProfile: request.permissionProfile ?? null,
       preferredStrategy: request.preferredStrategy ?? null,
       model: request.model ?? null,
+      effort: request.effort ?? null,
       attachmentIds: request.attachmentIds ?? [],
       user: user.userId,
     })).digest('hex');
@@ -244,6 +245,9 @@ export class RunService {
      */
     if (request.model && !isModelId(request.model)) {
       throw new JarvisError('BAD_REQUEST', 'that is not a model name');
+    }
+    if (request.effort && !isEffortFor(workspace.ref.provider, request.effort)) {
+      throw new JarvisError('BAD_REQUEST', `${workspace.ref.provider} does not take that effort level`);
     }
     const prompt = String(request.prompt ?? '');
     const attachmentIds = request.attachmentIds ?? [];
@@ -296,6 +300,7 @@ export class RunService {
       cwd: target.cwd,
       permissionProfile: target.permissionProfile,
       model: request.model || null,
+      effort: request.effort || null,
       attempt: 1,
       parentRunId: null,
       remoteName: tmuxRunName(runId),
@@ -445,14 +450,22 @@ export class RunService {
       ...(patch.resultSummary !== undefined ? { resultSummary: patch.resultSummary } : {}),
     });
 
-    if (isTerminalStatus(to) && this.#deps.attachments) {
-      // Los adjuntos de un run terminado ya no le hacen falta a nadie.
-      void this.#deps.attachments.releaseForRun(runId);
+    /*
+     * Un mensaje entregado dentro de otro turno «termina» sin haber corrido: sus adjuntos los está
+     * usando aquel turno, y no hay un final que avisar ni que resumir.
+     */
+    const steered = Boolean(repository.row(runId)?.steered_into_run_id);
+    if (isTerminalStatus(to)) {
+      this.#settleSteering(runId);
+      if (this.#deps.attachments && !steered) {
+        // Los adjuntos de un run terminado ya no le hacen falta a nadie.
+        for (const id of [runId, ...repository.steeredInto(runId)]) void this.#deps.attachments.releaseForRun(id);
+      }
     }
 
     this.#deps.bus.notify(runId);
     const updated = repository.find(runId) as Run;
-    if (isTerminalStatus(to) && this.onRunFinished) {
+    if (isTerminalStatus(to) && !steered && this.onRunFinished) {
       try {
         this.onRunFinished(updated, row.prompt);
       } catch {
@@ -462,10 +475,130 @@ export class RunService {
     return updated;
   }
 
+  // ---- enviar ahora --------------------------------------------------------
+
+  /**
+   * Saca un mensaje de la cola sin esperar a que termine el turno en marcha.
+   *
+   * `inject` lo mete dentro de ese turno; la entrega la confirma el puente desde la máquina, así
+   * que hasta entonces el mensaje sigue en cola —y si no llega a entrar, correrá como siempre—.
+   * `interrupt` para el turno en marcha para que éste arranque. Quién pide cuál lo dice la
+   * persona: parar trabajo ajeno nunca es un plan B silencioso.
+   */
+  async sendNow(runId: string, mode: 'inject' | 'interrupt', user: UserIdentity, requestId: string): Promise<Run> {
+    const { repository, runner } = this.#deps;
+    const run = this.require(runId);
+    const row = repository.row(runId);
+    if (!row) throw new JarvisError('NOT_FOUND', `unknown run ${runId}`, { scope: { runId } });
+    if (run.steeredIntoRunId || (mode === 'inject' && run.steeringIntoRunId)) return run;
+    const conflict = (message: string): JarvisError => new JarvisError('CONFLICT', message, { scope: { runId } });
+    if (run.status !== 'queued') throw conflict('este mensaje ya no está en cola');
+    if (run.steeringIntoRunId) throw conflict('este mensaje se está entregando ahora mismo');
+    const blocking = repository.activeInWorkspace(run.workspaceId, run.id);
+    if (!blocking) throw conflict('no hay ningún turno por delante: este mensaje está a punto de empezar');
+    const target = this.require(blocking.id);
+    const audit = (): void => this.#deps.audit.record({
+      actorUser: user.username, eventType: 'run.send_now', requestId,
+      runId, workspaceId: run.workspaceId, host: target.executionHost,
+      payload: { mode, into: target.id },
+    });
+
+    if (mode === 'interrupt') {
+      const older = repository.listByStatus(['queued']).some((other) =>
+        other.workspaceId === run.workspaceId && other.id !== run.id && !other.steeringIntoRunId && other.createdAt < run.createdAt);
+      if (older) throw conflict('hay un mensaje anterior en cola; interrumpir haría empezar aquel');
+      audit();
+      await this.cancel(target.id, user, requestId);
+      return this.require(runId);
+    }
+
+    if (!canInject(run, target)) {
+      throw conflict('el turno en marcha no admite este mensaje a mitad de camino');
+    }
+    const text = [this.#deps.attachments?.promptFor(runId), row.prompt].filter(Boolean).join('\n\n');
+    // Se reserva antes de salir hacia la máquina: la confirmación puede llegar antes que la respuesta.
+    if (!repository.claimSteer(runId, target.id)) return this.require(runId);
+    audit();
+    this.#deps.bus.notify(runId);
+    const spoolRoot = this.#spoolRootOf(target);
+    // Si la llamada falla no se sabe si entró: la reserva se queda y lo decide lo que diga la
+    // máquina. Sin `claimed` al terminar el turno, el mensaje corre como un trabajo normal.
+    const accepted = await runner.submit({
+      host: target.executionHost, runId: target.id, messageId: runId, text, ...(spoolRoot ? { spoolRoot } : {}),
+    });
+    if (!accepted) {
+      if (repository.row(runId)?.steer_target_run_id === target.id) repository.clearSteer(runId);
+      this.#deps.bus.notify(runId);
+      throw conflict('ese turno ya está cerrando: el mensaje sigue en cola y empezará en seguida');
+    }
+    return this.require(runId);
+  }
+
+  /** Lo que se estaba entregando en un turno que acaba de terminar. */
+  #settleSteering(targetId: string): void {
+    for (const waiting of this.#deps.repository.steeringInto(targetId)) {
+      if (!waiting.steer_claimed) {
+        // Nunca llegó al agente: vuelve a ser un mensaje en cola cualquiera.
+        this.#deps.repository.clearSteer(waiting.id);
+        this.#deps.bus.notify(waiting.id);
+        continue;
+      }
+      const message = 'El turno terminó sin confirmar si este mensaje llegó. Revisa su respuesta antes de reenviarlo.';
+      this.#deps.repository.clearSteer(waiting.id);
+      this.transition(waiting.id, 'failed', {
+        reason: 'delivery uncertain', errorCode: 'SEND_UNCERTAIN', errorMessage: message,
+      });
+    }
+  }
+
+  /** Lo que el puente cuenta sobre un mensaje. Devuelve el evento para el turno que lo recibe. */
+  #noteSteer(target: Run, record: { id?: unknown; state?: unknown; reason?: unknown }, at: string): EventInput | null {
+    const { repository } = this.#deps;
+    const row = typeof record.id === 'string' ? repository.row(record.id) : null;
+    if (!row || row.steer_target_run_id !== target.id || row.status !== 'queued') return null;
+    if (record.state === 'claimed') {
+      repository.markSteerClaimed(row.id);
+      return null;
+    }
+    const delivered = record.state === 'delivered';
+    if (!delivered && record.state !== 'rejected') return null;
+    const event: EventInput = {
+      type: 'run.steer', at,
+      payload: {
+        runId: row.id, state: record.state, prompt: row.prompt.slice(0, 8000),
+        ...(typeof record.reason === 'string' ? { reason: record.reason.slice(0, 500) } : {}),
+      },
+    };
+    if (delivered) {
+      repository.completeSteer(row.id, target.id);
+      this.transition(row.id, 'cancelled', {
+        reason: 'delivered into the running turn',
+        resultSummary: 'Entregado al trabajo en curso: la respuesta está en ese turno.',
+        extraEvents: [{ type: 'run.steer', at, payload: { runId: target.id, state: 'delivered' } }],
+      });
+    } else {
+      repository.clearSteer(row.id);
+      this.#deps.bus.notify(row.id);
+    }
+    return event;
+  }
+
   // ---- preparación remota -------------------------------------------------
 
   /** Construye el comando del agente con el preámbulo de estrategia y el contexto de adjuntos. */
   buildAgentCommand(run: Run, prompt: string, attachmentContext: string | null): string {
+    return this.buildAgent(run, prompt, attachmentContext, null).command;
+  }
+
+  /**
+   * El comando del agente y los ficheros que necesita.
+   *
+   * Con `bridgeDir`, la CLI corre detrás del puente y el turno admite mensajes nuevos; sin él, se
+   * lanza directamente con el encargo en la línea de comandos.
+   */
+  buildAgent(run: Run, prompt: string, attachmentContext: string | null, bridgeDir: string | null): {
+    command: string; files?: Record<string, string>;
+  } {
     const adapter = getAdapter(run.provider);
     const preamble = strategyPreamble({
       strategy: run.strategy,
@@ -490,23 +623,45 @@ Jarvis puede mostrar visuales HTML interactivos como canvas dentro del chat. Cua
      * conversación nace con el mismo id que ya tiene el workspace. Los CLI que no lo permiten lo
      * ignoran y dicen el suyo en su primer evento, que es cuando el core lo adopta.
      */
+    const resume = sessionIsLocal && !run.startsSession;
     const { argv, env } = adapter.buildRun({
       sessionId: sessionIsLocal ? run.sessionId : null,
       prompt: finalPrompt,
       permissionProfile: run.permissionProfile,
       model: run.model,
-      resume: sessionIsLocal && !run.startsSession,
+      effort: run.effort ?? null,
+      resume,
     });
-    return remoteScript({
-      argv,
+    let request: BridgeRequest | null = null;
+    if (bridgeDir && run.provider === 'claude') {
+      // El encargo es el argumento que sigue a `-p`: por el puente entra por la entrada.
+      request = { provider: 'claude', argv: [...argv.slice(0, 2), ...argv.slice(3)], prompt: finalPrompt };
+    } else if (bridgeDir && run.provider === 'codex') {
+      request = {
+        provider: 'codex',
+        argv: ['codex', 'app-server'],
+        prompt: finalPrompt,
+        codex: {
+          threadId: resume ? run.sessionId : null,
+          sandbox: adapter.permissionMode(run.permissionProfile),
+          model: run.model,
+          effort: run.effort ?? null,
+        },
+      };
+    }
+    const command = remoteScript({
+      argv: request ? ['python3', `${bridgeDir}/bridge.py`, bridgeDir as string] : argv,
       cwd: run.cwd,
       env,
       pathExtra: this.#deps.limits.remotePath,
       stdinFromNull: true,
-      // El PID que se publica tiene que ser el del agente, no el de un shell intermedio: es el
-      // que recibe la señal cuando alguien pulsa «parar».
+      // El PID que se publica tiene que ser el del agente (o el del puente, que le pasa las
+      // señales), no el de un shell intermedio: es el que recibe la señal de «parar».
       execFinal: true,
     });
+    return request
+      ? { command, files: { 'bridge.py': BRIDGE_SCRIPT, 'request.json': JSON.stringify(request) } }
+      : { command };
   }
 
   async prepare(runId: string): Promise<Run> {
@@ -538,7 +693,6 @@ Jarvis puede mostrar visuales HTML interactivos como canvas dentro del chat. Cua
 
     const spoolRoot = this.#spoolRootOf(run);
     const attachmentContext = this.#deps.attachments?.promptFor(runId) ?? null;
-    const agentCommand = this.buildAgentCommand(run, row.prompt, attachmentContext);
     const meta: RunnerMeta = {
       version: 1,
       runId,
@@ -558,8 +712,15 @@ Jarvis puede mostrar visuales HTML interactivos como canvas dentro del chat. Cua
     };
 
     try {
+      // OpenCode no tiene por dónde recibir un mensaje a mitad de turno; los otros dos, sí.
+      const bridged = (run.provider === 'claude' || run.provider === 'codex')
+        && Boolean((await this.#deps.capabilities.detect(run.executionHost)).binaries['python3']);
+      const agent = this.buildAgent(run, row.prompt, attachmentContext,
+        bridged ? runner.layout(runId, spoolRoot).dir : null);
+      repository.setInjectable(runId, Boolean(agent.files));
       const { outcome } = await runner.prepare({
-        host: run.executionHost, runId, meta, agentCommand, cwd: run.cwd,
+        host: run.executionHost, runId, meta, agentCommand: agent.command, cwd: run.cwd,
+        ...(agent.files ? { files: agent.files } : {}),
         ...(spoolRoot ? { spoolRoot } : {}),
       });
       // `already-running` no es un error: es exactamente lo que la idempotencia debe producir si
@@ -616,12 +777,26 @@ Jarvis puede mostrar visuales HTML interactivos como canvas dentro del chat. Cua
         events.push({ type: 'agent.raw', at, payload: { text: line.slice(0, 4000) } });
         continue;
       }
+      const own = parsed as { type?: unknown; id?: unknown; state?: unknown; reason?: unknown; model?: unknown; effort?: unknown } | null;
+      if (own?.type === 'jarvis.steer') {
+        const steer = this.#noteSteer(run, own, at);
+        if (steer) events.push(steer);
+        continue;
+      }
+      if (own?.type === 'jarvis.meta') {
+        const model = typeof own.model === 'string' && isModelId(own.model) ? own.model : null;
+        const effort = typeof own.effort === 'string' && /^[a-z]{1,16}$/.test(own.effort) ? own.effort : null;
+        this.#deps.repository.setReported(runId, { model, effort });
+        events.push({ type: 'agent.raw', at, payload: { type: 'raw', note: 'modelo y esfuerzo', payload: { model, effort } } });
+        continue;
+      }
       const normalized = adapter.normalize(parsed);
       for (const event of Array.isArray(normalized) ? normalized : [normalized]) {
         if (!event) continue;
         const bounded = this.#bound(event);
         events.push({ type: `agent.${event.type}` as RunEventType, at, payload: bounded });
         if ('sessionId' in event && event.sessionId) sessionId = event.sessionId;
+        if (event.type === 'started' && event.model) this.#deps.repository.setReported(runId, { model: event.model });
         if (event.type === 'text' && event.text.trim()) lastText = event.text.slice(0, 4000);
         // Una sesión estrenada en Codex o en OpenCode dice aquí con qué id se guardó: el workspace
         // lo adopta, y sólo mientras siga esperándolo.
@@ -770,6 +945,19 @@ Jarvis puede mostrar visuales HTML interactivos como canvas dentro del chat. Cua
     const run = this.require(runId);
     if (isTerminalStatus(run.status)) return run;
 
+    if (run.steeringIntoRunId) {
+      // Sólo se puede parar un mensaje que se está entregando si todavía nadie lo recogió.
+      const target = this.require(run.steeringIntoRunId);
+      const spoolRoot = this.#spoolRootOf(target);
+      const revoked = await this.#deps.runner.revoke({
+        host: target.executionHost, runId: target.id, messageId: runId, ...(spoolRoot ? { spoolRoot } : {}),
+      });
+      if (!revoked) {
+        throw new JarvisError('CONFLICT', 'el agente ya está recibiendo este mensaje', { scope: { runId } });
+      }
+      this.#deps.repository.clearSteer(runId);
+    }
+
     const at = this.#deps.clock.nowIso();
     if (run.status !== 'cancelling') {
       this.#deps.repository.appendBatch(runId, [
@@ -839,6 +1027,7 @@ Jarvis puede mostrar visuales HTML interactivos como canvas dentro del chat. Cua
       prompt: row?.prompt ?? '',
       permissionProfile: previous.permissionProfile,
       model: previous.model,
+      effort: previous.effort ?? null,
     }, user, requestId);
     this.#deps.repository.db.prepare('UPDATE runs SET parent_run_id = ?, attempt = ? WHERE id = ?')
       .run(previous.id, previous.attempt + 1, created.run.id);

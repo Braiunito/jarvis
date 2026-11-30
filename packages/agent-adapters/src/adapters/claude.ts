@@ -77,7 +77,7 @@ export const claudeAdapter: AgentAdapter = {
     return PERMISSION_MODE[profile] ?? PERMISSION_MODE.safe;
   },
 
-  buildRun({ sessionId, prompt, permissionProfile, sourceRoot, model, resume = true }: BuildRunOptions): Invocation {
+  buildRun({ sessionId, prompt, permissionProfile, sourceRoot, model, effort, resume = true }: BuildRunOptions): Invocation {
     const argv = ['claude', '-p', prompt, '--output-format', 'stream-json', '--verbose'];
     if (resume && sessionId) argv.push('--resume', sessionId);
     /**
@@ -91,6 +91,7 @@ export const claudeAdapter: AgentAdapter = {
     const mode = PERMISSION_MODE[permissionProfile] ?? PERMISSION_MODE.safe;
     argv.push('--permission-mode', mode);
     if (model) argv.push('--model', model);
+    if (effort) argv.push('--effort', effort);
 
     const env: Record<string, string> = sandboxEnv(mode);
     // Sólo cuando el transcript vive fuera del store por defecto, igual que lo resuelve aiSessions.

@@ -325,6 +325,7 @@ function Shell({ me, onLogout }: { me: Me; onLogout: () => void }): JSX.Element 
               </span>
             ) : null}
             <h1 className="truncate">{meta.title}</h1>
+            {meta.badge ? <span className="engine-chip truncate" title={meta.badge}>{meta.badge}</span> : null}
           </div>
 
           <button type="button" className="topbar-search" onClick={openCommandPalette}

@@ -5,7 +5,7 @@
  * fixtures; aquí sólo se ejecuta y se traducen los fallos a errores con código.
  */
 import {
-  buildCancelCommand, buildPollCommand, buildPrepareCommand, buildSweepCommand,
+  buildCancelCommand, buildPollCommand, buildPrepareCommand, buildRevokeCommand, buildSubmitCommand, buildSweepCommand,
   parsePollOutput, parsePrepareOutput,
   spoolLayout, sshExec, SshError, sshFailureReason, type PollResult, type PrepareOutcome,
   type RunnerMeta, type SpoolLayout, type SshConfig,
@@ -55,11 +55,12 @@ export class RemoteRunner {
     }
   }
 
-  async prepare({ host, runId, meta, agentCommand, cwd, spoolRoot }: {
+  async prepare({ host, runId, meta, agentCommand, cwd, spoolRoot, files }: {
     host: string; runId: string; meta: RunnerMeta; agentCommand: string; cwd: string | null; spoolRoot?: string;
+    files?: Record<string, string>;
   }): Promise<{ outcome: PrepareOutcome; layout: SpoolLayout }> {
     const layout = this.layout(runId, spoolRoot);
-    const command = buildPrepareCommand({ layout, meta, agentCommand, cwd });
+    const command = buildPrepareCommand({ layout, meta, agentCommand, cwd, ...(files ? { files } : {}) });
     const result = await this.#exec(host, command, 60_000);
     if (result.code !== 0) {
       const reason = sshFailureReason(result);
@@ -86,6 +87,26 @@ export class RemoteRunner {
       throw new JarvisError('HOST_UNREACHABLE', `could not read the run spool on ${host}: ${sshFailureReason(result)}`, { scope: { host } });
     }
     return parsePollOutput(result.stdout);
+  }
+
+  /** `false` si el turno ya no admite mensajes. */
+  async submit({ host, runId, messageId, text, spoolRoot }: {
+    host: string; runId: string; messageId: string; text: string; spoolRoot?: string;
+  }): Promise<boolean> {
+    const command = buildSubmitCommand(this.layout(runId, spoolRoot), messageId, text);
+    const result = await this.#exec(host, command, 30_000);
+    if (result.code !== 0) {
+      throw new JarvisError('HOST_UNREACHABLE', `could not deliver the message on ${host}: ${sshFailureReason(result)}`, { scope: { host } });
+    }
+    return result.stdout.includes('jarvis:accepted');
+  }
+
+  /** `true` si el mensaje se retiró antes de que nadie lo recogiera. */
+  async revoke({ host, runId, messageId, spoolRoot }: {
+    host: string; runId: string; messageId: string; spoolRoot?: string;
+  }): Promise<boolean> {
+    const result = await this.#exec(host, buildRevokeCommand(this.layout(runId, spoolRoot), messageId), 30_000);
+    return result.code === 0 && result.stdout.includes('jarvis:revoked');
   }
 
   /**

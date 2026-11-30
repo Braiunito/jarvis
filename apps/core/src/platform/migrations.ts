@@ -809,4 +809,17 @@ export const MIGRATIONS: Migration[] = [
       CREATE TABLE machine_resource_links (member_id TEXT PRIMARY KEY REFERENCES machine_members(id) ON DELETE CASCADE, capability_hash TEXT NOT NULL, token_hash TEXT NOT NULL REFERENCES machine_member_tokens(token_hash) ON DELETE CASCADE, created_at TEXT NOT NULL);
     `,
   },
+  {
+    version: 31,
+    name: 'run_effort_and_send_now',
+    sql: `
+      ALTER TABLE runs ADD COLUMN effort TEXT;
+      ALTER TABLE runs ADD COLUMN reported_model TEXT;
+      ALTER TABLE runs ADD COLUMN reported_effort TEXT;
+      ALTER TABLE runs ADD COLUMN injectable INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE runs ADD COLUMN steer_target_run_id TEXT;
+      ALTER TABLE runs ADD COLUMN steer_claimed INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE runs ADD COLUMN steered_into_run_id TEXT;
+    `,
+  },
 ];

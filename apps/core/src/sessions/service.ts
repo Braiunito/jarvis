@@ -120,7 +120,7 @@ export class SessionService {
   async transcript(
     ref: SessionRef,
     options: { last?: number } = {},
-  ): Promise<{ messages: TranscriptMessage[]; truncated: boolean; messageCount: number | null; preview: string | null; model: string | null; resumable: boolean }> {
+  ): Promise<{ messages: TranscriptMessage[]; truncated: boolean; messageCount: number | null; preview: string | null; model: string | null; effort?: string | null; resumable: boolean }> {
     // Una sesión creada por Jarvis aún no existe en el índice hasta su primer trabajo.
     if (this.#deps.workspaces.findByRef(ref)?.sessionLaunched === false) {
       return { messages: [], truncated: false, messageCount: 0, preview: null, model: null, resumable: true };
@@ -148,6 +148,7 @@ export class SessionService {
         preview: payload.preview ?? null,
         // El último modelo con el que trabajó, para enseñarlo al abrirla. Viene en la misma fila.
         model: payload.model ?? null,
+        effort: payload.effort || null,
         /**
          * Si continuar esta conversación tiene sentido, con la misma regla que el explorador.
          *

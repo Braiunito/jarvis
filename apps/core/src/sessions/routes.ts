@@ -56,6 +56,7 @@ export function registerSessionRoutes(app: FastifyInstance, services: CoreServic
       mode?: 'task' | 'terminal'; prompt?: string;
       /** El de la primera tarea. Lo valida la creación del trabajo, como el de cualquier otro. */
       model?: string | null;
+      effort?: string | null;
     };
     if (!body.host || !body.provider) {
       throw new JarvisError('BAD_REQUEST', 'hacen falta la máquina y el agente');
@@ -96,6 +97,7 @@ export function registerSessionRoutes(app: FastifyInstance, services: CoreServic
       prompt: body.prompt,
       ...(body.permissionProfile ? { permissionProfile: body.permissionProfile } : {}),
       ...(body.model ? { model: body.model } : {}),
+      ...(body.effort ? { effort: body.effort } : {}),
     }, user, String(request.id));
     return reply.code(201).send({ mode, workspace, run: created.run, target: created.target });
   });
