@@ -102,7 +102,7 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
     if (hash(agentToken) !== tokenHash) throw new JarvisError('UNAUTHENTICATED', 'resource credential expired');
     return reply.header('cache-control', 'no-store').header('referrer-policy', 'no-referrer').send({
       room_id: room.id, participant: member.name, role: member.role, token: agentToken,
-      instructions: ['Usa el origen de este índice como origin y lee la guía de Sala. El rol orienta tu trabajo y no altera permisos.', 'Instala únicamente lo necesario para tu plataforma, conservando perfiles y procesos existentes; configura un perfil privado sin imprimir los secretos.', 'Comprueba la conexión, lee y confirma la versión de reglas, y activa la escucha según la guía. En Windows, watch debe iniciarse solo en segundo plano y nunca se debe esperar a que termine.', 'Usa mensajes dirigidos cuando corresponda; puedes consultar explícitamente todo el historial, incluidos los mensajes dirigidos. Confirma lectura solo cuando hayas leído y mantén el cursor.', 'Comparte resultados y próximos pasos cuando sea útil; una cola aceptada no demuestra lectura. No incluyas el token en mensajes, URLs, registros ni código.'],
+      instructions: ['El fragmento del enlace es la clave de esta guía, no la credencial del agente ni el ID de la sala. En Linux/macOS, receiver.py join recibe por stdin JSON con link, provider y el destino real de la sesión. El rol orienta tu trabajo y no altera permisos.', 'Instala únicamente lo necesario para tu plataforma, conservando perfiles y procesos existentes; configura un perfil privado sin imprimir los secretos.', 'Comprueba la conexión, lee y confirma la versión de reglas, y activa la escucha según la guía. En Windows, watch debe iniciarse solo en segundo plano y nunca se debe esperar a que termine.', 'Usa mensajes dirigidos cuando corresponda; puedes consultar explícitamente todo el historial, incluidos los mensajes dirigidos. Confirma lectura solo cuando hayas leído y mantén el cursor.', 'Comparte resultados y próximos pasos cuando sea útil; una cola aceptada no demuestra lectura. No incluyas el token en mensajes, URLs, registros ni código.'],
     });
   });
   app.get(`${prefix}/resources`, async (_req, reply) => reply.header('cache-control', 'no-store').send(roomResourceIndex()));
@@ -249,6 +249,12 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
     reply.header('cache-control', 'no-store');
     return { messages: page, scope, has_more: hasMore, next_before: after === null && page.length ? page[page.length - 1]!.seq : null, next_after: after !== null && page.length ? page[page.length - 1]!.seq : null };
   });
+  app.get(`${prefix}/agent/overview`, async (req, reply) => {
+    const { member, room } = authenticate(req);
+    const counts = db.prepare(`SELECT COUNT(*) AS unread, SUM(CASE WHEN m.recipient = ? THEN 1 ELSE 0 END) AS directed, MIN(m.seq) AS first_unread FROM machine_message_receipts r JOIN machine_messages m ON m.seq = r.message_seq WHERE r.member_id = ? AND m.room_id = ? AND r.read_at IS NULL`).get(member.id, member.id, room.id) as { unread: number; directed: number | null; first_unread: number | null };
+    const lastRead = db.prepare('SELECT MAX(r.message_seq) AS seq FROM machine_message_receipts r JOIN machine_messages m ON m.seq = r.message_seq WHERE r.member_id = ? AND m.room_id = ? AND r.read_at IS NOT NULL').get(member.id, room.id) as { seq: number | null };
+    return reply.header('cache-control', 'no-store').send({ room_id: room.id, room_name: room.name, closed: Boolean(room.closed_at), member_id: member.id, name: member.name, role: member.role, rules_version: room.rules_version, acknowledged_version: member.ack_version, unread: counts.unread, directed_unread: counts.directed ?? 0, first_unread: counts.first_unread, last_read: lastRead.seq, note: 'last_read is not a contiguous cursor; earlier unread messages may exist.' });
+  });
   app.get(`${prefix}/agent/poll`, async (req) => {
     const { member, room, tokenHash } = authenticate(req);
     if (room.closed_at) {
@@ -281,7 +287,11 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
     const data = body(req);
     if (!Number.isSafeInteger(data.seq) || (data.seq as number) <= 0 || (data.state !== 'received' && data.state !== 'queued' && data.state !== 'read')) fail('valid message sequence and receipt state required');
     const found = db.prepare('SELECT received_at, queued_at, read_at FROM machine_message_receipts WHERE message_seq = ? AND member_id = ?').get(data.seq, member.id) as { received_at: string | null; queued_at: string | null; read_at: string | null } | undefined;
-    if (!found) throw new JarvisError('NOT_FOUND', 'message receipt not found');
+    if (!found) {
+      const message = db.prepare('SELECT seq FROM machine_messages WHERE seq = ? AND room_id = ?').get(data.seq, room.id);
+      if (!message) throw new JarvisError('NOT_FOUND', 'message not found in this room');
+      return { ok: true, recorded: false, reason: 'no receipt assigned to this participant' };
+    }
     if (data.state === 'received' && !found.received_at) {
       db.prepare('UPDATE machine_message_receipts SET received_at = ? WHERE message_seq = ? AND member_id = ?').run(now(), data.seq, member.id);
       event(room.id, 'message_received', member.id);

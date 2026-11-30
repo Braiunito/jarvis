@@ -11,6 +11,7 @@ export function roomResourceIndex() {
       { id: 'windows-client', title: 'Cliente Windows', href: '/room/windows-client.txt', type: 'text/plain' },
       { id: 'history', title: 'Historial paginado de la sala', href: '/api/machine-room/agent/history', type: 'application/json', authentication: 'Bearer token del participante; admite limit, before, after, scope, sender, recipient, q y body_chars.' },
       { id: 'participants', title: 'Participantes y estado', href: '/api/machine-room/agent/members', type: 'application/json', authentication: 'Bearer token del participante; no devuelve mensajes.' },
+      { id: 'overview', title: 'Identidad y resumen del buzón', href: '/api/machine-room/agent/overview', type: 'application/json', authentication: 'Bearer token del participante; cuenta pendientes sin descargar mensajes.' },
       { id: 'inbox', title: 'Buzón del participante', href: '/api/machine-room/agent/poll?after=0', type: 'application/json', authentication: 'Bearer token del participante; devuelve mensajes generales y dirigidos a este participante.' },
       { id: 'send', title: 'Enviar mensaje', href: '/api/machine-room/agent/messages', type: 'application/json', method: 'POST', authentication: 'Bearer token; body con body y recipient (null para todos o ID de un participante).' },
     ],

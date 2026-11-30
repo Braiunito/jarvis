@@ -27,7 +27,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
     def do_GET(self):
         self.calls.append((self.path, self.headers.get('Authorization')))
-        data = {'closed': False, 'memberId': 'me', 'room': {'id': 'room', 'rules': 'regla', 'rules_version': 1}, 'members': [], 'messages': []}
+        data = {'room_id': 'room', 'token': 'real-token'} if self.path.endswith('/guide') else {'closed': False, 'memberId': 'me', 'room': {'id': 'room', 'rules': 'regla', 'rules_version': 1}, 'members': [], 'messages': []}
         body = json.dumps(data).encode()
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
@@ -64,6 +64,28 @@ class ReceiverTests(unittest.TestCase):
                 checked = subprocess.run([sys.executable, str(client), 'self-test'], env=env, capture_output=True, text=True)
                 self.assertEqual(checked.returncode, 0, checked.stderr)
                 self.assertEqual(json.loads(checked.stdout)['local_socket'], 'ok')
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+    def test_join_uses_fragment_as_header_and_stores_real_token(self):
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                env = dict(os.environ, HOME=temp, PYTHONDONTWRITEBYTECODE='1')
+                member = '12345678-1234-1234-1234-123456789abc'
+                key = member + '_' + 'a' * 43
+                link = f'http://127.0.0.1:{server.server_port}/api/machine-room/resources/{member}#{key}'
+                result = subprocess.run([sys.executable, str(FILE), 'join'], input=json.dumps({'link': link, 'provider': 'codex', 'thread': 'session'}), env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn(key, result.stdout + result.stderr)
+                self.assertEqual(Handler.calls[-1], (f'/api/machine-room/resources/{member}/guide', 'Bearer ' + key))
+                config = json.loads((Path(temp) / '.local/share/jarvis-machine-room/default/config.json').read_text())
+                self.assertEqual(config['token'], 'real-token')
+                self.assertNotIn('link', config)
         finally:
             server.shutdown()
             server.server_close()

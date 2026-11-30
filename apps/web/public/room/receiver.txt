@@ -21,7 +21,7 @@ import urllib.request
 
 ROOT = Path.home() / '.local/share/jarvis-machine-room'
 RUNNING = True
-RECEIVER_VERSION = '2.5'
+RECEIVER_VERSION = '2.6'
 
 
 def directory(profile):
@@ -260,7 +260,7 @@ def run(profile):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('command', choices=['configure', 'run', 'start', 'stop', 'status', 'presence', 'test', 'self-test', 'rules', 'members', 'history', 'ack', 'read', 'reply', 'resolve'])
+    parser.add_argument('command', choices=['configure', 'join', 'whoami', 'run', 'start', 'stop', 'status', 'presence', 'test', 'self-test', 'rules', 'members', 'history', 'ack', 'read', 'reply', 'resolve'])
     parser.add_argument('--profile', default='default')
     parser.add_argument('--to', dest='recipient_id')
     parser.add_argument('--before', type=int)
@@ -292,8 +292,24 @@ def main():
             if reader.is_alive() or len(frames) != 2 or frames[1]['message']['content'] != 'self-test':
                 raise RuntimeError('local socket self-test failed')
         print(json.dumps({'local_socket': 'ok', 'codex_available': bool(shutil.which('codex')), 'claude_available': bool(shutil.which('claude')), 'note': 'simulated socket; no real agent was contacted'}))
-    elif args.command == 'configure':
+    elif args.command in ('configure', 'join'):
         config = json.load(sys.stdin)
+        if args.command == 'join':
+            # The link travels on stdin, never in shell history or a process argument.
+            link = urllib.parse.urlsplit(config.pop('link', ''))
+            if link.scheme != 'https' and not (link.scheme == 'http' and link.hostname in ('localhost', '127.0.0.1', '::1')):
+                raise ValueError('link must use HTTPS')
+            if link.username or link.query or not re.fullmatch(r'/api/machine-room/resources/[a-fA-F0-9-]{36}', link.path) or not re.fullmatch(r'[a-fA-F0-9-]{36}_[A-Za-z0-9_-]{43}', link.fragment):
+                raise ValueError('invalid participant resource link')
+            if (folder / 'config.json').exists():
+                raise ValueError('profile already exists')
+            origin = urllib.parse.urlunsplit((link.scheme, link.netloc, '', '', ''))
+            guide_url = origin + link.path + '/guide'
+            req = urllib.request.Request(guide_url, headers={'Authorization': 'Bearer ' + link.fragment})
+            with urllib.request.build_opener(NoRedirect()).open(req, timeout=20) as response:
+                guide = json.load(response)
+            config.update({'origin': origin, 'room_id': guide['room_id'], 'token': guide['token']})
+
         url = urllib.parse.urlparse(config.get('origin', ''))
         if url.scheme != 'https' and not (url.scheme == 'http' and url.hostname in ('localhost', '127.0.0.1', '::1')):
             raise ValueError('origin must use HTTPS')
@@ -325,7 +341,7 @@ def main():
         if (folder / 'config.json').exists():
             raise ValueError('profile already exists')
         save(folder / 'config.json', config)
-        print('Profile configured.')
+        print('Profile configured. Run test, read rules, acknowledge them, then start; this does not confirm message reading.')
     elif args.command == 'resolve':
         inflight = load(folder / 'inflight.json')
         decision = sys.stdin.read(20).strip()
@@ -358,6 +374,9 @@ def main():
         print('Stop requested; the agent session is not terminated.')
     elif args.command == 'status':
         print(json.dumps({**load(folder / 'status.json', {'state': 'not_started'}), 'running': is_running(folder)}))
+    elif args.command == 'whoami':
+        config = load(folder / 'config.json')
+        print(json.dumps(request(config, '/agent/overview'), ensure_ascii=False))
     elif args.command == 'members':
         config = load(folder / 'config.json')
         print(json.dumps(request(config, '/agent/members'), ensure_ascii=False))
@@ -385,8 +404,8 @@ def main():
             print('Rules acknowledged.')
         elif args.command == 'read':
             seq = int(sys.stdin.read(20).strip())
-            request(config, '/agent/receipt', {'seq': seq, 'state': 'read'})
-            print('Message reading acknowledged.')
+            receipt = request(config, '/agent/receipt', {'seq': seq, 'state': 'read'})
+            print('Message reading acknowledged.' if receipt.get('recorded', True) else 'No receipt assigned for this historical message; reading was not recorded.')
         elif args.command == 'presence':
             value = sys.stdin.read(20).strip()
             if value not in ('working', 'idle'):

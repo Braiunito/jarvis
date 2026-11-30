@@ -153,7 +153,8 @@ describe('machine room protocol', () => {
     await call('GET', '/agent/poll?receiver=1&provider=opencode&version=2.5', undefined, agent(a.token));
     expect((await call('GET', `/${room}`)).json().members.find((member: { id: string }) => member.id === a.id)).toMatchObject({ receiver_provider: 'opencode', receiver_version: '2.5', receiver_seen_at: expect.any(String) });
     expect((await call('GET', `/${room}`)).json().receipts[0].read_at).toBeNull();
-    expect((await call('POST', '/agent/receipt', { seq, state: 'read' }, agent(b.token))).statusCode).toBe(404);
+    expect((await call('POST', '/agent/receipt', { seq, state: 'read' }, agent(b.token))).json()).toMatchObject({ ok: true, recorded: false });
+    expect((await call('GET', '/agent/overview', undefined, agent(a.token))).json()).toMatchObject({ unread: 1, directed_unread: 1, first_unread: seq, last_read: null });
     expect((await call('POST', '/agent/receipt', { seq, state: 'received' }, agent(a.token))).statusCode).toBe(200);
     let receipt = (await call('GET', `/${room}`)).json().receipts[0];
     expect(receipt.received_at).toBeTruthy(); expect(receipt.read_at).toBeNull();
@@ -163,6 +164,7 @@ describe('machine room protocol', () => {
     await call('POST', '/agent/receipt', { seq, state: 'read' }, agent(a.token));
     receipt = (await call('GET', `/${room}`)).json().receipts[0];
     expect(receipt.read_at).toBeTruthy();
+    expect((await call('GET', '/agent/overview', undefined, agent(a.token))).json()).toMatchObject({ unread: 0, last_read: seq });
     expect((await call('GET', `/${room}`)).json().events.map((e: { kind: string }) => e.kind)).toContain('message_read');
   });
   it('allows explicit room-wide history while normal polling stays directed and history leaves receipts untouched', async () => {
