@@ -51,3 +51,30 @@ it('two clients exchange through the real gateway and receive the manual closure
   expect((await request(`/${room}/close`, 'POST')).status).toBe(200);
   expect(await (await request('/agent/poll', 'GET', undefined, b.token)).json()).toMatchObject({ closed: true });
 });
+
+it('opens the index with a URL fragment, grants only its owner and revokes the link', async () => {
+  const postJson = (path: string, payload?: object) => fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload ?? {}) });
+  const room = (await (await postJson('')).json() as { room: { id: string } }).room.id;
+  const member = await (await postJson(`/${room}/members`, { name: 'Cliente' })).json() as { id: string; token: string };
+  const response = await postJson(`/${room}/members/${member.id}/resource-link`);
+  const { path } = await response.json() as { path: string };
+  const root = new URL(base).origin;
+  const link = new URL(path, root);
+  const capability = link.hash.slice(1);
+  expect(capability).toBeTruthy();
+  expect(link.pathname).not.toContain(capability);
+  const generic = await (await fetch(`${base}/resources`)).json() as { resources: Array<{ id: string; href: string }> };
+  const index = await (await fetch(link)).json() as { resources: Array<{ id: string; href: string }> };
+  expect(index.resources.slice(0, -1)).toEqual(generic.resources);
+  const guideHref = index.resources.find((resource) => resource.id === 'access-guide')!.href;
+  const guide = await fetch(new URL(guideHref, root), { headers: { authorization: `Bearer ${capability}` } });
+  expect(guide.status).toBe(200);
+  expect(guide.headers.get('cache-control')).toBe('no-store');
+  const info = await guide.json() as { token: string; room_id: string };
+  expect(info.room_id).toBe(room);
+  expect((await fetch(`${base}/agent/poll`, { headers: { authorization: `Bearer ${info.token}` } })).status).toBe(200);
+  expect((await fetch(`${base}/agent/poll`, { headers: { authorization: `Bearer ${member.token}` } })).status).toBe(200);
+  await postJson(`/${room}/revoke`, { id: member.id });
+  expect((await fetch(new URL(guideHref, root), { headers: { authorization: `Bearer ${capability}` } })).status).toBe(401);
+  expect((await fetch(`${base}/agent/poll`, { headers: { authorization: `Bearer ${info.token}` } })).status).toBe(401);
+});

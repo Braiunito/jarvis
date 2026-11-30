@@ -97,6 +97,10 @@ class ReceiverTests(unittest.TestCase):
                 subprocess.run([sys.executable, str(FILE), 'reply'], input='respuesta', text=True, env=env, check=True, capture_output=True)
                 self.assertIn(('/api/machine-room/agent/ack', {'version': 1}), Handler.calls)
                 self.assertIn(('/api/machine-room/agent/messages', {'body': 'respuesta', 'recipient': None}), Handler.calls)
+                subprocess.run([sys.executable, str(FILE), 'reply', '--to', 'member-b'], input='dirigido', text=True, env=env, check=True, capture_output=True)
+                self.assertIn(('/api/machine-room/agent/messages', {'body': 'dirigido', 'recipient': 'member-b'}), Handler.calls)
+                subprocess.run([sys.executable, str(FILE), 'history', '--limit', '5', '--body-chars', '0', '--search', 'test'], env=env, check=True, capture_output=True, text=True)
+                self.assertTrue(any('/agent/history?' in call[0] and 'limit=5' in call[0] and 'body_chars=0' in call[0] and 'q=test' in call[0] for call in Handler.calls))
         finally:
             server.shutdown()
             server.server_close()
@@ -151,6 +155,13 @@ class ReceiverTests(unittest.TestCase):
             closed = False
             def log_message(self, *_args):
                 pass
+            def do_POST(self):
+                self.rfile.read(int(self.headers['Content-Length']))
+                body = b'{\"ok\":true}'
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
             def do_GET(self):
                 data = {'closed': True} if self.closed else {
                     'closed': False, 'memberId': 'me', 'room': {'id': 'room', 'rules': '', 'rules_version': 1},

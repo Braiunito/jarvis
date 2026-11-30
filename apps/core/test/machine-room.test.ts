@@ -85,6 +85,61 @@ describe('machine room protocol', () => {
     expect((await call('GET', '/agent/poll', undefined, agent(member.token))).statusCode).toBe(401);
     expect((await call('GET', `/${other}`)).statusCode).toBe(200);
   });
+  it('offers a revocable resource link for an existing participant without rotating its token', async () => {
+    const id = (await call('POST', '')).json().room.id as string;
+    const participant = (await call('POST', `/${id}/members`, { name: 'A', role: 'Revisar' })).json() as { id: string; token: string };
+    const other = (await call('POST', `/${id}/members`, { name: 'B' })).json() as { id: string; token: string };
+    const response = await call('POST', `/${id}/members/${participant.id}/resource-link`);
+    expect(response.headers['cache-control']).toBe('no-store');
+    const [path, capability] = (response.json().path as string).split('#');
+    expect(path).toBe(`/api/machine-room/resources/${participant.id}`);
+    expect(capability).toBeTruthy();
+    const access = { 'x-jarvis-identity': signed('svc:room-resource'), 'x-jarvis-room-token': capability! };
+    const anonymousIndex = { 'x-jarvis-identity': signed('svc:room-resource') };
+    const index = await call('GET', `/resource-index/member/${participant.id}`, undefined, anonymousIndex);
+    expect(index.json().resources.find((r: { id: string }) => r.id === 'access-guide').href).toBe(`/api/machine-room/resources/${participant.id}/guide`);
+    expect(index.body).not.toContain(capability);
+    const guide = await call('GET', `/resource-index/guide/${participant.id}`, undefined, access);
+    expect(guide.headers['cache-control']).toBe('no-store');
+    expect(guide.json()).toMatchObject({ room_id: id, participant: 'A', role: 'Revisar' });
+    expect(guide.json().token).not.toBe(participant.token);
+    expect((await call('GET', `/resource-index/guide/${other.id}`, undefined, access)).statusCode).toBe(401);
+    // Existing credentials do not consume the newly issued link.
+    expect((await call('GET', '/agent/poll', undefined, agent(participant.token))).statusCode).toBe(200);
+    expect((await call('GET', `/resource-index/guide/${participant.id}`, undefined, access)).statusCode).toBe(200);
+    const firstAgentToken = guide.json().token as string;
+    expect((await call('GET', '/agent/poll', undefined, agent(firstAgentToken))).statusCode).toBe(200);
+    expect((await call('GET', `/resource-index/member/${participant.id}`, undefined, anonymousIndex)).statusCode).toBe(404);
+    expect((await call('GET', `/resource-index/guide/${participant.id}`, undefined, access)).statusCode).toBe(401);
+    const list = (await call('GET', '/agent/members', undefined, agent(firstAgentToken))).json();
+    expect(list.members.map((item: { name: string }) => item.name)).toEqual(['A', 'B']);
+    expect(list).not.toHaveProperty('messages');
+    const secondPath = (await call('POST', `/${id}/members/${participant.id}/resource-link`)).json().path as string;
+    expect(secondPath).not.toBe(response.json().path);
+    const secondAccess = { ...access, 'x-jarvis-room-token': secondPath.split('#')[1]! };
+    const secondGuide = await call('GET', `/resource-index/guide/${participant.id}`, undefined, secondAccess);
+    expect(secondGuide.statusCode).toBe(200);
+    // A previously joined receiver must not consume a newly generated link.
+    expect((await call('GET', '/agent/poll', undefined, agent(firstAgentToken))).statusCode).toBe(200);
+    expect((await call('GET', `/resource-index/guide/${participant.id}`, undefined, secondAccess)).statusCode).toBe(200);
+    await call('POST', `/${id}/members/${participant.id}/resource-link`);
+    expect((await call('GET', `/resource-index/guide/${participant.id}`, undefined, secondAccess)).statusCode).toBe(401);
+    expect((await call('GET', '/agent/poll', undefined, agent(secondGuide.json().token))).statusCode).toBe(401);
+    await call('POST', `/${id}/revoke`, { id: participant.id });
+    expect((await call('GET', '/agent/poll', undefined, agent(firstAgentToken))).statusCode).toBe(401);
+  });
+
+  it('removes a participant while preserving their messages and revoking access', async () => {
+    const id = (await call('POST', '')).json().room.id as string;
+    const participant = (await call('POST', `/${id}/members`, { name: 'A' })).json() as { id: string; token: string };
+    await call('POST', '/agent/ack', { version: 1 }, agent(participant.token));
+    await call('POST', '/agent/messages', { body: 'mensaje anterior' }, agent(participant.token));
+    expect((await call('POST', `/${id}/remove-member`, { id: participant.id })).statusCode).toBe(200);
+    const detail = (await call('GET', `/${id}`)).json();
+    expect(detail.messages[0].body).toBe('mensaje anterior');
+    expect(detail.members[0].removed_at).toBeTruthy();
+    expect((await call('GET', '/agent/poll', undefined, agent(participant.token))).statusCode).toBe(401);
+  });
   it('tracks receipts per intended recipient without treating polling as reading', async () => {
     const room = (await call('POST', '')).json().room.id as string;
     const a = (await call('POST', `/${room}/members`, { name: 'A' })).json() as { id: string; token: string };
@@ -109,6 +164,40 @@ describe('machine room protocol', () => {
     receipt = (await call('GET', `/${room}`)).json().receipts[0];
     expect(receipt.read_at).toBeTruthy();
     expect((await call('GET', `/${room}`)).json().events.map((e: { kind: string }) => e.kind)).toContain('message_read');
+  });
+  it('allows explicit room-wide history while normal polling stays directed and history leaves receipts untouched', async () => {
+    const room = (await call('POST', '')).json().room.id as string;
+    const otherRoom = (await call('POST', '')).json().room.id as string;
+    const a = (await call('POST', `/${room}/members`, { name: 'A' })).json() as { id: string; token: string };
+    const b = (await call('POST', `/${room}/members`, { name: 'B' })).json() as { id: string; token: string };
+    const c = (await call('POST', `/${room}/members`, { name: 'C' })).json() as { id: string; token: string };
+    const outsider = (await call('POST', `/${otherRoom}/members`, { name: 'Other' })).json() as { token: string };
+    for (const member of [a, b, c]) await call('POST', '/agent/ack', { version: 1 }, agent(member.token));
+    await call('POST', '/agent/messages', { body: 'Mensaje dirigido a B', recipient: b.id }, agent(a.token));
+    await call('POST', '/agent/messages', { body: 'Para todos' }, agent(a.token));
+    await call('POST', `/${otherRoom}/messages`, { body: 'sala ajena' });
+    const poll = (await call('GET', '/agent/poll?after=0', undefined, agent(c.token))).json();
+    expect(poll.messages.map((m: { body: string }) => m.body)).toEqual(['Para todos']);
+    const response = await call('GET', '/agent/history?limit=1&body_chars=4', undefined, agent(c.token));
+    expect(response.headers['cache-control']).toBe('no-store');
+    const first = response.json();
+    expect(first.has_more).toBe(true);
+    expect(first.messages[0]).toMatchObject({ body: 'Para', body_truncated: true, recipient: null });
+    const second = (await call('GET', `/agent/history?limit=1&before=${first.next_before}`, undefined, agent(c.token))).json();
+    expect(second.messages[0]).toMatchObject({ body: 'Mensaje dirigido a B', recipient: b.id });
+    expect((await call('GET', `/agent/history?scope=visible&recipient=${b.id}`, undefined, agent(c.token))).json().messages).toHaveLength(0);
+    expect((await call('GET', `/agent/history?sender=${a.id}&q=dirigido&body_chars=0`, undefined, agent(c.token))).json().messages[0]).toMatchObject({ body: '', body_truncated: true });
+    const after = (await call('GET', `/agent/history?after=${second.messages[0].seq}&limit=1`, undefined, agent(c.token))).json();
+    expect(after.messages[0].body).toBe('Para todos');
+    expect(after.next_after).toBe(first.messages[0].seq);
+    expect((await call('GET', '/agent/history?before=2&after=1', undefined, agent(c.token))).statusCode).toBe(400);
+    expect((await call('GET', '/agent/history?limit=101', undefined, agent(c.token))).statusCode).toBe(400);
+    expect((await call('GET', '/agent/history', undefined, agent('wrong'))).statusCode).toBe(401);
+    expect((await call('GET', '/agent/history', undefined, agent(outsider.token))).json().messages.map((m: { body: string }) => m.body)).toEqual(['sala ajena']);
+    const detail = (await call('GET', `/${room}`)).json();
+    expect(detail.receipts.every((receipt: { read_at: string | null }) => receipt.read_at === null)).toBe(true);
+    await call('POST', `/${room}/revoke`, { id: c.id });
+    expect((await call('GET', '/agent/history', undefined, agent(c.token))).statusCode).toBe(401);
   });
   it('isolates participants, requires current rules, preserves messages, and signals closure', async () => {
     const room = (await call('POST', '')).json().room.id as string;
@@ -140,4 +229,29 @@ describe('machine room protocol', () => {
     expect((await call('GET', `/${room}`)).json().room.context).toBe('');
     expect((await call('POST', '/agent/messages', { body: 'closed' }, agent(a.token))).statusCode).toBe(400);
   });
+});
+
+it('pages older room messages without gaps or duplicated receipts', async () => {
+  const room = (await call('POST', '')).json().room.id as string;
+  const member = (await call('POST', `/${room}/members`, { name: 'Agent' })).json() as { id: string };
+  const db = services.db;
+  const insert = db.prepare('INSERT INTO machine_messages(room_id, sender, recipient, body, created_at) VALUES (?, ?, NULL, ?, ?)');
+  const receipt = db.prepare('INSERT INTO machine_message_receipts(message_seq, member_id) VALUES (?, ?)');
+  for (let i = 0; i < 450; i++) {
+    const row = insert.run(room, 'user', `mensaje ${i}`, new Date().toISOString());
+    receipt.run(row.lastInsertRowid, member.id);
+  }
+  const newest = (await call('GET', `/${room}`)).json();
+  expect(newest.messages).toHaveLength(200);
+  expect(newest.has_older).toBe(true);
+  expect(newest.receipts).toHaveLength(200);
+  const middle = (await call('GET', `/${room}?before=${newest.messages[0].seq}`)).json();
+  expect(middle.messages).toHaveLength(200);
+  expect(middle.has_older).toBe(true);
+  const oldest = (await call('GET', `/${room}?before=${middle.messages[0].seq}`)).json();
+  expect(oldest.messages).toHaveLength(50);
+  expect(oldest.has_older).toBe(false);
+  const seqs = [...oldest.messages, ...middle.messages, ...newest.messages].map((message: { seq: number }) => message.seq);
+  expect(new Set(seqs).size).toBe(450);
+  expect((await call('GET', `/${room}?before=oops`)).statusCode).toBe(400);
 });

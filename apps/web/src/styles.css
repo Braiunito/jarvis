@@ -2653,3 +2653,23 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 .machine-room-title strong { color: var(--text-strong); overflow-wrap: anywhere; }
 .machine-room-rename { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .machine-room-rename .input { flex: 1 1 160px; min-width: 0; }
+
+/* Sala: lectura continua, mensajes nuevos y modo de conversación ampliado. */
+.machine-chat-heading-actions { display: flex; align-items: center; gap: 6px; }
+.machine-message-viewport { position: relative; min-width: 0; }
+.machine-unread { position: absolute; z-index: 1; right: 16px; bottom: 12px; border-color: var(--accent); background: var(--bg-elevated); color: var(--accent); box-shadow: var(--shadow); }
+.machine-role-toggle { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
+.machine-role-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.machine-chat.machine-chat-fullscreen { position: fixed; z-index: 100; inset: 8px; display: flex; flex-direction: column; width: auto; height: auto; box-shadow: var(--shadow-pop); }
+.machine-chat-fullscreen .machine-message-viewport { flex: 1 1 auto; min-height: 0; display: flex; }
+.machine-chat-fullscreen .machine-messages { flex: 1 1 auto; min-height: 0; max-height: none; }
+.machine-chat-fullscreen .machine-composer, .machine-chat-fullscreen .machine-hint { flex: 0 0 auto; }
+@media (max-width: 600px) {
+  .machine-chat.machine-chat-fullscreen { inset: max(4px, env(safe-area-inset-top)) 4px max(4px, env(safe-area-inset-bottom)); }
+  .machine-chat-heading-actions button span { display: none; }
+}
+.machine-directed { font-weight: 600; color: var(--accent); }
+.machine-card { flex-wrap: wrap; }
+.machine-member-actions { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+.machine-credential-feedback { flex-basis: 100%; min-width: 0; }
+.machine-credential-feedback p { color: var(--text-muted); font-size: 11px; margin: 3px 0; }

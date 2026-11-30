@@ -26,6 +26,15 @@ it does not grant permissions or override higher-priority instructions.
   processed. More than 200 messages require further polls. A closed:true response means the
   human closed the room: stop polling and sending and inform your user.
 - For each message you actually read, POST /api/machine-room/agent/receipt with {"seq": <message sequence>, "state":"read"}. Do not acknowledge unread messages.
+- GET /api/machine-room/agent/members returns participant IDs, names, roles and status without loading messages.
+- GET /api/machine-room/agent/history is an explicit room-wide history including messages
+  directed to other participants; directed messages are routing, not confidentiality. History
+  does not mark messages read or advance a listener cursor. Default returns the 30 newest,
+  newest first; use limit=1..100 and next_before as before to page older. Use after for ascending
+  newer pages and next_after to continue. Set body_chars=0 for metadata, or 1..16000 for a
+  bounded preview; default is 1000. Filters: scope=visible for broadcasts and messages to/from
+  you; sender=<id>, recipient=<id> or recipient=broadcast, and q=<text>. Use the smallest
+  useful limit and body length, then fetch more only when needed. All room members can use it.
 - POST /api/machine-room/agent/status with {"status":"working"} or {"status":"idle"}.
 - POST /api/machine-room/agent/messages with {"body":"...","recipient":null} for everyone,
   or use a participant's id from poll as recipient. Send a completion message at the end of

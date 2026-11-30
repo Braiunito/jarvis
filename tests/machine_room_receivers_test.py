@@ -216,6 +216,26 @@ class ReceiverTests(unittest.TestCase):
                 self.assertEqual(json.loads(out.getvalue())['messages'][0]['seq'], 9)
                 self.assertEqual(clock[0], 15)
 
+    def test_windows_history_and_directed_send(self):
+        fake = types.ModuleType('msvcrt')
+        fake.LK_NBLCK, fake.LK_UNLCK = 1, 2
+        fake.locking = lambda *_: None
+        class Output(io.StringIO):
+            def reconfigure(self, **_kwargs): pass
+        with tempfile.TemporaryDirectory() as temp, patch.dict(sys.modules, {'msvcrt': fake}), patch.dict(os.environ, {'JARVIS_ROOM_CONFIG': str(Path(temp) / 'test.json')}):
+            (Path(temp) / 'test.json').write_text(json.dumps({'origin': 'https://example.invalid', 'room_id': 'test', 'token': 'test'}))
+            client = load_script('history_windows_client', 'apps/web/public/room/windows-client.txt')
+            calls = []
+            client.request = lambda path, data=None, timeout=20: calls.append((path, data)) or {'ok': True}
+            with patch.object(sys, 'argv', ['windows-client.py', 'history', '--limit', '5', '--scope', 'visible', '--body-chars', '0']), contextlib.redirect_stdout(Output()):
+                client.main()
+            self.assertIn('history?', calls[0][0])
+            self.assertIn('scope=visible', calls[0][0])
+            self.assertIn('body_chars=0', calls[0][0])
+            with patch.object(sys, 'argv', ['windows-client.py', 'send', '--to', 'member-a']), patch.object(sys, 'stdin', types.SimpleNamespace(buffer=io.BytesIO(b'hola'))), contextlib.redirect_stdout(Output()):
+                client.main()
+            self.assertEqual(calls[-1], ('messages', {'body': 'hola', 'recipient': 'member-a'}))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -7,6 +7,7 @@ const room = { id: 'room-a', created_at: '2026-01-01T00:00:00Z', closed_at: null
 let host: HTMLDivElement;
 let root: Root;
 let copy: ReturnType<typeof vi.fn>;
+let members: Array<{ id: string; name: string; role: string; status: string; seen_at: null; rules: string; revoked_at: null }>;
 let messages: Array<{ seq: number; sender: string; recipient: null; body: string; created_at: string; sender_status?: string | null }>;
 const json = (value: unknown): Response => new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } });
 const settle = async (): Promise<void> => { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); }); };
@@ -20,11 +21,13 @@ beforeEach(() => {
   window.localStorage.clear();
   copy = vi.fn().mockResolvedValue(undefined);
   messages = [];
+  members = [];
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: copy } });
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    if (url.endsWith('/members') && init?.method === 'POST') return json({ id: 'member-a', token: 'secret-room-a' });
-    if (url.endsWith('/room-a')) return json({ room, members: [], messages });
+    if (url.endsWith('/resource-link') && init?.method === 'POST') return json({ path: '/api/machine-room/resources/member-a#secret-link' });
+    if (url.endsWith('/members') && init?.method === 'POST') { const data = JSON.parse(String(init.body)) as { name: string; role: string }; members.push({ id: 'member-a', name: data.name, role: data.role, status: 'idle', seen_at: null, rules: '', revoked_at: null }); return json({ id: 'member-a', token: 'secret-room-a' }); }
+    if (url.endsWith('/room-a')) return json({ room, members, messages });
     return json({ rooms: [room] });
   }));
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
@@ -49,50 +52,30 @@ async function createAccess(role = ''): Promise<void> {
   await settle();
 }
 
-it('copies the public skill URL and lets the user copy it manually if needed', async () => {
+it('opens the public resource index from the installer link', async () => {
   await act(async () => { root.render(<MachineRoomScreen />); });
   await settle();
-  await act(async () => { button('Copiar instalador skill').click(); });
-  expect(copy).toHaveBeenCalledWith(`${window.location.origin}/room/install.txt`);
-  expect(host.textContent).toContain('Enlace del instalador copiado');
-  copy.mockRejectedValue(new Error('denied'));
-  await act(async () => { button('Copiar instalador skill').click(); });
-  expect((host.querySelector('input[readonly]') as HTMLInputElement).value).toBe(`${window.location.origin}/room/install.txt`);
+  const link = host.querySelector<HTMLAnchorElement>('a.machine-skill-button');
+  expect(link?.textContent).toBe('Instalador skill');
+  expect(link?.getAttribute('href')).toBe('/api/machine-room/resources');
 });
 
-it('copies a room-specific installation prompt and provides numbered instructions', async () => {
+it('creates a participant and copies the participant resource link without exposing the old token', async () => {
   await createAccess('Validar planos y coordinar pruebas');
-  expect(host.querySelectorAll('ol li')).toHaveLength(5);
-  await act(async () => { button('Copiar prompt para instalar').click(); });
-  expect(copy).toHaveBeenCalledOnce();
-  const prompt = copy.mock.calls[0]?.[0] as string;
-  expect(prompt).toContain('room-a');
-  expect(prompt).toContain('secret-room-a');
-  expect(prompt).toContain('Validar planos y coordinar pruebas');
-  expect(prompt).toContain('no modifica permisos');
   const createCall = vi.mocked(fetch).mock.calls.find(([url, init]) => String(url).endsWith('/members') && init?.method === 'POST');
   expect(JSON.parse(String(createCall?.[1]?.body))).toMatchObject({ name: 'Máquina A', role: 'Validar planos y coordinar pruebas' });
-  expect(prompt).toContain('/room/install.txt');
-  expect(prompt).toContain(`Si no tienes la skill instalada aún, usa esta URL: ${window.location.origin}/room/skill.txt`);
-  expect(prompt).toContain('confirma la versión exacta');
-  expect(prompt).toContain('run_in_background: true');
-  expect(prompt).toContain('no esperes a que termine');
-  expect(prompt).toContain('un recibo de lectura no sustituye ese aviso');
-  expect(prompt).toContain('no evites el ida y vuelta necesario');
-  expect(prompt).toContain('/room/install-windows.txt');
-  expect(prompt).toContain('No respondas a tus propios mensajes');
-  expect(host.textContent).not.toContain('Escucha de agentes');
-  expect(button('Copiar instalador skill')).toBeTruthy();
-  expect(host.textContent).toContain('Prompt copiado');
+  await act(async () => { button('Copiar credenciales').click(); });
+  expect(copy).toHaveBeenCalledWith(`${window.location.origin}/api/machine-room/resources/member-a#secret-link`);
+  expect(host.textContent).toContain('Enlace secreto copiado');
+  expect(host.textContent).not.toContain('secret-room-a');
+  expect(host.textContent).not.toContain('Copiar prompt para instalar');
 });
 
-it('offers the prompt for manual copying if the clipboard fails', async () => {
+it('offers the private link for manual copying if clipboard access fails', async () => {
   copy.mockRejectedValue(new Error('denied'));
   await createAccess();
-  await act(async () => { button('Copiar prompt para instalar').click(); });
-  expect(host.textContent).toContain('No se pudo copiar automáticamente');
-  expect((host.querySelector('textarea[aria-label="Prompt de instalación con credencial privada"]') as HTMLTextAreaElement).value).toContain('secret-room-a');
-  expect((host.querySelector('textarea[aria-label="Prompt de instalación con credencial privada"]') as HTMLTextAreaElement).value).not.toContain('Rol de trabajo asignado');
+  await act(async () => { button('Copiar credenciales').click(); });
+  expect((host.querySelector('input[aria-label="Enlace privado de Máquina A"]') as HTMLInputElement).value).toContain('#secret-link');
 });
 
 it('shows each participant work role in the room', async () => {
@@ -317,4 +300,23 @@ it('removes a closed room only after confirmation', async () => {
   await settle();
   expect(request).toHaveBeenCalledWith('/api/machine-room/room-a', expect.objectContaining({ method: 'DELETE' }));
   expect(host.textContent).not.toContain('Cerrada');
+});
+
+it('removes a participant after confirmation while keeping previous messages visible', async () => {
+  let removed = false;
+  messages = [{ seq: 1, sender: 'm1', recipient: null, body: 'Mensaje anterior', created_at: '2026-01-01T00:00:00Z' }];
+  vi.stubGlobal('confirm', vi.fn(() => true));
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith('/remove-member') && init?.method === 'POST') { removed = true; return json({ ok: true }); }
+    if (url.endsWith('/room-a')) return json({ room, members: [{ id: 'm1', name: 'Ana', role: '', status: 'idle', seen_at: null, rules: '', revoked_at: removed ? 'now' : null, removed_at: removed ? 'now' : null }], messages });
+    return json({ rooms: [room] });
+  }));
+  window.history.replaceState({}, '', '/machine-room/room-a');
+  await act(async () => { root.render(<MachineRoomScreen />); });
+  await settle();
+  await act(async () => { button('Eliminar de la sala').click(); });
+  await settle();
+  expect(host.querySelector('.machine-card')).toBeNull();
+  expect(host.textContent).toContain('Mensaje anterior');
 });

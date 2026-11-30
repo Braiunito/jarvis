@@ -97,8 +97,15 @@ export function buildGateway(options: { logger?: boolean } = {}): FastifyInstanc
      * equivocada «funcionaría» en casa y fallaría en cuanto el script saliera de ella.
      */
     const token = bearerToken(req.headers.authorization);
+    // Only the public member id enters the URL. The fragment key reaches the guide as a bearer header.
+    const resourceLink = /^\/api\/machine-room\/resources\/([a-f0-9-]{36})(\/guide)?$/i.exec(pathname);
+    if (req.method === 'GET' && resourceLink?.[1] && (!resourceLink[2] || token !== null)) {
+      req.url = pathname; // discard arbitrary query parameters before forwarding
+      proxyToCore(req, res, { path: `/api/machine-room/resource-index/${resourceLink[2] ? 'guide' : 'member'}/${resourceLink[1]}`, user: { userId: 'svc:room-resource', username: 'room-resource' }, requestId, clientIp: ip, ...(resourceLink[2] && token ? { roomToken: token } : {}) });
+      return;
+    }
     // La skill sólo contiene instrucciones genéricas y debe poder descargarse desde otra máquina.
-    if (req.method === 'GET' && pathname === '/api/machine-room/skill') {
+    if (req.method === 'GET' && (pathname === '/api/machine-room/skill' || pathname === '/api/machine-room/resources')) {
       proxyToCore(req, res, { path: pathname, user: { userId: 'svc:room-skill', username: 'room-skill' }, requestId, clientIp: ip });
       return;
     }

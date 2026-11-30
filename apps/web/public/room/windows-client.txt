@@ -3,6 +3,7 @@
 listen reports "received". done reports "read" for exactly the listed messages, so
 list only messages you actually read. The cursor never passes an unread message or
 a receipt that still has to be retried."""
+import argparse
 import contextlib
 import json
 import msvcrt
@@ -233,13 +234,36 @@ def main():
     command = sys.argv[1]
     if command == 'poll':
         show(poll())
+    elif command == 'members':
+        show(request('members'))
+    elif command == 'history':
+        parser = argparse.ArgumentParser(prog='windows-client.py history')
+        parser.add_argument('--before', type=int)
+        parser.add_argument('--after', type=int)
+        parser.add_argument('--limit', type=int, default=30)
+        parser.add_argument('--body-chars', type=int, default=1000)
+        parser.add_argument('--scope', choices=['all', 'visible'], default='all')
+        parser.add_argument('--sender')
+        parser.add_argument('--recipient')
+        parser.add_argument('--search')
+        args = parser.parse_args(sys.argv[2:])
+        query = {'limit': args.limit, 'body_chars': args.body_chars, 'scope': args.scope}
+        for name, value in (('before', args.before), ('after', args.after), ('sender', args.sender), ('recipient', args.recipient), ('q', args.search)):
+            if value is not None:
+                query[name] = value
+        show(request('history?' + urllib.parse.urlencode(query)))
     elif command == 'ack':
         show(request('ack', {'version': int(sys.argv[2])}))
     elif command == 'status':
         show(request('status', {'status': sys.argv[2]}))
     elif command == 'send':
+        parser = argparse.ArgumentParser(prog='windows-client.py send')
+        parser.add_argument('--to', dest='recipient_id')
+        args = parser.parse_args(sys.argv[2:])
         body = sys.stdin.buffer.read().decode('utf-8').strip()
-        show(request('messages', {'body': body, 'recipient': None}))
+        if not body or len(body) > 16000:
+            raise SystemExit('invalid message length')
+        show(request('messages', {'body': body, 'recipient': args.recipient_id or None}))
     elif command == 'done' and len(sys.argv) > 2:
         done([int(value) for value in sys.argv[2:]])
     elif command == 'listen':

@@ -796,4 +796,17 @@ export const MIGRATIONS: Migration[] = [
     name: 'machine_message_sender_status',
     sql: `ALTER TABLE machine_messages ADD COLUMN sender_status TEXT;`,
   },
+  {
+    version: 28,
+    name: 'machine_member_removal',
+    sql: `ALTER TABLE machine_members ADD COLUMN removed_at TEXT;`,
+  },
+  {
+    version: 29,
+    name: 'machine_member_resource_links',
+    sql: `
+      CREATE TABLE machine_member_tokens (token_hash TEXT PRIMARY KEY, member_id TEXT NOT NULL REFERENCES machine_members(id) ON DELETE CASCADE, created_at TEXT NOT NULL, joined_at TEXT);
+      CREATE TABLE machine_resource_links (member_id TEXT PRIMARY KEY REFERENCES machine_members(id) ON DELETE CASCADE, capability_hash TEXT NOT NULL, token_hash TEXT NOT NULL REFERENCES machine_member_tokens(token_hash) ON DELETE CASCADE, created_at TEXT NOT NULL);
+    `,
+  },
 ];
