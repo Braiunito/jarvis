@@ -68,26 +68,32 @@ test('dos salas, tres agentes y dos navegadores: todo en vivo, nada filtrado, un
   // 1 · Lo que llega con el chat en silencio: rol, reglas y contexto, sin un solo mensaje del operador.
   const alertsBefore = ((await (await operator.get('/api/alerts')).json()) as { alerts: unknown[] }).alerts.length;
   await section(page, 'Participantes');
+  await page.getByRole('button', { name: 'Detalles de Agente B' }).click();
   await page.locator('.machine-card', { hasText: 'Agente B' }).getByRole('button', { name: 'Editar rol' }).click();
   await page.getByLabel('Nombre del rol').fill('Revisor');
   await page.getByLabel('Responsabilidad').fill('Revisar cada cambio antes de integrarlo');
   await page.getByRole('button', { name: 'Guardar rol' }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: 'Cerrar', exact: true }).click();
   await section(other, 'Participantes');
+  await other.getByRole('button', { name: 'Detalles de Agente B' }).click();
   await expect(other.locator('.machine-card', { hasText: 'Agente B' })).toContainText('Rol rev. 1: … pendiente de confirmar', { timeout: 3000 });
   // El afectado lo recibe sin que nadie le escriba, y los otros agentes también.
   for (const agent of [a, b, c]) expect((await poll(agent)).messages.some((m) => m.body.includes('[Rol · revisión 1]'))).toBe(true);
   expect((await b.api.post('/api/machine-room/agent/ack', { data: { role_version: 1 } })).ok()).toBe(true);
   await expect(other.locator('.machine-card', { hasText: 'Agente B' })).toContainText('✓ confirmada por el agente', { timeout: 3000 });
   expect(((await (await operator.get('/api/alerts')).json()) as { alerts: unknown[] }).alerts.length).toBe(alertsBefore); // cero avisos al teléfono
+  await other.locator('dialog[open]').getByRole('button', { name: 'Cerrar', exact: true }).click();
 
   // 2 · Tres IA acuerdan una modificación y se ve en las dos pantallas, sin permiso humano.
   const state = await (await a.api.get('/api/machine-room/agent/state')).json() as { context: { version: number } };
   const made = await (await a.api.post('/api/machine-room/agent/proposals', { data: { doc: 'context', base_version: state.context.version, content: 'Objetivo: cerrar la migración', reason: 'Fijar objetivo' } })).json() as { proposal: { id: string; content_hash: string } };
   for (const agent of [b, c]) expect((await agent.api.post(`/api/machine-room/agent/proposals/${made.proposal.id}/vote`, { data: { vote: 'approve', content_hash: made.proposal.content_hash } })).ok()).toBe(true);
-  await section(page, 'Documentos');
-  await expect(page.getByLabel('Contexto temporal')).toHaveValue('Objetivo: cerrar la migración', { timeout: 3000 });
-  await section(other, 'Documentos');
-  await expect(other.getByLabel('Contexto temporal')).toHaveValue('Objetivo: cerrar la migración', { timeout: 3000 });
+  await page.locator('[data-section="context"]').click();
+  await expect(page.getByRole('textbox', { name: 'Contexto temporal' })).toHaveValue('Objetivo: cerrar la migración', { timeout: 3000 });
+  await other.locator('[data-section="context"]').click();
+  await expect(other.getByRole('textbox', { name: 'Contexto temporal' })).toHaveValue('Objetivo: cerrar la migración', { timeout: 3000 });
+
+  for (const screen of [page, other]) await screen.locator('dialog[open]').getByRole('button', { name: 'Cerrar', exact: true }).click();
 
   // 3 · Lo dirigido no se filtra, y la respuesta conserva el destino.
   const directed = await (await a.api.post('/api/machine-room/agent/messages', { data: { body: 'secreto de A para B', recipient: b.id } })).json() as { seq: number };
@@ -200,7 +206,7 @@ test('accesibilidad de la sala: sin infracciones graves y operable con teclado y
   if ((page.viewportSize()?.width ?? 1440) <= 900) await page.getByRole('button', { name: /Enviar/ }).click(); else await page.getByLabel('Mensaje').press('Enter');
   await expect(page.locator('.machine-messages')).toContainText('borrador que no debe perderse');
   if ((page.viewportSize()?.width ?? 1440) <= 900) {
-    for (const control of await page.locator('.machine-tabs button, .machine-composer button, .machine-composer select').all()) {
+    for (const control of await page.locator('.machine-tabs button, .machine-shared button, .machine-composer button, .machine-composer select').all()) {
       const box = await control.boundingBox();
       if (box) expect(Math.min(box.width, box.height), 'objetivo táctil').toBeGreaterThanOrEqual(24);
     }

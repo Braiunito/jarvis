@@ -5,7 +5,7 @@ import { MachineRoomScreen } from '../src/screens/machine-room.jsx';
 
 afterEach(() => { vi.unstubAllGlobals(); window.history.replaceState({}, '', '/'); });
 
-it('expands the chat and long participant roles without losing the conversation', async () => {
+it('expands the chat and participant details without losing the conversation', async () => {
   const room = { id: 'room-a', created_at: '2026-01-01T00:00:00Z', closed_at: null, rules: '', rules_version: 1, context: '', context_version: 0 };
   const role = 'R'.repeat(210);
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => new Response(JSON.stringify(String(input).endsWith('/room-a') ? { room, members: [{ id: 'a', name: 'Ana', role, status: 'idle', seen_at: null, rules: '', revoked_at: null }], messages: [] } : { rooms: [room] }), { status: 200 })));
@@ -14,10 +14,11 @@ it('expands the chat and long participant roles without losing the conversation'
   try {
     await act(async () => { root.render(<MachineRoomScreen />); });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-    expect(host.querySelector('.machine-member-role')?.textContent).not.toContain(role);
-    const more = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Ver más')!;
-    await act(async () => { more.click(); });
-    expect(host.querySelector('.machine-member-role')?.textContent).toContain(role);
+    const dialog = host.querySelector<HTMLDialogElement>('.machine-card dialog')!;
+    expect(dialog.open).toBe(false);
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Detalles de Ana"]')!.click(); });
+    expect(dialog.open).toBe(true);
+    expect(dialog.querySelector('.machine-member-fullrole')?.textContent).toContain(role);
     const fullscreen = host.querySelector<HTMLButtonElement>('button[aria-label="Abrir chat en pantalla completa"]')!;
     await act(async () => { fullscreen.click(); });
     expect(host.querySelector('.machine-chat-fullscreen')).toBeTruthy();

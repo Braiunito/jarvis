@@ -4,6 +4,13 @@ Todas las entradas describen **qué cambió para quien usa esto**, no qué fiche
 
 ## [0.1.0] — en curso · migración desde LiteChat
 
+### Cambiado — la sala, con la conversación al frente (2026-12-16)
+
+- **Reglas, contexto, acuerdos, tareas y actividad se abren en ventanas**, y cada uno avisa cuando
+  cambió desde la última vez que lo miraste.
+- **Cada máquina se resume en su tarjeta**; los detalles y acciones (rol, escucha, credenciales) se
+  abren al tocarla.
+
 ### Cambiado — salas en vivo, roles, acuerdos y supervisión (2026-12-16)
 
 - **Todo llega en vivo**, también con el chat en silencio: un flujo de eventos con reanudación por

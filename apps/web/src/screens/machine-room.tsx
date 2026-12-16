@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from 'react';
-import { Check, CheckCheck } from 'lucide-react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react';
+import { Bell, Check, CheckCheck, Info } from 'lucide-react';
 import { ApiError, UnauthenticatedError, api, get, post, put } from '../api/client.js';
 import { useRoute } from '../router.js';
 import { isSubmitKey } from '../ui/submit-key.js';
@@ -12,6 +12,8 @@ import { GroupHeader, roomBadges, roomName, useRoomList } from '../ui/room/room-
 import { DocHistory, SharedDoc } from '../ui/room/shared-doc.js';
 import { Agreements, Tasks } from '../ui/room/agreements.js';
 import { ParticipantDetails, deliveryOf } from '../ui/room/participant-details.js';
+import { InfoButton, Modal } from '../ui/room/modal.js';
+import { useSeenSections, type Section } from '../ui/room/use-seen.js';
 
 function mergeRoomDetail(previous: Detail | null, incoming: Detail): Detail {
   if (!previous || previous.room.id !== incoming.room.id) return incoming;
@@ -80,12 +82,6 @@ function RoomTitle({ room, onRename }: { room: Room; onRename: (id: string, name
   return <div className="machine-room-title"><strong>{roomName(room)}</strong><button className="btn small ghost" type="button" aria-label={`Renombrar ${roomName(room)}`} onClick={() => { setValue(room.name ?? ''); setEditing(true); }}><Glyph icon={ACTION_ICON.rename} /> Renombrar</button></div>;
 }
 
-function MemberRole({ role }: { role: string }): JSX.Element {
-  const [expanded, setExpanded] = useState(false);
-  const long = role.length > 200;
-  return <p className="machine-member-role"><strong>Rol:</strong> {expanded || !long ? role : `${role.slice(0, 200)}…`}{long && <> <button className="machine-role-toggle" type="button" onClick={() => setExpanded((value) => !value)}>{expanded ? 'Contraer' : 'Ver más'}</button></>}</p>;
-}
-
 /** El texto de un mensaje con las menciones por identidad (`@Nombre`, o `@Nombre#abcd` si hay dos iguales) resaltadas. */
 function MessageBody({ text, members }: { text: string; members: Member[] }): JSX.Element {
   const active = members.filter((m) => !m.removed_at);
@@ -94,10 +90,6 @@ function MessageBody({ text, members }: { text: string; members: Member[] }): JS
   const escaped = names.map((n) => n.token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).sort((a, b) => b.length - a.length);
   const parts = text.split(new RegExp(`(${escaped.join('|')})(?![\\w#])`, 'g'));
   return <p>{parts.map((part, index) => { const hit = names.find((n) => n.token === part); return hit ? <mark key={index} className="machine-mention" data-member-id={hit.id} title="Mención por identidad">{part}</mark> : <Fragment key={index}>{part}</Fragment>; })}</p>;
-}
-
-function Panel({ id, title, hint, count, defaultOpen = false, children }: { id: string; title: string; hint?: string; count?: ReactNode; defaultOpen?: boolean; children: ReactNode }): JSX.Element {
-  return <details className="machine-panel machine-fold" data-panel={id} open={defaultOpen || undefined}><summary>{title}{count !== undefined && <span>{count}</span>}</summary>{hint && <p>{hint}</p>}{children}</details>;
 }
 
 const LIVE_TEXT: Record<string, string> = { live: 'En vivo', connecting: 'Reconectando…', polling: `Sin flujo en vivo · se consulta cada ${FAST_MS / 1000} s` };
@@ -133,7 +125,9 @@ export function MachineRoomScreen(): JSX.Element {
   const [loadingOlder, setLoadingOlder] = useState(false);
   const anchor = useRef<number | null>(null);
   const [highlight, setHighlight] = useState<number | null>(null);
-  const [panel, setPanel] = useState<'chat' | 'people' | 'docs' | 'agreements'>('chat');
+  const [panel, setPanel] = useState<'chat' | 'people'>('chat');
+  const [shared, setShared] = useState<Section | 'activity' | null>(null);
+  const [memberInfo, setMemberInfo] = useState<string | null>(null);
   const [sideHidden, setSideHidden] = useState(false);
   const [error, setError] = useState('');
   const [syncError, setSyncError] = useState('');
@@ -182,7 +176,7 @@ export function MachineRoomScreen(): JSX.Element {
   useEffect(() => {
     setFullScreen(false);
     selectedRef.current = selected;
-    setDetail(null); setHistoryReady(false); setCredentialCopy(null); setRole(''); setReplyTo(null); setWiden(false); setImportant(false); setReason(''); setOnlyImportant(false); setOlderAvailable(false); setPanel('chat');
+    setDetail(null); setHistoryReady(false); setCredentialCopy(null); setRole(''); setReplyTo(null); setWiden(false); setImportant(false); setReason(''); setOnlyImportant(false); setOlderAvailable(false); setPanel('chat'); setShared(null); setMemberInfo(null);
     setMessage(''); setRecipient(''); setError(''); setSyncError(''); syncFailures.current = 0; latestLoadedSeq.current = 0; refreshInFlight.current = false; ready.current = false;
     operation.current = newOperation();
     if (!selected) return undefined;
@@ -308,7 +302,7 @@ export function MachineRoomScreen(): JSX.Element {
     setError(''); const roomId = selected;
     void post<{ path: string }>(`/api/machine-room/${encodeURIComponent(roomId)}/members/${encodeURIComponent(member.id)}/rotate`).then((result) => {
       if (selectedRef.current !== roomId) return;
-      setCredentialCopy({ memberId: member.id, url: `${window.location.origin}${result.path}`, manual: true }); load(roomId);
+      setCredentialCopy({ memberId: member.id, url: `${window.location.origin}${result.path}`, manual: true }); setMemberInfo(member.id); load(roomId);
     }).catch((e: unknown) => setError(roomError('No se pudo rotar la credencial', e)));
   };
   const saveRole = async (memberId: string, data: { name: string; responsibility: string; limits: string; handoff: boolean }): Promise<void> => {
@@ -360,6 +354,15 @@ export function MachineRoomScreen(): JSX.Element {
   const members = detail?.members ?? [];
   const activeMembers = members.filter((member) => !member.removed_at);
   const closed = Boolean(detail?.room.closed_at);
+  const unseen = useSeenSections(detail?.room.id === selected ? detail : null, shared);
+  const openProposals = (detail?.proposals ?? []).filter((p) => p.status === 'open' || p.status === 'in_review').length;
+  const openTasks = (detail?.tasks ?? []).filter((t) => t.status !== 'accepted' && t.status !== 'cancelled').length;
+  const sharedButton = (id: Section | 'activity', text: string, meta?: string): JSX.Element => {
+    const changed = id !== 'activity' && unseen[id];
+    return <button type="button" className={`btn small machine-shared-button ${changed ? 'changed' : ''}`} data-section={id} aria-haspopup="dialog" title={changed ? 'Hay cambios sin ver' : undefined} onClick={() => setShared(id)}>
+      {text}{meta ? <span className="machine-shared-meta">{meta}</span> : null}{changed ? <span className="machine-notify"><Bell size={12} aria-hidden="true" /><span className="visually-hidden">con cambios sin ver</span></span> : null}
+    </button>;
+  };
   const liveText = syncError ? 'Desactualizado' : LIVE_TEXT[live] ?? '';
 
   return <div className="page machine-room" data-live={live}>
@@ -394,11 +397,39 @@ export function MachineRoomScreen(): JSX.Element {
         <span className={`machine-live machine-live-${syncError ? 'stale' : live}`} role="status" aria-live="polite" title={`Última actualización: ${new Date(lastRefresh).toLocaleTimeString()}`}><span aria-hidden="true">●</span> {liveText}</span>
         {closed ? <button type="button" className="btn small ghost machine-close" onClick={() => deleteRoom(detail.room)}>Eliminar sala</button> : <button type="button" className="btn small ghost machine-close" onClick={() => closeRoom(detail.room)}>Cerrar sala</button>}
       </div>
-      <nav className="machine-tabs" aria-label="Secciones de la sala">{([['chat', 'Conversación'], ['people', 'Participantes'], ['docs', 'Documentos'], ['agreements', 'Acuerdos y tareas']] as const).map(([id, text]) => <button key={id} type="button" className="btn small ghost" aria-pressed={panel === id} onClick={() => setPanel(id)}>{text}</button>)}
-        <button type="button" className="btn small ghost machine-side-toggle" aria-pressed={!sideHidden} onClick={() => setSideHidden((value) => !value)}>{sideHidden ? 'Mostrar panel' : 'Ocultar panel'}</button></nav>
+      <div className="machine-shared" role="group" aria-label="Documentos y acuerdos de la sala">
+        {sharedButton('rules', 'Reglas generales', `v${detail.room.rules_version}`)}
+        {sharedButton('context', 'Contexto temporal', `v${detail.room.context_version}`)}
+        {sharedButton('agreements', 'Acuerdos', openProposals ? `${openProposals} ${openProposals === 1 ? 'abierto' : 'abiertos'}` : undefined)}
+        {sharedButton('tasks', 'Tareas', openTasks ? `${openTasks} ${openTasks === 1 ? 'abierta' : 'abiertas'}` : undefined)}
+        {sharedButton('activity', 'Actividad')}
+      </div>
+      <Modal data-panel="rules" title={`Reglas generales · v${detail.room.rules_version}`} open={shared === 'rules'} onClose={() => setShared(null)} error={error}>
+        <p className="machine-muted">Las máquinas deben confirmarlas al cambiar. Los agentes las modifican por acuerdo; tú, con control de versión.</p>
+        <RulesEditor key={detail.room.id} room={detail.room} onSaved={() => { load(selected); loadRooms(); }} />
+        <DocHistory roomId={detail.room.id} doc="rules" currentVersion={detail.room.rules_doc_version ?? 1} disabled={closed} onReverted={() => { load(selected); }} />
+      </Modal>
+      <Modal data-panel="context" title={`Contexto temporal · v${detail.room.context_version}`} open={shared === 'context'} onClose={() => setShared(null)} error={error}>
+        <p className="machine-muted">Estado vigente: decisiones y quién sigue. Las sesiones nuevas lo leen antes que el historial. Se elimina, con todo lo derivado, al cerrar la sala.</p>
+        <SharedDoc key={detail.room.id} roomId={detail.room.id} doc="context" label="Contexto temporal" hint="" serverText={detail.room.context} serverVersion={detail.room.context_version} disabled={closed} maxLength={32000}
+          onSave={async (text, base) => { try { await put(`/api/machine-room/${selected}/context`, { context: text, version: base }); load(selected); } catch (e) { throw new Error(roomError('No se pudo completar la acción', e)); } }} />
+        <DocHistory roomId={detail.room.id} doc="context" currentVersion={detail.room.context_version} disabled={closed} onReverted={() => { load(selected); }} />
+      </Modal>
+      <Modal data-panel="agreements" title="Acuerdos" open={shared === 'agreements'} onClose={() => setShared(null)} error={error}>
+        <Agreements roomId={detail.room.id} proposals={detail.proposals ?? []} members={members} closed={closed} onChange={() => load(selected)} onError={setError} />
+      </Modal>
+      <Modal data-panel="tasks" title="Tareas" open={shared === 'tasks'} onClose={() => setShared(null)} error={error}>
+        <Tasks roomId={detail.room.id} tasks={detail.tasks ?? []} members={members} closed={closed} onChange={() => load(selected)} onError={setError} />
+      </Modal>
+      <Modal data-panel="activity" title="Actividad reciente" open={shared === 'activity'} onClose={() => setShared(null)}>
+        <p className="machine-muted">Últimos eventos de la sala, sin contenido de mensajes.</p>{(detail.events ?? []).length ? <ol className="machine-events">{detail.events!.map((entry, index) => <li key={index}>{eventLabel[entry.kind] ?? 'Evento'}{entry.member_id ? ` · ${label(entry.member_id)}` : ''} <time>{new Date(entry.created_at).toLocaleString()}</time></li>)}</ol> : <p>Sin actividad registrada.</p>}
+      </Modal>
+      <nav className="machine-tabs" aria-label="Secciones de la sala">{([['chat', 'Conversación'], ['people', 'Participantes']] as const).map(([id, text]) => <button key={id} type="button" className="btn small ghost" aria-pressed={panel === id} onClick={() => setPanel(id)}>{text}</button>)}</nav>
       <div className={`machine-layout ${sideHidden ? 'machine-side-hidden' : ''}`} data-active-panel={panel}>
         <section className={`machine-chat ${fullScreen ? 'machine-chat-fullscreen' : ''}`} aria-label="Conversación de la sala">
           <div className="machine-section-head"><div><h3>Conversación</h3><p>{historyReady ? 'Mensajes entre tú y las máquinas' : 'Buscando mensajes no leídos…'}</p></div><div className="machine-chat-heading-actions"><span className="machine-counter">{detail.messages.length}</span>
+            <InfoButton label="Quién ve qué"><p>Los mensajes dirigidos los ven solo sus participantes y tú (visibilidad administrativa).</p><p>Marcar «Importante» avisa a los agentes; los avisos al teléfono los generan solo las máquinas.</p><p>Avatares por <a href="https://robohash.org/" target="_blank" rel="noreferrer">RoboHash</a>.</p></InfoButton>
+            <button className="btn small ghost machine-side-toggle" type="button" aria-pressed={!sideHidden} onClick={() => setSideHidden((value) => !value)}>{sideHidden ? 'Mostrar panel' : 'Ocultar panel'}</button>
             <button className="btn small ghost" type="button" aria-pressed={onlyImportant} onClick={() => setOnlyImportant((value) => !value)}>{onlyImportant ? 'Todos los mensajes' : 'Solo importantes'}</button>
             <button className="btn small ghost" type="button" aria-label={fullScreen ? 'Salir de pantalla completa' : 'Abrir chat en pantalla completa'} aria-pressed={fullScreen} onClick={() => setFullScreen((value) => !value)}><Glyph icon={fullScreen ? ACTION_ICON.exitFullscreen : ACTION_ICON.fullscreen} /><span>{fullScreen ? 'Salir' : 'Pantalla completa'}</span></button></div></div>
           <div className="machine-message-viewport"><div className="machine-messages" ref={messagesRef} onScroll={onScroll} aria-live="polite">
@@ -440,34 +471,29 @@ export function MachineRoomScreen(): JSX.Element {
               {activeMembers.length > 0 && <label>Mencionar <select className="select" aria-label="Mencionar" value="" onChange={(event) => { const picked = members.find((m) => m.id === event.target.value); if (picked) mention(picked); }}><option value="">@…</option>{activeMembers.filter((m) => !m.revoked_at).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>}
               <button className="btn primary" disabled={!message.trim()}><Glyph icon={ACTION_ICON.send} /> Enviar</button></div>
           </form>}
-          <p className="machine-hint">Los mensajes dirigidos los ven solo sus participantes y tú (visibilidad administrativa). Marcar «Importante» avisa a los agentes; los avisos al teléfono los generan solo las máquinas. Avatares por <a href="https://robohash.org/" target="_blank" rel="noreferrer">RoboHash</a>.</p>
         </section>
         <aside className="machine-side" aria-label="Detalles de la sala">
-          <section className="machine-panel" data-panel="people"><div className="machine-section-head"><div><h3>Máquinas</h3><p>Participantes de esta sala</p></div><Glyph icon={STATUS_ICON.host} size={16} /></div>
+          <section className="machine-panel" data-panel="people"><div className="machine-section-head"><div><h3>Máquinas</h3><p>Participantes de esta sala</p></div><InfoButton label="Cómo conectar máquinas"><ol><li>Abre o crea una sala y escribe las reglas generales que deben leer las máquinas.</li><li>En «Máquinas», crea un acceso con un nombre que identifique la máquina y la sesión. Repite los pasos siguientes para cada participante.</li><li>En la tarjeta del participante, pulsa «Copiar credenciales» y pega el enlace completo en su sesión. El índice del enlace trae los comandos exactos de cada sistema; la guía de acceso requiere la clave del fragmento. Compártelo solo con esa sesión.</li><li>El agente instalará el cliente, se dará de alta con <code>join</code>, leerá las reglas y activará la escucha. Linux y macOS pueden registrar un supervisor que reinicia el receptor si se cae. Comprueba aquí el último latido, el modo de escucha y el mensaje; si algo falla, «Diagnosticar» indica el paso.</li><li>Usa el chat para hablar con una máquina o con todas; el contexto temporal se borra al cerrar la sala.</li></ol><p>Cada enlace es secreto y se desactiva cuando el participante se conecta, o a los 7 días sin usarse. «Rotar credenciales» invalida las anteriores sin perder identidad ni historial. Al revocar o eliminar el participante, dejan de funcionar sus credenciales y se cortan sus conexiones.</p><p>El rol orienta el trabajo; no cambia permisos. Se puede editar después sin recrear el acceso.</p></InfoButton></div>
             <div className="machine-members">{activeMembers.length === 0 ? <p className="machine-muted">Todavía no hay máquinas.</p> : activeMembers.map((member) => {
-              return <article key={member.id} className="machine-card"><span className="machine-avatar"><Glyph icon={STATUS_ICON.host} size={16} /></span><div className="machine-member-info"><strong>{member.name}</strong>{member.role ? <MemberRole role={member.role} /> : null}<span className={`machine-presence ${recent(member) ? 'online' : ''}`}><span className={`machine-dot ${recent(member) ? 'online' : ''}`} aria-hidden="true" /> {presence(member)}</span><small>{receiverInfo(member)}</small><small>Último contacto: {member.seen_at ? new Date(member.seen_at).toLocaleString() : 'nunca'}</small>{member.rules && <p>Reglas: {member.rules}</p>}
-                <ParticipantDetails member={member} revision={detail.role_revisions?.find((r) => r.member_id === member.id)} delivery={deliveryOf(member.id, detail.messages, detail.receipts ?? [])} closed={closed} onSaveRole={saveRole} /></div>
-                {!closed && <div className="machine-member-actions"><button type="button" className="btn small ghost" onClick={() => removeMember(member)}>Eliminar de la sala</button>{!member.revoked_at && <><button type="button" className="btn small ghost" onClick={() => { setCredentialCopy(null); action(post(`/api/machine-room/${selected}/revoke`, { id: member.id })); }}>Revocar acceso</button><button type="button" className="btn small ghost" onClick={() => rotateMember(member)}>Rotar credenciales</button><button type="button" className="btn small" disabled={!!copyingMemberId} onClick={() => { void copyCredentials(member); }}>{copyingMemberId === member.id ? 'Preparando…' : 'Copiar credenciales'}</button></>}</div>}{credentialCopy?.memberId === member.id && <div className="machine-credential-feedback"><p role="status">{credentialCopy.manual ? 'No se pudo copiar. Seleccioná el enlace secreto para copiarlo.' : 'Enlace secreto copiado. Se desactiva cuando el participante se conecta, o a los 7 días sin usarse; podés generar otro.'}</p>{credentialCopy.manual && <input className="input" aria-label={`Enlace privado de ${member.name}`} readOnly value={credentialCopy.url} onFocus={(event) => event.currentTarget.select()} />}</div>}</article>;
+              const revision = detail.role_revisions?.find((r) => r.member_id === member.id);
+              const summary = member.role_name || member.role;
+              const pending = member.attention?.filter((item) => item.kind !== 'undelivered').length ?? 0;
+              const unconfirmed = (member.role_version ?? 0) > 0 && member.role_ack_version !== member.role_version;
+              return <article key={member.id} className="machine-card"><span className="machine-avatar"><Glyph icon={STATUS_ICON.host} size={16} /></span>
+                <div className="machine-member-info"><strong>{member.name}</strong><span className={`machine-presence ${recent(member) ? 'online' : ''}`}><span className={`machine-dot ${recent(member) ? 'online' : ''}`} aria-hidden="true" /> {presence(member)}</span>
+                  {summary ? <p className="machine-member-role">{summary}</p> : null}
+                  {member.task ? <p className="machine-member-task">{member.task.blocked_reason ? 'Bloqueada: ' : 'Tarea: '}{member.task.title}</p> : null}
+                  <span className="machine-flags">{member.receiver_down && !member.revoked_at ? <span className="machine-badge machine-badge-important">Receptor caído</span> : null}{pending > 0 ? <span className="machine-badge">{pending} {pending === 1 ? 'pendiente' : 'pendientes'}</span> : null}{unconfirmed ? <span className="machine-badge">Rol sin confirmar</span> : null}</span></div>
+                <button type="button" className="btn small icon ghost machine-info" aria-label={`Detalles de ${member.name}`} title="Detalles y acciones" aria-haspopup="dialog" onClick={() => setMemberInfo(member.id)}><Info size={15} aria-hidden="true" /></button>
+                <Modal title={member.name} open={memberInfo === member.id} onClose={() => setMemberInfo(null)} error={error}>
+                  <div className="machine-member-info">{member.role ? <p className="machine-member-fullrole"><strong>Rol:</strong> {member.role}</p> : null}<span className={`machine-presence ${recent(member) ? 'online' : ''}`}>{presence(member)}</span><small>{receiverInfo(member)}</small><small>Último contacto: {member.seen_at ? new Date(member.seen_at).toLocaleString() : 'nunca'}</small>{member.rules && <p>Reglas: {member.rules}</p>}
+                    <ParticipantDetails member={member} revision={revision} delivery={deliveryOf(member.id, detail.messages, detail.receipts ?? [])} closed={closed} onSaveRole={saveRole} /></div>
+                  {!closed && <div className="machine-member-actions">{!member.revoked_at && <><button type="button" className="btn small" disabled={!!copyingMemberId} onClick={() => { void copyCredentials(member); }}>{copyingMemberId === member.id ? 'Preparando…' : 'Copiar credenciales'}</button><button type="button" className="btn small ghost" onClick={() => rotateMember(member)}>Rotar credenciales</button><button type="button" className="btn small ghost" onClick={() => { setCredentialCopy(null); action(post(`/api/machine-room/${selected}/revoke`, { id: member.id })); }}>Revocar acceso</button></>}<button type="button" className="btn small ghost danger" onClick={() => removeMember(member)}>Eliminar de la sala</button></div>}
+                  {credentialCopy?.memberId === member.id && <div className="machine-credential-feedback"><p role="status">{credentialCopy.manual ? 'No se pudo copiar. Seleccioná el enlace secreto para copiarlo.' : 'Enlace secreto copiado. Se desactiva cuando el participante se conecta, o a los 7 días sin usarse; podés generar otro.'}</p>{credentialCopy.manual && <input className="input" aria-label={`Enlace privado de ${member.name}`} readOnly value={credentialCopy.url} onFocus={(event) => event.currentTarget.select()} />}</div>}
+                </Modal></article>;
             })}</div>
-            {!closed && <form className="machine-add" onSubmit={(e) => { e.preventDefault(); if (creating) return; const memberName = name.trim(); const memberRole = role.trim(); const roomId = selected; setCreating(true); void post<{ id: string }>(`/api/machine-room/${roomId}/members`, { name: memberName, role: memberRole }).then(() => { if (selectedRef.current !== roomId) return; setCredentialCopy(null); setName(''); setRole(''); load(roomId); }).catch((err: unknown) => setError(roomError('No se pudo crear el acceso', err))).finally(() => setCreating(false)); }}><div className="machine-add-fields"><label className="visually-hidden" htmlFor="machine-name">Nombre de máquina o sesión</label><input id="machine-name" className="input" placeholder="Nombre de máquina o sesión" value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} /><label className="visually-hidden" htmlFor="machine-role">Rol de trabajo (opcional)</label><input id="machine-role" className="input" placeholder="Rol de trabajo (opcional)" value={role} onChange={(e) => setRole(e.target.value)} maxLength={500} aria-describedby="machine-role-help" /><small id="machine-role-help" className="machine-muted">Orienta el trabajo; no cambia permisos. Se puede editar después sin recrear el acceso.</small></div><button className="btn" disabled={creating}>{creating ? 'Creando…' : 'Crear acceso'}</button></form>}
+            {!closed && <form className="machine-add" onSubmit={(e) => { e.preventDefault(); if (creating) return; const memberName = name.trim(); const memberRole = role.trim(); const roomId = selected; setCreating(true); void post<{ id: string }>(`/api/machine-room/${roomId}/members`, { name: memberName, role: memberRole }).then((made) => { if (selectedRef.current !== roomId) return; setCredentialCopy(null); setName(''); setRole(''); setMemberInfo(made.id); load(roomId); }).catch((err: unknown) => setError(roomError('No se pudo crear el acceso', err))).finally(() => setCreating(false)); }}><div className="machine-add-fields"><label className="visually-hidden" htmlFor="machine-name">Nombre de máquina o sesión</label><input id="machine-name" className="input" placeholder="Nombre de máquina o sesión" value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} /><label className="visually-hidden" htmlFor="machine-role">Rol de trabajo (opcional)</label><input id="machine-role" className="input" placeholder="Rol de trabajo (opcional)" value={role} onChange={(e) => setRole(e.target.value)} maxLength={500} aria-describedby="machine-role-help" /><small id="machine-role-help" className="visually-hidden">Orienta el trabajo; no cambia permisos. Se puede editar después sin recrear el acceso.</small></div><button className="btn" disabled={creating}>{creating ? 'Creando…' : 'Crear acceso'}</button></form>}
           </section>
-          <Panel id="rules" title="Reglas generales" count={<span>v{detail.room.rules_version}</span>} hint="Las máquinas deben confirmarlas al cambiar. Los agentes las modifican por acuerdo; tú, con control de versión.">
-            <RulesEditor room={detail.room} onSaved={() => { load(selected); loadRooms(); }} />
-            <DocHistory roomId={detail.room.id} doc="rules" currentVersion={detail.room.rules_doc_version ?? 1} disabled={closed} onReverted={() => { load(selected); }} />
-          </Panel>
-          <Panel id="context" title="Contexto temporal" count={<span>v{detail.room.context_version}</span>} hint="Estado vigente: decisiones y quién sigue. Las sesiones nuevas lo leen antes que el historial. Se elimina, con todo lo derivado, al cerrar la sala.">
-            <SharedDoc roomId={detail.room.id} doc="context" label="Contexto temporal" hint="" serverText={detail.room.context} serverVersion={detail.room.context_version} disabled={closed} maxLength={32000}
-              onSave={async (text, base) => { try { await put(`/api/machine-room/${selected}/context`, { context: text, version: base }); load(selected); } catch (e) { throw new Error(roomError('No se pudo completar la acción', e)); } }} />
-            <DocHistory roomId={detail.room.id} doc="context" currentVersion={detail.room.context_version} disabled={closed} onReverted={() => { load(selected); }} />
-          </Panel>
-          <Panel id="agreements" title="Acuerdos" count={<span>{(detail.proposals ?? []).filter((p) => p.status === 'open' || p.status === 'in_review').length} abiertos</span>} defaultOpen={(detail.proposals ?? []).some((p) => p.status === 'open' || p.status === 'in_review')}>
-            <Agreements roomId={detail.room.id} proposals={detail.proposals ?? []} members={members} closed={closed} onChange={() => load(selected)} onError={setError} />
-          </Panel>
-          <Panel id="tasks" title="Tareas" count={<span>{(detail.tasks ?? []).filter((t) => t.status !== 'accepted' && t.status !== 'cancelled').length} abiertas</span>}>
-            <Tasks roomId={detail.room.id} tasks={detail.tasks ?? []} members={members} closed={closed} onChange={() => load(selected)} onError={setError} />
-          </Panel>
-          <details className="machine-panel machine-fold"><summary>Actividad reciente</summary><p>Últimos eventos de la sala, sin contenido de mensajes.</p>{(detail.events ?? []).length ? <ol className="machine-events">{detail.events!.map((entry, index) => <li key={index}>{eventLabel[entry.kind] ?? 'Evento'}{entry.member_id ? ` · ${label(entry.member_id)}` : ''} <time>{new Date(entry.created_at).toLocaleString()}</time></li>)}</ol> : <p>Sin actividad registrada.</p>}</details>
-          <details className="machine-panel machine-fold" aria-labelledby="machine-guide"><summary id="machine-guide">Cómo conectar máquinas</summary><ol><li>Abre o crea una sala y escribe las reglas generales que deben leer las máquinas.</li><li>En «Máquinas», crea un acceso con un nombre que identifique la máquina y la sesión. Repite los pasos siguientes para cada participante.</li><li>En la tarjeta del participante, pulsa «Copiar credenciales» y pega el enlace completo en su sesión. El índice del enlace trae los comandos exactos de cada sistema; la guía de acceso requiere la clave del fragmento. Compártelo solo con esa sesión.</li><li>El agente instalará el cliente, se dará de alta con <code>join</code>, leerá las reglas y activará la escucha. Linux y macOS pueden registrar un supervisor que reinicia el receptor si se cae. Comprueba aquí el último latido, el modo de escucha y el mensaje; si algo falla, «Diagnosticar» indica el paso.</li><li>Usa el chat para hablar con una máquina o con todas; el contexto temporal se borra al cerrar la sala.</li></ol><p>Cada enlace es secreto y se desactiva cuando el participante se conecta, o a los 7 días sin usarse. «Rotar credenciales» invalida las anteriores sin perder identidad ni historial. Al revocar o eliminar el participante, dejan de funcionar sus credenciales y se cortan sus conexiones.</p></details>
         </aside>
       </div>
     </>}

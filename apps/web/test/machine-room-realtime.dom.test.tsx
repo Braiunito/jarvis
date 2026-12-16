@@ -200,7 +200,7 @@ it('el editor limpio se actualiza junto con su versión; con un borrador se cons
   await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
   await settle();
   expect(area().value).toBe('contexto dos');
-  expect(host.querySelector('[data-panel="context"] summary')?.textContent).toContain('v2');
+  expect(host.querySelector('[data-section="context"]')?.textContent).toContain('v2');
   // Con borrador: se conserva el propio texto y se avisa del cambio ajeno.
   await type(area(), 'mi borrador');
   room = { ...room, context: 'contexto tres', context_version: 3 };
@@ -266,6 +266,24 @@ it('una sala cerrada es de sólo consulta y las secciones móviles siguen montad
   expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Reglas generales"]')?.disabled).toBe(true);
   expect(host.querySelector('button[class*="machine-close"]')?.textContent).toBe('Eliminar sala');
   expect(() => button('Editar rol')).toThrow();
+});
+
+it('avisa en la barra de lo que cambió sin verlo y lo da por visto al abrirlo', async () => {
+  let room = { ...base, id: 'room-a' };
+  serve({ '/api/machine-room/room-a': () => ({ room, members: [], messages: [] }), '/api/machine-room': () => ({ rooms: [room] }) });
+  window.history.replaceState({}, '', '/machine-room/room-a');
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  await render();
+  const context = (): HTMLButtonElement => host.querySelector('[data-section="context"]') as HTMLButtonElement;
+  expect(context().classList.contains('changed')).toBe(false);
+  room = { ...room, context: 'contexto dos', context_version: 2 };
+  await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+  await settle();
+  expect(context().classList.contains('changed')).toBe(true);
+  expect(host.querySelector('[data-section="rules"]')?.classList.contains('changed')).toBe(false);
+  await click(context());
+  expect(context().classList.contains('changed')).toBe(false);
+  expect(host.querySelector<HTMLDialogElement>('dialog[data-panel="context"]')?.open).toBe(true);
 });
 
 it('la diferencia por líneas marca lo que cambia', () => {

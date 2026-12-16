@@ -2762,11 +2762,8 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 .machine-live-stale [aria-hidden] { color: var(--danger); }
 .machine-tabs { display: none; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 .machine-tabs .btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
-.machine-tabs .machine-side-toggle { margin-left: auto; display: none; }
+@media (max-width: 900px) { .machine-side-toggle { display: none; } }
 @media (min-width: 901px) {
-  .machine-tabs { display: flex; }
-  .machine-tabs .btn:not(.machine-side-toggle) { display: none; }
-  .machine-tabs .machine-side-toggle { display: inline-flex; }
   .machine-layout.machine-side-hidden { grid-template-columns: minmax(0, 1fr); }
   .machine-layout.machine-side-hidden .machine-side { display: none; }
 }
@@ -2774,12 +2771,7 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 @media (max-width: 900px) {
   .machine-tabs { display: flex; position: sticky; top: 0; z-index: 3; padding: 6px 0; background: var(--bg); }
   .machine-layout[data-active-panel="chat"] .machine-side,
-  .machine-layout:not([data-active-panel="chat"]) .machine-chat,
-  .machine-layout[data-active-panel="people"] .machine-side > :not([data-panel="people"]),
-  .machine-layout[data-active-panel="docs"] .machine-side > :not([data-panel="rules"]):not([data-panel="context"]),
-  .machine-layout[data-active-panel="agreements"] .machine-side > :not([data-panel="agreements"]):not([data-panel="tasks"]),
-  .machine-layout[data-active-panel="docs"] .machine-side > [data-panel="people"],
-  .machine-layout[data-active-panel="agreements"] .machine-side > [data-panel="people"] {
+  .machine-layout:not([data-active-panel="chat"]) .machine-chat {
     position: absolute; width: 1px; height: 1px; overflow: hidden; visibility: hidden; pointer-events: none; clip-path: inset(50%);
   }
   .machine-side { grid-template-columns: minmax(0, 1fr); }
@@ -2820,3 +2812,37 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 .machine-task-blocked { margin: 2px 0; padding-left: 6px; border-left: 3px solid var(--warn); font-size: 12px; }
 
 .machine-hint a { text-decoration: underline; }
+
+/* Barra de lo compartido: bajo el estado de la sala, con aviso de cambios sin ver. */
+.machine-shared { display: flex; flex-wrap: wrap; gap: 8px; }
+.machine-shared-button { display: inline-flex; align-items: center; gap: 7px; }
+.machine-shared-button.changed { border-color: var(--warn); }
+.machine-shared-meta { color: var(--text-muted); font-size: 11px; }
+.machine-notify { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--warn); color: #1b1300; }
+
+/* El contenido de un modal sigue montado cerrado: sólo se maqueta abierto. */
+.machine-modal { width: min(640px, calc(100vw - 24px)); max-height: min(85dvh, 800px); padding: 0; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-card); color: var(--text); box-shadow: var(--shadow-pop); text-align: left; overflow: hidden; }
+.machine-modal[open] { display: flex; flex-direction: column; position: fixed; inset: 0; margin: auto; height: fit-content; z-index: 200; }
+.machine-modal::backdrop { background: rgb(0 0 0 / .6); }
+.machine-modal-box { display: flex; flex-direction: column; min-height: 0; max-height: inherit; }
+.machine-modal-box > header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.machine-modal-box > header h3 { margin: 0; color: var(--text-strong); font-size: 14px; overflow-wrap: anywhere; }
+.machine-modal-body { display: grid; align-content: start; gap: 10px; min-height: 0; overflow-y: auto; padding: 14px; font-size: 13px; }
+.machine-modal-body p { margin: 0; }
+.machine-modal-body ol { margin: 0; padding-left: 20px; }
+.machine-modal-body .machine-muted { color: var(--text-muted); font-size: 12px; }
+.machine-modal-body textarea { min-height: 80px; }
+.machine-modal-body .machine-doc > textarea { min-height: 220px; }
+.machine-modal .machine-events { max-height: none; }
+.machine-modal .machine-member-info small { font-size: 11px; color: var(--text-muted); }
+.machine-modal .machine-member-actions { flex-direction: row; flex-wrap: wrap; padding-top: 10px; border-top: 1px solid var(--border); }
+.machine-member-fullrole { white-space: pre-wrap; }
+.machine-card { flex-wrap: nowrap; }
+.machine-card .machine-member-info > .machine-member-role, .machine-card .machine-member-info > .machine-member-task { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; font-size: 12px; color: var(--text-muted); }
+.machine-flags { display: flex; flex-wrap: wrap; gap: 4px; }
+.machine-flags:empty { display: none; }
+.machine-info { flex: 0 0 auto; }
+@media (max-width: 600px) {
+  .machine-shared { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; }
+  .machine-shared-button { flex: 0 0 auto; }
+}
