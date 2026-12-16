@@ -8,15 +8,16 @@
  * Abrir la lista no da nada por leído: una alerta crítica que se marca sola por haber pasado por
  * delante es una alerta que nadie leyó. Se marca al abrir su enlace, una a una o todas a la vez.
  */
-import type { JSX } from 'react';
-import { useEffect, useMemo, useState } from 'react';
+import type { JSX, ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ALERT_IMPORTANCES, alertImportanceRank, type Alert, type AlertImportance, type AlertOriginKind, type PushDevice,
 } from '@jarvis/contracts';
 import {
-  useAlerts, useDeleteAlert, useMarkAlertsRead, usePushStatus, useRemovePushDevice, useSavePushSubscription,
+  useAlert, useAlerts, useClearReadAlerts, useDeleteAlert, useMarkAlertsRead, usePushStatus, useRemovePushDevice, useSavePushSubscription,
   useSendTestAlert, type AlertFilter,
 } from '../api/queries.js';
+import { Markdown } from '../ui/markdown.jsx';
 import {
   currentSubscription, deviceIdOf, deviceLabel, notificationPermission, PushPermissionError,
   pushUnavailableReason, subscribeThisDevice, unsubscribeThisDevice, type PushPermission,
@@ -56,26 +57,62 @@ const absoluteTime = (iso: string): string => {
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleString('es-ES', { dateStyle: 'medium', timeStyle: 'medium' });
 };
 
+/** «Hoy», «Ayer» o la fecha: la cabecera de cada día de la bandeja. */
+export function dayHeading(iso: string, now = new Date()): string {
+  const date = new Date(iso);
+  const day = (d: Date): number => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diff = Math.round((day(now) - day(date)) / 86_400_000);
+  if (diff === 0) return 'Hoy';
+  if (diff === 1) return 'Ayer';
+  return date.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
+}
+
+/** Abrir un destino de la alerta: dentro de la consola sin recargar, fuera en otra pestaña. */
+export function AlertLink({ href, onOpen, className = 'btn small', children }: { href: string; onOpen?: () => void; className?: string; children: ReactNode }): JSX.Element | null {
+  const target = alertTarget(href);
+  if (!target) return null;
+  if ('external' in target) {
+    return <a href={target.external} className={className} target="_blank" rel="noopener noreferrer" onClick={onOpen} title={target.external}>{children}</a>;
+  }
+  // Un `<a>` propio y no `Link`: el `onClick` de quien lo usa sustituiría al de `Link`, y
+  // entonces el enlace marcaría la alerta pero recargaría la página entera.
+  return <a href={target.internal} className={className} onClick={(event) => {
+    onOpen?.();
+    if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+    event.preventDefault();
+    navigate(target.internal);
+  }}>{children}</a>;
+}
+
 type KindFilter = 'all' | AlertOriginKind;
 
-export function AlertsScreen(): JSX.Element {
+export function AlertsScreen({ focusId = null }: { focusId?: string | null } = {}): JSX.Element {
   usePageMeta({ title: 'Alertas' });
 
   const [importance, setImportance] = useState<AlertImportance[]>([]);
   const [kind, setKind] = useState<KindFilter>('all');
   const [host, setHost] = useState('');
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(search), 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
 
   const filter = useMemo<AlertFilter>(() => ({
     ...(importance.length ? { importance: [...importance].sort((a, b) => alertImportanceRank(a) - alertImportanceRank(b)) } : {}),
     ...(kind !== 'all' ? { kind } : {}),
     ...(host ? { host } : {}),
     ...(unreadOnly ? { unread: true } : {}),
-  }), [importance, kind, host, unreadOnly]);
+    ...(query.trim() ? { q: query.trim() } : {}),
+  }), [importance, kind, host, unreadOnly, query]);
 
   const list = useAlerts(filter);
   const markRead = useMarkAlertsRead();
   const remove = useDeleteAlert();
+  const clear = useClearReadAlerts();
+  const focused = useAlert(focusId);
 
   const pages = list.data?.pages ?? [];
   const alerts = pages.flatMap((page) => page.alerts);
@@ -84,7 +121,15 @@ export function AlertsScreen(): JSX.Element {
   // Las máquinas del historial, más la elegida: si el filtro deja la lista vacía, el desplegable
   // no puede perder justo la opción que hay puesta.
   const hosts = [...new Set([...(first?.hosts ?? []), ...(host ? [host] : [])])].sort();
-  const filtered = importance.length > 0 || kind !== 'all' || host !== '' || unreadOnly;
+  const filtered = importance.length > 0 || kind !== 'all' || host !== '' || unreadOnly || query.trim() !== '';
+  const linked = focusId && focused.data && !alerts.some((alert) => alert.id === focusId) ? focused.data : null;
+
+  const groups: Array<{ day: string; items: Alert[] }> = [];
+  for (const alert of alerts) {
+    const day = dayHeading(alert.updatedAt ?? alert.createdAt);
+    const last = groups.at(-1);
+    if (last && last.day === day) last.items.push(alert); else groups.push({ day, items: [alert] });
+  }
 
   const toggleImportance = (value: AlertImportance): void => {
     setImportance((current) => (current.includes(value)
@@ -97,6 +142,16 @@ export function AlertsScreen(): JSX.Element {
       onSuccess: ({ updated }) => announce(updated === 1 ? 'Una alerta marcada como leída' : `${updated} alertas marcadas como leídas`),
     });
   };
+  const clearRead = (): void => {
+    if (!window.confirm('¿Borrar todas las alertas ya leídas? Las sin leer se quedan.')) return;
+    clear.mutate(undefined, { onSuccess: ({ removed }) => announce(removed === 1 ? 'Una alerta borrada' : `${removed} alertas borradas`) });
+  };
+  const row = (alert: Alert): JSX.Element => (
+    <AlertRow key={alert.id} alert={alert} focused={alert.id === focusId}
+      onRead={() => markRead.mutate({ ids: [alert.id] })}
+      onRemove={() => remove.mutate(alert.id, { onSuccess: () => announce('Alerta borrada') })}
+      busy={remove.isPending && remove.variables === alert.id} />
+  );
 
   return (
     <div className="page narrow">
@@ -106,14 +161,26 @@ export function AlertsScreen(): JSX.Element {
         title="Alertas"
         icon={NAV_ICON.alerts}
         {...(unread > 0 ? { count: `${unread} sin leer`, countTone: 'attention' as const } : {})}
-        actions={unread > 0 ? (
-          <button type="button" className="btn small" onClick={markAll} disabled={markRead.isPending}>
-            <Glyph icon={ACTION_ICON.markRead} />
-            Marcar todo leído
+        actions={<>
+          {unread > 0 ? (
+            <button type="button" className="btn small" onClick={markAll} disabled={markRead.isPending}>
+              <Glyph icon={ACTION_ICON.markRead} />
+              Marcar todo leído
+            </button>
+          ) : null}
+          <button type="button" className="btn small ghost" onClick={clearRead} disabled={clear.isPending} title="Borra las alertas ya leídas">
+            <Glyph icon={ACTION_ICON.remove} />
+            Borrar leídas
           </button>
-        ) : null}
+        </>}
       >
         <div className="alert-filters" role="group" aria-label="Filtrar alertas">
+          <label className="alert-search">
+            <span className="visually-hidden">Buscar en las alertas</span>
+            <Glyph icon={ACTION_ICON.search} />
+            <input type="search" className="input" placeholder="Buscar en título, texto, detalle, máquina…" value={search}
+              onChange={(event) => setSearch(event.target.value)} />
+          </label>
           <div className="alert-importance-filter" role="group" aria-label="Importancia">
             {ALERT_IMPORTANCES.map((value) => (
               <button key={value} type="button"
@@ -150,12 +217,21 @@ export function AlertsScreen(): JSX.Element {
           </button>
           {filtered ? (
             <button type="button" className="linklike small" onClick={() => {
-              setImportance([]); setKind('all'); setHost(''); setUnreadOnly(false);
+              setImportance([]); setKind('all'); setHost(''); setUnreadOnly(false); setSearch(''); setQuery('');
             }}>
               Quitar filtros
             </button>
           ) : null}
         </div>
+
+        {linked ? (
+          <section className="alert-linked" aria-label="Alerta enlazada">
+            <ul className="alert-list">{row(linked)}</ul>
+          </section>
+        ) : null}
+        {focusId && focused.isError && !alerts.some((alert) => alert.id === focusId) ? (
+          <p className="note"><Glyph icon={ACTION_ICON.info} size={16} /><span>La alerta enlazada ya no existe: se borró o caducó.</span></p>
+        ) : null}
 
         {list.isLoading ? <Loading rows={4} shape="list" label="Cargando alertas…" /> : null}
         <ErrorNote error={list.error} onRetry={() => void list.refetch()} />
@@ -166,22 +242,18 @@ export function AlertsScreen(): JSX.Element {
             title={filtered ? 'Ninguna alerta con estos filtros' : 'Todavía no hay alertas'}
             hint={filtered
               ? 'Quita algún filtro para ver el resto.'
-              : 'Aparecen aquí cuando termina o falla un trabajo, cuando algo de la flota deja de responder, o cuando alguien las manda por la API con la clave.'}
+              : 'Aparecen aquí cuando termina o falla un trabajo, cuando una IA de una sala necesita tu OK, cuando algo de la flota deja de responder, o cuando alguien las manda por la API con la clave.'}
           />
         ) : null}
 
-        {alerts.length > 0 ? (
-          <ul className="alert-list">
-            {alerts.map((alert) => (
-              <AlertRow key={alert.id} alert={alert}
-                onRead={() => markRead.mutate({ ids: [alert.id] })}
-                onRemove={() => remove.mutate(alert.id, { onSuccess: () => announce('Alerta borrada') })}
-                busy={remove.isPending && remove.variables === alert.id} />
-            ))}
-          </ul>
-        ) : null}
+        {groups.map((group) => (
+          <section key={group.day} className="alert-day" aria-label={group.day}>
+            <h3 className="alert-day-title">{group.day}</h3>
+            <ul className="alert-list">{group.items.map(row)}</ul>
+          </section>
+        ))}
 
-        <ErrorNote error={markRead.error ?? remove.error} />
+        <ErrorNote error={markRead.error ?? remove.error ?? clear.error} />
 
         {list.hasNextPage ? (
           <button type="button" className="btn small rows-more" onClick={() => void list.fetchNextPage()}
@@ -195,30 +267,58 @@ export function AlertsScreen(): JSX.Element {
   );
 }
 
-function AlertRow({ alert, onRead, onRemove, busy }: {
+/**
+ * Una alerta. Se lee de un vistazo —título, una o dos líneas, quién y cuándo— y al desplegarla
+ * enseña su detalle entero. Abrir su destino o desplegarla es leerla.
+ */
+function AlertRow({ alert, onRead, onRemove, busy, focused = false }: {
   alert: Alert;
   onRead: () => void;
   onRemove: () => void;
   busy: boolean;
+  focused?: boolean;
 }): JSX.Element {
   const label = IMPORTANCE[alert.importance];
   const kind = ALERT_ORIGIN_KIND[alert.origin.kind];
   const target = alertTarget(alert.link);
   const unread = alert.readAt === null;
-  // Abrir el enlace es leerla; si ya estaba leída no hace falta otra petición.
-  const openLink = (): void => { if (unread) onRead(); };
+  const [open, setOpen] = useState(focused);
+  const ref = useRef<HTMLLIElement>(null);
+  const read = (): void => { if (unread) onRead(); };
+  const actions = (alert.actions ?? []).filter((action) => action.href !== alert.link || (alert.actions ?? []).length > 1);
+  const moved = alert.updatedAt && alert.updatedAt !== alert.createdAt;
+
+  useEffect(() => {
+    if (!focused) return;
+    setOpen(true);
+    ref.current?.scrollIntoView?.({ block: 'center' });
+    if (unread) onRead();
+    // Sólo al llegar enfocada: no al cambiar de leída a no leída.
+  }, [focused]);
+
+  const toggle = (): void => {
+    setOpen((value) => !value);
+    if (!open) read();
+  };
 
   return (
-    <li className={`alert-row ${label.tone} ${unread ? 'unread' : ''}`}>
+    <li ref={ref} className={`alert-row ${label.tone} ${unread ? 'unread' : ''} ${focused ? 'focused' : ''}`}>
       <span className={`alert-mark ${label.tone}`} title={`${label.name}: ${label.help}`}>
         <Glyph icon={IMPORTANCE_ICON[alert.importance]} size={16} />
       </span>
       <div className="alert-main">
         <p className="alert-title">
           {unread ? <span className="visually-hidden">Sin leer: </span> : null}
-          {alert.title}
+          {target ? <AlertLink href={alert.link!} onOpen={read} className="alert-title-link">{alert.title}</AlertLink> : alert.title}
+          {alert.count > 1 ? <span className="badge neutral alert-count" title={`Llegó ${alert.count} veces y se agrupó aquí`}>×{alert.count}</span> : null}
         </p>
-        {alert.body ? <p className="alert-body">{alert.body}</p> : null}
+        {alert.body ? <p className={`alert-body ${open ? 'full' : ''}`}>{alert.body}</p> : null}
+        {open && alert.detail ? <div className="alert-detail"><Markdown source={alert.detail} /></div> : null}
+        {open && actions.length > 0 ? (
+          <div className="alert-buttons">
+            {actions.map((action) => <AlertLink key={`${action.label}${action.href}`} href={action.href} onOpen={read}><Glyph icon={ACTION_ICON.go} />{action.label}</AlertLink>)}
+          </div>
+        ) : null}
         <div className="alert-meta">
           <span className={`badge ${label.tone}`}>
             <Glyph icon={IMPORTANCE_ICON[alert.importance]} />
@@ -238,6 +338,9 @@ function AlertRow({ alert, onRead, onRemove, busy }: {
           <time className="tiny faint nowrap" dateTime={alert.createdAt} title={absoluteTime(alert.createdAt)}>
             {relativeTime(alert.createdAt)}
           </time>
+          {moved ? (
+            <span className="tiny faint nowrap" title={`Actualizada ${absoluteTime(alert.updatedAt)}`}>· actualizada {relativeTime(alert.updatedAt)}</span>
+          ) : null}
           {alert.pushedTo > 0 ? (
             <span className="tiny faint nowrap" title="Llegó como notificación a estos dispositivos">
               · a {alert.pushedTo} {alert.pushedTo === 1 ? 'dispositivo' : 'dispositivos'}
@@ -246,25 +349,17 @@ function AlertRow({ alert, onRead, onRemove, busy }: {
         </div>
       </div>
       <div className="alert-actions">
-        {target && 'internal' in target ? (
-          // Un `<a>` propio y no `Link`: el `onClick` de quien lo usa sustituiría al de `Link`, y
-          // entonces el enlace marcaría la alerta pero recargaría la página entera.
-          <a href={target.internal} className="btn small" onClick={(event) => {
-            openLink();
-            if (event.metaKey || event.ctrlKey || event.shiftKey) return;
-            event.preventDefault();
-            navigate(target.internal);
-          }}>
-            <Glyph icon={ACTION_ICON.go} />
-            Abrir
-          </a>
+        {alert.detail || actions.length > 0 || (alert.body?.length ?? 0) > 160 ? (
+          <button type="button" className="btn small ghost" aria-expanded={open} onClick={toggle}>
+            <Glyph icon={open ? ACTION_ICON.collapse : ACTION_ICON.expand} />
+            {open ? 'Menos' : 'Detalle'}
+          </button>
         ) : null}
-        {target && 'external' in target ? (
-          <a href={target.external} className="btn small" target="_blank" rel="noopener noreferrer"
-            onClick={openLink} title={target.external}>
-            <Glyph icon={ACTION_ICON.external} />
+        {target ? (
+          <AlertLink href={alert.link!} onOpen={read}>
+            <Glyph icon={'external' in target ? ACTION_ICON.external : ACTION_ICON.go} />
             Abrir
-          </a>
+          </AlertLink>
         ) : null}
         {unread ? (
           <button type="button" className="btn small icon ghost" onClick={onRead}

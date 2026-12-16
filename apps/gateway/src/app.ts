@@ -113,9 +113,11 @@ export function buildGateway(options: { logger?: boolean } = {}): FastifyInstanc
       proxyToCore(req, res, { path: pathname, user: { userId: 'svc:machine-room', username: 'machine-room' }, requestId, clientIp: ip, roomToken: token });
       return;
     }
-    if (token !== null && pathname === ALERTS_PATH) {
-      if (req.method !== 'POST') {
-        fail(403, 'FORBIDDEN', 'the alerts key can only create alerts (POST /api/alerts)');
+    // La clave crea alertas y edita las suyas (`PATCH /api/alerts/<id>`); nada más.
+    const editable = req.method === 'PATCH' && /^\/api\/alerts\/al[A-Za-z0-9]{8,64}$/.test(pathname);
+    if (token !== null && (pathname === ALERTS_PATH || editable)) {
+      if (!editable && req.method !== 'POST') {
+        fail(403, 'FORBIDDEN', 'the alerts key can only create alerts (POST /api/alerts) and edit them (PATCH /api/alerts/<id>)');
         return;
       }
       const limiterKey = `alerts-key:${ip}`;

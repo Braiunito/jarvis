@@ -2846,3 +2846,38 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
   .machine-shared { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; }
   .machine-shared-button { flex: 0 0 auto; }
 }
+
+/* ── Alertas: búsqueda, días, detalle, acciones y desplegable de la campana ─────────────────── */
+.alert-search { display: flex; align-items: center; gap: 6px; flex: 1 1 260px; min-width: 200px; }
+.alert-search .input { width: 100%; min-height: 32px; padding: 4px 8px; font-size: 13px; }
+.alert-day + .alert-day { margin-top: 10px; }
+.alert-day-title { margin: 8px 0 2px; font-size: 12px; font-weight: 600; text-transform: capitalize; color: var(--text-muted); }
+.alert-title-link { color: inherit; text-decoration: none; }
+.alert-title-link:hover, .alert-title-link:focus-visible { text-decoration: underline; }
+.alert-count { margin-left: 6px; vertical-align: middle; }
+.alert-body.full { -webkit-line-clamp: unset; display: block; white-space: pre-wrap; }
+.alert-detail { margin-top: 4px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-sunken); font-size: 13px; overflow-wrap: anywhere; max-height: 60vh; overflow: auto; }
+.alert-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.alert-row.focused { outline: 2px solid var(--accent); outline-offset: -2px; }
+.alert-linked { margin-bottom: 10px; }
+.alerts-menu { position: relative; display: inline-flex; }
+.alerts-popover { position: absolute; right: 0; top: calc(100% + 6px); z-index: 40; width: min(380px, calc(100vw - 24px)); max-height: min(70vh, 520px); overflow: auto; padding: 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-card); box-shadow: 0 10px 30px rgb(0 0 0 / 35%); display: grid; gap: 6px; }
+.alerts-popover-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 4px; }
+.alerts-popover ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.alerts-popover-item button { display: flex; gap: 8px; align-items: flex-start; width: 100%; padding: 8px; border: 0; border-radius: var(--radius); background: transparent; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
+.alerts-popover-item button:hover, .alerts-popover-item button:focus-visible { background: var(--bg-elevated); }
+.alerts-popover-item.unread button { box-shadow: inset 3px 0 0 var(--tone, var(--accent)); }
+.alerts-popover-item.warn { --tone: var(--warn); }
+.alerts-popover-item.danger { --tone: var(--danger); }
+.alerts-popover-item .grow { display: grid; gap: 2px; min-width: 0; }
+.alerts-popover-title { font-weight: 600; color: var(--text-strong); overflow-wrap: anywhere; }
+.alerts-popover-body { font-size: 12.5px; color: var(--text-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.alerts-popover-all { justify-self: center; }
+@media (max-width: 620px) { .alerts-popover { position: fixed; left: 12px; right: 12px; top: 56px; width: auto; } }
+
+/* ── Sala: pedidos de aprobación ─────────────────────────────────────────────────────────────── */
+.machine-approvals-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--warn) 14%, var(--bg-card)); color: var(--text-strong); }
+.machine-approval { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--warn); border-radius: var(--radius); background: color-mix(in srgb, var(--warn) 12%, var(--bg-card)); display: grid; gap: 6px; }
+.machine-approval p { margin: 0; color: var(--text-strong); }
+.machine-approval-pending .chat-bubble { box-shadow: inset 3px 0 0 var(--warn); }
+.machine-approval-done { margin: 6px 0 0; font-size: 12.5px; font-weight: 600; color: var(--text); }

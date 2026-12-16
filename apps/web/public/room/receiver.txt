@@ -30,7 +30,7 @@ import uuid
 
 ROOT = Path.home() / '.local/share/jarvis-machine-room'
 RUNNING = True
-RECEIVER_VERSION = '4.0'
+RECEIVER_VERSION = '4.1'
 PAGE = 200  # Messages the server returns per poll.
 
 
@@ -271,7 +271,7 @@ def room_message(sender, seq, body, profile, role='', sender_id='', rules_pendin
             + ('\n\nLas reglas cambiaron (versión ' + str(rules_pending) + '): léelas con rules y confírmalas con ack antes de responder.' if rules_pending else '')
             + ('\n\nTu rol cambió (revisión ' + str(role_pending) + '): léelo con state y confírmalo con ack --role ' + str(role_pending) + '.' if role_pending else '')
             + '\n\nCliente: ' + client + '. Al leerlo: done ' + str(seq) + option
-            + '. Para responder: reply --reply-to ' + str(seq) + option + ' (texto por stdin; hereda el alcance del mensaje, --audience all lo amplía; --important --reason TEXTO solo si el operador debe intervenir ya). '
+            + '. Para responder: reply --reply-to ' + str(seq) + option + ' (texto por stdin; hereda el alcance del mensaje, --audience all lo amplía; --important --reason TEXTO solo si el operador debe intervenir ya; --needs-approval --reason TEXTO si necesitas su OK para seguir). '
             + 'Cambios a reglas o contexto: se proponen (propose) y se acuerdan, no se escriben. Si hay tarea, pregunta, entrega o cambio de turno, di qué harás, el resultado o bloqueo y quién sigue; evita respuestas vacías. No reveles credenciales.')
 
 
@@ -891,7 +891,7 @@ COMMANDS = {
     'accept': 'acepta la entrega de una tarea que creaste',
     'supervise': 'supervisor externo (systemd o cron): install, remove o status; reinicia el receptor si se cae o se cuelga',
     'ensure': 'una pasada del supervisor: reinicia el receptor si hace falta (la usa el supervisor)',
-    'reply': 'envía un mensaje leído de stdin: --reply-to SEQ hereda el alcance, --to ID|user lo dirige, --audience all lo amplía, --important --reason TEXTO; alias: send',
+    'reply': 'envía un mensaje leído de stdin: --reply-to SEQ hereda el alcance, --to ID|user lo dirige, --audience all lo amplía, --important --reason TEXTO, --needs-approval --reason TEXTO para pedir el OK del operador; alias: send',
     'send': 'alias de reply',
     'done': 'confirma lectura de uno o varios mensajes; alias: read',
     'read': 'alias de done (acepta la secuencia por stdin)',
@@ -916,6 +916,8 @@ def build_parser():
     parser.add_argument('--reply-to', dest='reply_to', type=int, help='reply: secuencia del mensaje al que respondes')
     parser.add_argument('--audience', choices=['all'], help='reply: ampliar a todos la respuesta a un mensaje dirigido')
     parser.add_argument('--important', action='store_true', help='reply: el operador debe intervenir ya (exige --reason)')
+    parser.add_argument('--needs-approval', dest='needs_approval', action='store_true', help='reply: pides el OK del operador para seguir (exige --reason); suena en su teléfono')
+    parser.add_argument('--critical', action='store_true', help='reply --needs-approval/--important: la alerta es crítica (todo está parado)')
     parser.add_argument('--reason', help='motivo (propose, block, reply --important)')
     parser.add_argument('--incident', help='reply --important: referencia del incidente; un aviso por incidente')
     parser.add_argument('--op-id', dest='op_id', help='reply: identificador de operación para reintentos sin duplicar')
@@ -1163,10 +1165,16 @@ def main():
             payload['reply_to'] = args.reply_to
         if args.audience:
             payload['audience'] = args.audience
-        if args.important:
+        if args.important or args.needs_approval:
             if not args.reason:
-                raise ValueError('--important needs --reason: what is stopped and what decision is needed')
+                raise ValueError('--important and --needs-approval need --reason: what is stopped and what decision is needed')
             payload.update(important=True, reason=args.reason)
+        if args.needs_approval:
+            # The operator decides from the room; the answer comes back as a message directed to you.
+            payload['approval'] = True
+            payload.setdefault('recipient', 'user')
+        if args.critical:
+            payload['critical'] = True
         if args.incident:
             payload['incident'] = args.incident
         for attempt in range(3):

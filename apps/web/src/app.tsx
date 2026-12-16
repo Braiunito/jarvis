@@ -12,17 +12,18 @@
  * La URL manda: el workspace, el run o la terminal activos están ahí, no en un estado escondido.
  */
 import type { JSX } from 'react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { get, post, UnauthenticatedError } from './api/client.js';
 import { onWorkerMessage } from './api/push.js';
-import { keys, useAlertBadge, useHealth, useMetrics, useRuns } from './api/queries.js';
+import type { Alert } from '@jarvis/contracts';
+import { keys, useAlertBadge, useAlertPreview, useHealth, useMarkAlertsRead, useMetrics, useRuns } from './api/queries.js';
 import { navigate, useRoute } from './router.js';
 import { Announcer } from './ui/announce.jsx';
-import { Link } from './ui/bits.jsx';
+import { Link, relativeTime } from './ui/bits.jsx';
 import { CommandPalette, openCommandPalette } from './ui/command-palette.jsx';
 import { NewSessionDialog } from './ui/new-session.jsx';
-import { ACTION_ICON, BELL_ICON, Glyph, NAV_ICON, SHIELD_ICON } from './ui/icons.jsx';
+import { ACTION_ICON, BELL_ICON, Glyph, IMPORTANCE_ICON, NAV_ICON, SHIELD_ICON } from './ui/icons.jsx';
 import { IMPORTANCE } from './ui/labels.js';
 import { PageMetaProvider, usePageMetaValue } from './ui/page-meta.jsx';
 import { LoginScreen } from './screens/login.jsx';
@@ -33,7 +34,7 @@ import { WorkspaceScreen } from './screens/workspace.jsx';
 import { RunCenterScreen } from './screens/runs.jsx';
 import { HealthScreen } from './screens/health.jsx';
 import { TerminalScreen } from './screens/terminal.jsx';
-import { AlertsScreen } from './screens/alerts.jsx';
+import { AlertsScreen, alertTarget } from './screens/alerts.jsx';
 import { MachineRoomScreen } from './screens/machine-room.jsx';
 
 interface Me {
@@ -230,15 +231,70 @@ function AlertsBell(): JSX.Element {
     ? 'Ninguna alerta sin leer.'
     : `${unread} sin leer${label ? `; la más grave, de importancia ${label.name.toLowerCase()}` : ''}.`;
 
+  return <BellMenu tone={tone} icon={icon} count={unread > 0 ? count : null} summary={summary} current={route.path.startsWith('/alerts')} />;
+}
+
+/**
+ * El desplegable de la campana: lo último de un vistazo sin salir de donde estás. Tocar una
+ * alerta lleva a su destino —o a ella misma, si no tiene— y la da por leída.
+ */
+function BellMenu({ tone, icon, count, summary, current }: { tone: string; icon: Parameters<typeof Glyph>[0]['icon']; count: string | null; summary: string; current: boolean }): JSX.Element {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const preview = useAlertPreview(open);
+  const markRead = useMarkAlertsRead();
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = (event: MouseEvent | KeyboardEvent): void => {
+      if (event instanceof KeyboardEvent ? event.key === 'Escape' : !box.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', close);
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close); };
+  }, [open]);
+  const go = (alert: Alert): void => {
+    setOpen(false);
+    if (!alert.readAt) markRead.mutate({ ids: [alert.id] });
+    const target = alert.link ? alertTarget(alert.link) : null;
+    if (target && 'external' in target) { window.open(target.external, '_blank', 'noopener,noreferrer'); return; }
+    navigate(target ? target.internal : `/alerts/${encodeURIComponent(alert.id)}`);
+  };
+  const alerts = preview.data?.alerts ?? [];
   return (
-    <Link to="/alerts" className={`chip alerts-bell ${tone}`}
-      aria-current={route.path.startsWith('/alerts') ? 'page' : undefined}
-      aria-label={`Alertas: ${summary}`}
-      title={`${summary} Abre Alertas.`}>
-      <Glyph icon={icon} />
-      <span className="chip-text">Alertas</span>
-      {unread > 0 ? <span className="alerts-count" aria-hidden="true">{count}</span> : null}
-    </Link>
+    <div className="alerts-menu" ref={box}>
+      <button type="button" className={`chip alerts-bell ${tone}`} aria-expanded={open} aria-haspopup="dialog"
+        aria-current={current ? 'page' : undefined} aria-label={`Alertas: ${summary}`} title={summary}
+        onClick={() => setOpen((value) => !value)}>
+        <Glyph icon={icon} />
+        <span className="chip-text">Alertas</span>
+        {count ? <span className="alerts-count" aria-hidden="true">{count}</span> : null}
+      </button>
+      {open ? (
+        <div className="alerts-popover" role="dialog" aria-label="Últimas alertas">
+          <div className="alerts-popover-head">
+            <strong>Últimas alertas</strong>
+            {count ? <button type="button" className="linklike small" onClick={() => markRead.mutate({ all: true })}>Marcar todo leído</button> : null}
+          </div>
+          {preview.isLoading ? <p className="small muted">Cargando…</p> : null}
+          {!preview.isLoading && alerts.length === 0 ? <p className="small muted">No hay alertas.</p> : null}
+          <ul>
+            {alerts.map((alert) => (
+              <li key={alert.id} className={`alerts-popover-item ${IMPORTANCE[alert.importance].tone} ${alert.readAt ? '' : 'unread'}`}>
+                <button type="button" onClick={() => go(alert)}>
+                  <Glyph icon={IMPORTANCE_ICON[alert.importance]} />
+                  <span className="grow">
+                    <span className="alerts-popover-title">{alert.readAt ? null : <span className="visually-hidden">Sin leer: </span>}{alert.title}{alert.count > 1 ? ` ×${alert.count}` : ''}</span>
+                    {alert.body ? <span className="alerts-popover-body">{alert.body}</span> : null}
+                    <span className="tiny faint">{relativeTime(alert.updatedAt ?? alert.createdAt)} · {alert.origin.app ?? alert.origin.host}</span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <button type="button" className="btn small alerts-popover-all" onClick={() => { setOpen(false); navigate('/alerts'); }}>Ver todas las alertas</button>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -292,7 +348,7 @@ function Shell({ me, onLogout }: { me: Me; onLogout: () => void }): JSX.Element 
       if (section === 'runs') return <RunCenterScreen runId={route.segments[1] ?? null} />;
       if (section === 'terminal') return <TerminalScreen query={route.query} />;
       if (section === 'health') return <HealthScreen />;
-      if (section === 'alerts') return <AlertsScreen />;
+      if (section === 'alerts') return <AlertsScreen focusId={route.segments[1] ?? null} />;
       if (section === 'machine-room') return <MachineRoomScreen />;
       // `/sessions` sigue valiendo: hay enlaces viejos guardados que apuntan ahí.
       return <SessionsScreen />;

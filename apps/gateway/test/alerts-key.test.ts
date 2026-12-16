@@ -99,6 +99,19 @@ describe('POST /api/alerts con la clave', () => {
     expect(seen).toHaveLength(0);
   });
 
+  it('la clave edita una alerta concreta con PATCH, y nada más bajo /api/alerts/<id>', async () => {
+    const edited = await send('/api/alerts/alABCDEFGH12345678', { method: 'PATCH' });
+    expect(edited.status).toBe(201); // el core de prueba contesta 201 a todo: lo que importa es que llegó
+    expect(seen.at(-1)).toMatchObject({ method: 'PATCH', url: '/api/alerts/alABCDEFGH12345678', identity: { userId: 'svc:alerts-api' } });
+    const count = seen.length;
+    expect((await send('/api/alerts/alABCDEFGH12345678', { method: 'GET' })).status).toBe(401);
+    expect((await send('/api/alerts/alABCDEFGH12345678', { method: 'DELETE' })).status).toBe(401);
+    expect((await send('/api/alerts/clear')).status).toBe(401);
+    expect((await send('/api/alerts/push', { method: 'PATCH' })).status).toBe(401);
+    expect((await send('/api/alerts/alABCDEFGH12345678', { method: 'PATCH', key: 'mala' })).status).toBe(401);
+    expect(seen).toHaveLength(count);
+  });
+
   it('tras muchos intentos fallidos desde la misma IP, corta con 429', async () => {
     for (let i = 0; i < 10; i += 1) expect((await send('/api/alerts', { key: `mala-${i}` })).status).toBe(401);
     const blocked = await send('/api/alerts', { key: 'mala-otra-vez' });

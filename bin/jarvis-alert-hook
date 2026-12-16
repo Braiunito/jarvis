@@ -27,8 +27,10 @@ apaga para una sesión o un `claude -p` automatizado.
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
+import urllib.parse
 from datetime import datetime, timezone
 
 # Lo que se lee del final del transcript para el título, el texto y el id del turno. Un turno largo
@@ -152,22 +154,36 @@ def main() -> None:
     if elapsed < minimum:
         return
 
-    folder = os.path.basename((event.get("cwd") or os.getcwd()).rstrip("/")) or "/"
+    cwd = event.get("cwd") or os.getcwd()
+    folder = os.path.basename(cwd.rstrip("/")) or "/"
     what = clip(title, 90) if title else folder
+    host = os.environ.get("JARVIS_ALERTS_HOST") or socket.gethostname()
+    session = event.get("session_id") or os.path.basename(path).removesuffix(".jsonl")
     if name == "Stop":
         importance = "normal"
         heading = f"Claude terminó ({human(elapsed)}): {what}"
-        body = clip(said, 700) if said else "Terminó y espera tu siguiente mensaje."
+        body = clip(said, 280) if said else "Terminó y espera tu siguiente mensaje."
+        full = (said or "").strip()
     else:
         importance = "high"
         heading = f"Claude te necesita ({human(elapsed)} trabajando): {what}"
-        body = clip(event.get("message") or "Está esperando tu permiso.", 700)
-    body = f"{body}\n\n📁 {event.get('cwd') or folder}"
+        asked = event.get("message") or "Está esperando tu permiso."
+        body = clip(asked, 280)
+        full = asked.strip()
+    # El detalle lleva la respuesta entera y el contexto; la misma clave por sesión hace que «te
+    # necesita» se convierta en «terminó» en vez de dejar dos avisos de lo mismo.
+    detail = "\n\n".join(part for part in (
+        f"**Sesión:** {title or folder} · `{session[:8]}`",
+        f"**Carpeta:** `{cwd}` en {host}",
+        f"**Llevaba:** {human(elapsed)}",
+        f"---\n\n{full[:15000]}" if full else "",
+    ) if part)
 
     command = shutil.which("jarvis-alert") or os.path.expanduser("~/.local/bin/jarvis-alert")
     try:
         subprocess.run(
-            [command, "-i", importance, "-a", "claude-code", heading[:200], body],
+            [command, "-i", importance, "-a", "claude-code", "-k", f"claude:{host}:{session}"[:120],
+             "-l", f"/?g={urllib.parse.quote(folder)}", "-d", detail, heading[:200], body],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             timeout=25, check=False,
             env={**os.environ, "CLAUDECODE": "1"},

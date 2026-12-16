@@ -104,8 +104,11 @@ describe('alertas personales sin ruido', () => {
     await call('POST', '/agent/messages', { ...payload, op_id: 'op-permiso-0002' }, agent(a.token));
     expect(notify).toHaveBeenCalledTimes(1);
     const alert = notify.mock.calls[0]![0];
-    expect(alert).toMatchObject({ importance: 'high', link: `/machine-room/${room}?message=${first.seq}`, body: 'Terminal detenida esperando permiso' });
-    expect(JSON.stringify(alert)).not.toContain('migración');
+    expect(alert).toMatchObject({ importance: 'high', link: `/machine-room/${room}?message=${first.seq}` });
+    expect(alert.body).toContain('Terminal detenida esperando permiso');
+    // Lo que llega al teléfono es el motivo; el mensaje entero queda en el detalle, dentro de Jarvis.
+    expect(`${alert.title} ${alert.body}`).not.toContain('migración');
+    expect(alert.detail).toContain('migración');
     expect((await call('GET', `/${room}`)).json().messages.filter((m: { important: number }) => m.important).map((m: { seq: number }) => m.seq)).toContain(first.seq);
     expect((await call('POST', '/agent/messages', { body: 'x', important: true }, agent(a.token))).statusCode).toBe(400);
     notify.mockRestore();
@@ -129,6 +132,50 @@ describe('alertas personales sin ruido', () => {
     ctx.flushAlerts(); ctx.flushAlerts();
     expect(retry).toHaveBeenCalledTimes(1);
     retry.mockRestore();
+  });
+});
+
+describe('pedidos de aprobación', () => {
+  it('una IA pide tu OK: alerta alta que abre el mensaje; al aprobar le llega la respuesta y la alerta pasa a resuelta', async () => {
+    const { room, agents: [a, b] } = await newRoom(['Implementador', 'Revisor']) as { room: string; agents: [Agent, Agent] };
+    await call('PUT', `/${room}/name`, { name: 'Nexxt' });
+    const notify = vi.spyOn(services.alerts, 'notify');
+    const asked = (await call('POST', '/agent/messages', { body: 'Quiero desplegar la migración 33 en producción.', recipient: 'user', approval: true, reason: 'Desplegar la migración 33' }, agent(a.token))).json();
+    expect(asked).toMatchObject({ approval: 'pending', recipient: 'user' } as object);
+    expect(notify).toHaveBeenCalledTimes(1);
+    const alert = notify.mock.calls[0]![0];
+    expect(alert).toMatchObject({ title: 'Implementador necesita tu OK · Nexxt', importance: 'high', link: `/machine-room/${room}?message=${asked.seq}`, key: `room:${room}:msg:${asked.seq}` });
+    expect(alert.detail).toContain('Quiero desplegar la migración 33');
+    // Un tercero no lo ve: es para el operador.
+    expect(bodies((await poll(b)).messages)).not.toContain('Quiero desplegar la migración 33 en producción.');
+    const detail = (await call('GET', `/${room}`)).json();
+    expect(detail.messages.find((m: { seq: number }) => m.seq === asked.seq)).toMatchObject({ approval: 'pending', important: 1 });
+    expect((await call('GET', '?status=open')).json().open.find((r: { id: string }) => r.id === room).pending_approvals).toBe(1);
+
+    const decided = (await call('POST', `/${room}/messages/${asked.seq}/approval`, { decision: 'approve', note: 'Adelante, con backup antes' })).json();
+    expect(decided).toMatchObject({ ok: true, seq: asked.seq });
+    const back = (await poll(a)).messages.find((m: { seq: number }) => m.seq === decided.reply);
+    expect(back).toMatchObject({ sender: 'user', recipient: a.id, reply_to: asked.seq, body: '✅ Aprobado: Adelante, con backup antes' });
+    const resolved = services.alerts.list({ q: 'Aprobado' }).alerts[0];
+    expect(resolved).toMatchObject({ title: 'Aprobado · Implementador en Nexxt', importance: 'low', key: `room:${room}:msg:${asked.seq}` });
+    expect(resolved?.readAt).not.toBeNull();
+    expect((await call('POST', `/${room}/messages/${asked.seq}/approval`, { decision: 'reject' })).statusCode).toBe(409);
+    expect((await call('GET', `/${room}`)).json().messages.find((m: { seq: number }) => m.seq === asked.seq)).toMatchObject({ approval: 'approved', approval_note: 'Adelante, con backup antes' });
+    notify.mockRestore();
+  });
+
+  it('un cliente viejo que te pide el OK por un mensaje dirigido también avisa; entre agentes no, y crítico es crítico', async () => {
+    const { room, agents: [a, b] } = await newRoom(['A', 'B']) as { room: string; agents: [Agent, Agent] };
+    const notify = vi.spyOn(services.alerts, 'notify');
+    await call('POST', '/agent/messages', { body: 'Espero el OK de Manager para seguir', recipient: b.id }, agent(a.token));
+    await call('POST', '/agent/messages', { body: 'Necesito tu OK para borrar la rama vieja.', recipient: 'user' }, agent(a.token));
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify.mock.calls[0]![0]).toMatchObject({ importance: 'high', body: 'Necesito tu OK para borrar la rama vieja.' });
+    await call('POST', '/agent/messages', { body: 'Todo parado: ¿apruebas restaurar la copia?', approval: true, critical: true, reason: 'Restaurar la copia' }, agent(a.token));
+    expect(notify.mock.calls[1]![0]).toMatchObject({ importance: 'critical' });
+    expect((await call('POST', `/${room}/messages`, { body: 'x', approval: true })).statusCode).toBe(400);
+    expect((await call('POST', '/agent/messages', { body: 'x', approval: true }, agent(a.token))).statusCode).toBe(400); // sin motivo
+    notify.mockRestore();
   });
 });
 

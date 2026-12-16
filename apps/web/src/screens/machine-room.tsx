@@ -333,6 +333,27 @@ export function MachineRoomScreen(): JSX.Element {
       setHighlight(seq);
     }).catch((e: unknown) => setError(roomError('No se pudo abrir el mensaje original', e)));
   };
+  // Un enlace a un mensaje (una notificación tocada con la sala ya abierta) salta a él sin recargar.
+  const linkedMessage = route.query.get('message');
+  const handledLink = useRef('');
+  useEffect(() => {
+    if (!linkedMessage || !/^\d+$/.test(linkedMessage) || !historyReady || detail?.room.id !== selected) return;
+    const key = `${selected}:${linkedMessage}`;
+    if (handledLink.current === key) return;
+    handledLink.current = key;
+    jumpTo(Number(linkedMessage));
+  }, [linkedMessage, selected, historyReady, detail?.room.id]);
+
+  /** Aprobar o rechazar lo que pidió una IA: la respuesta le llega como mensaje dirigido. */
+  const decide = (m: Message, decision: 'approve' | 'reject'): void => {
+    const note = window.prompt(decision === 'approve' ? 'Aprobar. ¿Algún comentario o condición? (opcional)' : '¿Por qué lo rechazas o qué debe hacer en cambio? (opcional)', '');
+    if (note === null) return;
+    setError('');
+    void post(`/api/machine-room/${encodeURIComponent(selected)}/messages/${m.seq}/approval`, { decision, note }).then(() => load(selected))
+      .catch((e: unknown) => setError(roomError(decision === 'approve' ? 'No se pudo aprobar' : 'No se pudo rechazar', e)));
+  };
+  const pendingApprovals = (detail?.messages ?? []).filter((m) => m.approval === 'pending');
+
   const send = (): void => {
     const value = message;
     // Sin `recipient` la respuesta hereda el alcance del mensaje original; con `op_id`, un reintento no duplica.
@@ -386,7 +407,7 @@ export function MachineRoomScreen(): JSX.Element {
           const badges = roomBadges(room);
           return <article className="machine-panel machine-room-card" key={room.id}><RoomTitle room={room} onRename={renameRoom} />
             <p><span className={`machine-room-state ${room.closed_at ? '' : 'online'}`}>{room.closed_at ? 'Cerrada' : 'Abierta'}</span> · Creada {new Date(room.created_at).toLocaleString()}</p>
-            <p className="machine-room-meta"><span>Último movimiento {ago(room.activity ?? room.last_activity_at ?? room.created_at)}</span>{room.participants !== undefined && <span> · {room.participants} participantes</span>}{badges.unread && <span className="machine-badge"> Mensajes nuevos</span>}{badges.important && <span className="machine-badge machine-badge-important"> Importante sin ver</span>}{(room.open_proposals ?? 0) > 0 && <span className="machine-badge"> {room.open_proposals} acuerdo(s) abiertos</span>}</p>
+            <p className="machine-room-meta"><span>Último movimiento {ago(room.activity ?? room.last_activity_at ?? room.created_at)}</span>{room.participants !== undefined && <span> · {room.participants} participantes</span>}{badges.unread && <span className="machine-badge"> Mensajes nuevos</span>}{badges.important && <span className="machine-badge machine-badge-important"> Importante sin ver</span>}{(room.open_proposals ?? 0) > 0 && <span className="machine-badge"> {room.open_proposals} acuerdo(s) abiertos</span>}{(room.pending_approvals ?? 0) > 0 && <span className="machine-badge machine-badge-important"> {room.pending_approvals === 1 ? '1 pedido espera tu OK' : `${room.pending_approvals} pedidos esperan tu OK`}</span>}</p>
             <div className="machine-actions"><button className="btn small primary" type="button" onClick={() => select(room.id)}>Abrir sala</button>{room.closed_at ? <button className="btn small ghost" type="button" onClick={() => deleteRoom(room)}>Eliminar</button> : <button className="btn small ghost" type="button" onClick={() => closeRoom(room)}>Cerrar sala</button>}</div>
           </article>;
         })}</div>}
@@ -432,6 +453,10 @@ export function MachineRoomScreen(): JSX.Element {
             <button className="btn small ghost machine-side-toggle" type="button" aria-pressed={!sideHidden} onClick={() => setSideHidden((value) => !value)}>{sideHidden ? 'Mostrar panel' : 'Ocultar panel'}</button>
             <button className="btn small ghost" type="button" aria-pressed={onlyImportant} onClick={() => setOnlyImportant((value) => !value)}>{onlyImportant ? 'Todos los mensajes' : 'Solo importantes'}</button>
             <button className="btn small ghost" type="button" aria-label={fullScreen ? 'Salir de pantalla completa' : 'Abrir chat en pantalla completa'} aria-pressed={fullScreen} onClick={() => setFullScreen((value) => !value)}><Glyph icon={fullScreen ? ACTION_ICON.exitFullscreen : ACTION_ICON.fullscreen} /><span>{fullScreen ? 'Salir' : 'Pantalla completa'}</span></button></div></div>
+          {pendingApprovals.length > 0 && <div className="machine-approvals-banner" role="alert">
+            <strong>{pendingApprovals.length === 1 ? 'Una IA espera tu OK para seguir' : `${pendingApprovals.length} pedidos esperan tu OK`}</strong>
+            {pendingApprovals.slice(0, 4).map((m) => <button key={m.seq} type="button" className="btn small" onClick={() => jumpTo(m.seq)}>{label(m.sender)} · #{m.seq}</button>)}
+          </div>}
           <div className="machine-message-viewport"><div className="machine-messages" ref={messagesRef} onScroll={onScroll} aria-live="polite">
             {olderAvailable && <button type="button" className="btn small machine-older" disabled={loadingOlder} onClick={loadOlder}>{loadingOlder ? 'Cargando…' : 'Cargar mensajes anteriores'}</button>}
             {visibleMessages.length === 0 ? <div className="machine-chat-empty"><Glyph icon={ACTION_ICON.message} size={22} /><p>{onlyImportant ? 'No hay mensajes importantes cargados' : 'La conversación empieza aquí'}</p><small>{onlyImportant ? 'Vuelve a «Todos los mensajes» para ver el resto.' : 'Envía un mensaje a una máquina o a todas.'}</small></div> : visibleMessages.map((m, index) => {
@@ -448,16 +473,21 @@ export function MachineRoomScreen(): JSX.Element {
               const original = m.reply_to ? detail.messages.find((x) => x.seq === m.reply_to) : undefined;
               const footer = <div className="machine-message-footer"><span className={m.recipient ? 'machine-directed' : undefined}>{m.recipient ? `Dirigido a ${label(m.recipient)}` : 'Todos'}</span><span aria-hidden="true"> · </span><time dateTime={m.created_at}>{messageTime(m.created_at)}</time><span className={`machine-ticks ${read ? 'read' : ''}`} aria-label={receiptSummary} role="img" title={[receiptSummary, receiptDetails].filter(Boolean).join(' — ')}>{received ? <CheckCheck aria-hidden="true" size={16} /> : <Check aria-hidden="true" size={16} />}</span>
                 {!closed && !isSystem && <button type="button" className="machine-reply" onClick={() => { setReplyTo(m); setWiden(false); setPanel('chat'); document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Mensaje"]')?.focus(); }}>Responder</button>}</div>;
-              const flag = m.important ? <span className="machine-badge machine-badge-important" title={m.important_reason ?? undefined}>Importante{m.important_reason ? `: ${m.important_reason}` : ''}</span> : null;
+              const flag = m.approval === 'pending' ? <span className="machine-badge machine-badge-important" title={m.important_reason ?? undefined}>Espera tu OK</span>
+                : m.important ? <span className="machine-badge machine-badge-important" title={m.important_reason ?? undefined}>Importante{m.important_reason ? `: ${m.important_reason}` : ''}</span> : null;
+              const approvalBox = m.approval === 'pending' ? <div className="machine-approval" role="group" aria-label={`Pedido de aprobación de ${label(m.sender)}`}>
+                <p><strong>{label(m.sender)} espera tu OK para seguir</strong>{m.important_reason ? `: ${m.important_reason}` : '.'}</p>
+                {!closed && <div className="machine-actions"><button type="button" className="btn small primary" onClick={() => decide(m, 'approve')}>Aprobar</button><button type="button" className="btn small" onClick={() => decide(m, 'reject')}>Rechazar</button></div>}
+              </div> : m.approval ? <p className={`machine-approval-done ${m.approval}`}>{m.approval === 'approved' ? '✓ Aprobado' : '✗ Rechazado'} por ti{m.approval_note ? `: ${m.approval_note}` : ''}</p> : null;
               const quote = m.reply_to ? <button type="button" className="machine-quote" onClick={() => jumpTo(m.reply_to!)} aria-label={`Ir al mensaje original #${m.reply_to}`}>↩ {original ? `${label(original.sender)}: ${original.body.slice(0, 80)}${original.body.length > 80 ? '…' : ''}` : `Mensaje #${m.reply_to}`}</button> : null;
               const avatar = <span className="rail-mark chat-avatar machine-robot"><Glyph icon={STATUS_ICON.host} size={17} /><img src={`https://robohash.org/${encodeURIComponent(m.sender)}.png?set=set1&size=64x64`} alt="" referrerPolicy="no-referrer" onError={(event) => { event.currentTarget.hidden = true; }} /></span>;
               const status = member && <span className={`machine-dot ${recent(member) ? 'online' : ''}`} title={`Estado actual: ${presence(member)}`} aria-label={`Estado actual: ${presence(member)}`} />;
               const sentStatus = m.sender_status === 'working' ? 'Trabajando' : m.sender_status === 'idle' ? 'Esperando' : 'Sin registro';
-              const classes = `machine-message ${isSystem ? 'machine-system' : mine ? 'mine' : `machine-agent machine-color-${slot % 8} ${slot % 2 ? 'right' : 'left'}`} ${highlight === m.seq ? 'machine-highlight' : ''} ${m.important ? 'machine-important' : ''}`;
+              const classes = `machine-message ${isSystem ? 'machine-system' : mine ? 'mine' : `machine-agent machine-color-${slot % 8} ${slot % 2 ? 'right' : 'left'}`} ${highlight === m.seq ? 'machine-highlight' : ''} ${m.important ? 'machine-important' : ''} ${m.approval === 'pending' ? 'machine-approval-pending' : ''}`;
               return <Fragment key={m.seq}>{dayChanged && <div className="machine-day-divider"><span>{dayLabel(m.created_at)}</span></div>}<article data-room-seq={m.seq} className={classes}>
                 {isSystem ? <div className="chat-bubble historical-bubble"><div className="machine-agent-header"><strong>Sala</strong></div><MessageBody text={m.body} members={members} />{footer}</div>
                   : mine ? <div className="chat-user"><div className="machine-message-meta"><strong>Tú</strong>{flag}</div>{quote}<MessageBody text={m.body} members={members} />{footer}</div>
-                    : <div className="machine-agent-layout"><div className="machine-agent-header">{avatar}{status}<strong>{label(m.sender)}</strong><span className="machine-message-status" title="Estado informado al enviar el mensaje">[ {sentStatus} ]</span>{flag}</div><div className="chat-bubble historical-bubble">{quote}<MessageBody text={m.body} members={members} />{footer}</div></div>}
+                    : <div className="machine-agent-layout"><div className="machine-agent-header">{avatar}{status}<strong>{label(m.sender)}</strong><span className="machine-message-status" title="Estado informado al enviar el mensaje">[ {sentStatus} ]</span>{flag}</div><div className="chat-bubble historical-bubble">{quote}<MessageBody text={m.body} members={members} />{approvalBox}{footer}</div></div>}
               </article></Fragment>;
             })}</div>{unread > 0 && <button className="btn small machine-unread" type="button" onClick={showLatest}>{unread} {unread === 1 ? 'mensaje nuevo' : 'mensajes nuevos'} ↓</button>}</div>
           {!closed && <form className="machine-composer" onSubmit={(e) => { e.preventDefault(); if (important && !reason.trim()) { setError('Un mensaje importante necesita un motivo: qué está detenido y qué decisión hace falta.'); return; } send(); }}>

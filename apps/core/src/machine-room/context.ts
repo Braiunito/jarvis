@@ -45,6 +45,11 @@ export const LINK_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const expiredSince = (date: string, ttl: number): boolean => Date.now() - Date.parse(date) > ttl;
 export const GUIDE_KEY_HINT = 'The # fragment of a participant link is only a guide key: use the client join command (or send it as Bearer to <link path>/guide) to obtain the participant token.';
 const SYNC_RETENTION = 5000;
+/**
+ * Un pedido de visto bueno dirigido al operador escrito por un cliente que no sabe marcarlo. Sólo se
+ * mira lo dirigido al operador: entre agentes «espero tu OK» es coordinación, no algo que deba sonar.
+ */
+const ASKS_APPROVAL = /\b(necesito|necesitamos|espero|esperamos|requiero|pido|aguardo|esperando|falta|sin)\b[^.\n]{0,40}\b(tu|su|el|un)\s+(ok|okay|visto bueno|aprobaci[oó]n|autorizaci[oó]n|confirmaci[oó]n|permiso)\b|\b(apruebas|autorizas|confirmas|me das el ok|das el ok)\b[^\n]{0,80}\?/i;
 const OP_ID = /^[A-Za-z0-9_.:-]{8,80}$/;
 
 type OpenStream = { room: string; member: string | null; close: (reason: string) => void };
@@ -155,7 +160,7 @@ export function createRoomContext(services: CoreServices) {
 
   // ---- mensajes -----------------------------------------------------------------------------------
   type MessageRow = { seq: number; sender: string; recipient: string | null; kind: string };
-  type SendResult = { seq: number; duplicate: boolean; recipient: string | null; important: boolean };
+  type SendResult = { seq: number; duplicate: boolean; recipient: string | null; important: boolean; approval?: boolean };
 
   function postMessage(room: Room, sender: string, data: Record<string, unknown>, kind: 'chat' | 'system' = 'chat'): SendResult {
     active(room);
@@ -198,54 +203,119 @@ export function createRoomContext(services: CoreServices) {
     }
 
     if (data.important !== undefined && typeof data.important !== 'boolean') fail('important must be true or false');
-    const important = data.important === true;
-    const reason = important ? text(data.reason, 200, true).trim() : null;
+    if (data.approval !== undefined && typeof data.approval !== 'boolean') fail('approval must be true or false');
+    if (data.critical !== undefined && typeof data.critical !== 'boolean') fail('critical must be true or false');
+    // Pedir aprobación es sólo de los agentes, y siempre importante: es lo que los deja parados.
+    const asksApproval = sender !== 'user' && sender !== 'system' && (data.approval === true
+      || (data.approval === undefined && data.important !== true && recipient === 'user' && ASKS_APPROVAL.test(content)));
+    if (data.approval === true && (sender === 'user' || sender === 'system')) fail('only agents ask for approval');
+    const important = data.important === true || asksApproval;
+    const reason = important
+      ? (data.reason == null && asksApproval && data.approval !== true ? content.replace(/\s+/g, ' ').slice(0, 200) : text(data.reason, 200, true).trim())
+      : null;
+    const alertImportance = data.critical === true ? 'critical' : 'high';
     const incident = data.incident == null || data.incident === '' ? null : text(data.incident, 80, true).trim();
 
     const seq = tx(() => {
       const senderStatus = sender === 'user' || sender === 'system' ? null : (db.prepare('SELECT status FROM machine_members WHERE room_id = ? AND id = ?').get(room.id, sender) as { status: string } | undefined)?.status ?? null;
-      const inserted = db.prepare('INSERT INTO machine_messages(room_id, sender, recipient, body, created_at, sender_status, kind, important, important_reason, incident_ref, reply_to, op_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(room.id, sender, recipient, content, now(), senderStatus, kind, important ? 1 : 0, reason, incident, replyTo, opId);
+      const inserted = db.prepare('INSERT INTO machine_messages(room_id, sender, recipient, body, created_at, sender_status, kind, important, important_reason, incident_ref, reply_to, op_id, approval) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(room.id, sender, recipient, content, now(), senderStatus, kind, important ? 1 : 0, reason, incident, replyTo, opId, asksApproval ? 'pending' : null);
       const id = Number(inserted.lastInsertRowid);
       const receipt = db.prepare('INSERT INTO machine_message_receipts(message_seq, member_id) VALUES (?, ?)');
       if (recipient !== 'user') for (const member of members(room.id)) if (!member.revoked_at && member.id !== sender && (!recipient || recipient === member.id)) receipt.run(id, member.id);
       event(room.id, 'message_sent', sender === 'user' || sender === 'system' ? null : sender);
       const audience = recipient ? [recipient, sender] : null;
-      sync(room.id, 'message', { entity: id, author: sender, audience, data: { important, reply_to: replyTo, kind } });
+      sync(room.id, 'message', { entity: id, author: sender, audience, data: { important, reply_to: replyTo, kind, ...(asksApproval ? { approval: 'pending' } : {}) } });
       touch(room.id);
       // Sólo un mensaje de un agente marcado como importante genera una alerta personal, una por incidente.
       if (important && sender !== 'user' && sender !== 'system') {
-        db.prepare('INSERT OR IGNORE INTO machine_room_alerts(room_id, message_seq, incident_key, reason, created_at) VALUES (?, ?, ?, ?, ?)')
-          .run(room.id, id, incident ?? (opId ? `op:${opId}` : `msg:${id}`), reason!, now());
+        db.prepare('INSERT OR IGNORE INTO machine_room_alerts(room_id, message_seq, incident_key, reason, created_at, importance) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(room.id, id, asksApproval ? `approval:${id}` : incident ?? (opId ? `op:${opId}` : `msg:${id}`), reason!, now(), alertImportance);
       }
       db.prepare('DELETE FROM machine_messages WHERE room_id = ? AND seq NOT IN (SELECT seq FROM machine_messages WHERE room_id = ? ORDER BY seq DESC LIMIT 5000)').run(room.id, room.id);
       return id;
     });
     flushPublish();
     flushAlerts();
-    return { seq, duplicate: false, recipient, important };
+    return { seq, duplicate: false, recipient, important, approval: asksApproval };
   }
 
-  /** Salida transaccional de alertas: reintenta aparte del envío, así que un reinicio no duplica ni pierde. */
+  /**
+   * Salida transaccional de alertas: reintenta aparte del envío, así que un reinicio no duplica ni pierde.
+   *
+   * Cada aviso dice en qué sala, quién y qué hace falta, lleva el mensaje entero en el detalle y abre
+   * la sala en ese mensaje. Un pedido de aprobación lleva su propia clave para que, al decidirlo, la
+   * misma alerta pase a «aprobado» o «rechazado».
+   */
   function flushAlerts(): void {
     if (db.inTransaction) return;
-    const rows = db.prepare('SELECT a.id, a.room_id, a.message_seq, a.reason, r.name FROM machine_room_alerts a JOIN machine_rooms r ON r.id = a.room_id WHERE a.sent_at IS NULL ORDER BY a.id LIMIT 20').all() as Array<{ id: number; room_id: string; message_seq: number; reason: string; name: string }>;
+    const rows = db.prepare(`SELECT a.id, a.room_id, a.message_seq, a.reason, a.importance, r.name, m.sender, m.recipient, m.body, m.approval, s.name AS sender_name, t.name AS recipient_name
+      FROM machine_room_alerts a JOIN machine_rooms r ON r.id = a.room_id LEFT JOIN machine_messages m ON m.seq = a.message_seq
+      LEFT JOIN machine_members s ON s.id = m.sender LEFT JOIN machine_members t ON t.id = m.recipient
+      WHERE a.sent_at IS NULL ORDER BY a.id LIMIT 20`).all() as Array<{ id: number; room_id: string; message_seq: number; reason: string; importance: string; name: string; sender: string | null; recipient: string | null; body: string | null; approval: string | null; sender_name: string | null; recipient_name: string | null }>;
     for (const row of rows) {
+      const room = row.name?.trim() || `Sala ${row.room_id.slice(0, 8)}`;
+      const who = row.sender_name ?? 'Una máquina';
+      const link = `/machine-room/${row.room_id}?message=${row.message_seq}`;
+      const approval = row.approval === 'pending';
+      const to = row.recipient === 'user' ? 'a ti' : row.recipient_name ? `a ${row.recipient_name}` : 'a toda la sala';
       const alert = services.alerts.notify({
-        title: `Sala importante${row.name ? `: ${row.name.slice(0, 40)}` : ''}`,
-        body: row.reason.slice(0, 120),
-        importance: 'high',
-        link: `/machine-room/${row.room_id}?message=${row.message_seq}`,
+        title: approval ? `${who} necesita tu OK · ${room}` : `${room} · ${who}: ${row.reason}`.slice(0, 200),
+        body: approval ? row.reason.slice(0, 300) : `${row.reason.slice(0, 200)}\nMensaje #${row.message_seq} de ${who} ${to}.`,
+        detail: [`**Sala:** ${room}`, `**De:** ${who} → ${to}`, `**Mensaje #${row.message_seq}**`, row.body ? `---\n\n${row.body.slice(0, 15000)}` : null,
+          approval ? '---\n\nAprueba o rechaza desde la sala: la respuesta le llega a quien lo pidió y esta alerta se actualiza sola.' : null].filter(Boolean).join('\n\n'),
+        importance: row.importance === 'critical' ? 'critical' : 'high',
+        link,
+        actions: [{ label: approval ? 'Revisar y decidir' : 'Abrir en la sala', href: link }, { label: 'Ver la sala', href: `/machine-room/${row.room_id}` }],
+        key: `room:${row.room_id}:msg:${row.message_seq}`,
         origin: { kind: 'jarvis', host: 'jarvis', app: 'sala' },
       });
       if (alert) db.prepare('UPDATE machine_room_alerts SET sent_at = ? WHERE id = ?').run(now(), row.id);
     }
   }
 
+  /**
+   * La decisión del operador sobre un pedido de aprobación: le llega a quien lo pidió como respuesta
+   * dirigida a su mensaje, y la alerta del pedido se convierte en la del resultado, ya leída y sin sonar.
+   */
+  function decideApproval(room: Room, seq: number, decision: unknown, note: unknown): { seq: number; reply: number } {
+    active(room);
+    if (decision !== 'approve' && decision !== 'reject') fail('decision must be approve or reject');
+    const extra = note == null || note === '' ? '' : text(note, 2000).trim();
+    const message = db.prepare('SELECT seq, sender, recipient, approval FROM machine_messages WHERE room_id = ? AND seq = ?').get(room.id, seq) as { seq: number; sender: string; recipient: string | null; approval: string | null } | undefined;
+    if (!message) throw new JarvisError('NOT_FOUND', 'message not found in this room');
+    if (message.approval !== 'pending') throw new JarvisError('CONFLICT', message.approval ? `already ${message.approval === 'approved' ? 'approved' : 'rejected'}` : 'this message does not ask for approval');
+    const approved = decision === 'approve';
+    const reply = tx(() => {
+      db.prepare('UPDATE machine_messages SET approval = ?, approval_note = ?, approval_at = ? WHERE seq = ?').run(approved ? 'approved' : 'rejected', extra || null, now(), seq);
+      const sender = memberOf(room.id, message.sender);
+      const audience = message.recipient ? [message.recipient, message.sender] : null;
+      sync(room.id, 'message', { entity: seq, author: 'user', audience, data: { approval: approved ? 'approved' : 'rejected' } });
+      event(room.id, approved ? 'approval_granted' : 'approval_rejected', message.sender);
+      if (!sender || sender.revoked_at || sender.removed_at) return 0;
+      return postMessage(room, 'user', { body: `${approved ? '✅ Aprobado' : '❌ Rechazado'}${extra ? `: ${extra}` : '.'}`, recipient: message.sender, reply_to: seq }).seq;
+    });
+    flushPublish();
+    const alerts = services.alerts;
+    const name = db.prepare('SELECT name FROM machine_members WHERE id = ?').get(message.sender) as { name: string } | undefined;
+    const roomName = room.name?.trim() || `Sala ${room.id.slice(0, 8)}`;
+    const resolved = alerts.notify({
+      title: `${approved ? 'Aprobado' : 'Rechazado'} · ${name?.name ?? 'pedido'} en ${roomName}`,
+      body: extra || (approved ? 'Le llegó tu aprobación.' : 'Le llegó tu rechazo.'),
+      importance: 'low',
+      link: `/machine-room/${room.id}?message=${seq}`,
+      key: `room:${room.id}:msg:${seq}`,
+      quiet: true,
+      origin: { kind: 'jarvis', host: 'jarvis', app: 'sala' },
+    });
+    if (resolved) alerts.markRead({ ids: [resolved.id] });
+    return { seq, reply };
+  }
+
   const newId = (): string => randomUUID();
   return {
     services, bus, tx, committed, flushPublish, event, getRoom, active, members, activeMembers, memberOf, rulesChanged, touch, sync, latestSync, latestSyncAny, syncAllSince, syncSince,
-    authenticate, acknowledged, roleCurrent, registerStream, cutMember, cutRoom, streamCount, streamingMembers, postMessage, flushAlerts, newId,
+    authenticate, acknowledged, roleCurrent, registerStream, cutMember, cutRoom, streamCount, streamingMembers, postMessage, flushAlerts, decideApproval, newId,
   };
 }
 

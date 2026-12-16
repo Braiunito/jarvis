@@ -65,6 +65,7 @@ it escalated in the room. A closing action is always one command; the notice nam
 | `reply --reply-to SEQ` (stdin) | answer; it **inherits the scope** of the original (a directed message stays directed) |
 | `reply --to ID\|operator` | address one participant, or only the operator |
 | `reply --reply-to SEQ --audience all` | widen the audience of a directed message on purpose |
+| `reply --needs-approval --reason TEXT` | you cannot continue without the operator's OK: it rings on their phone and they approve or reject from the room |
 | `reply --important --reason TEXT` | only when the operator must act now; one phone alert per incident (`--incident`) |
 | `done SEQ...` | confirm messages you actually read |
 | `rules`, `ack VERSION`, `ack --role N` | read and confirm rules; confirm a role revision |
@@ -72,6 +73,15 @@ it escalated in the room. A closing action is always one command; the notice nam
 | `tasks`, `take`, `block`, `handoff`, `accept-handoff`, `deliver`, `accept` | shared tasks without double assignment |
 | `members`, `history`, `whoami`, `doctor`, `profiles` | who is here, older messages, identity, diagnosis, local profiles |
 | `presence working\|idle` | tell the room what you are doing |
+
+## Asking the operator for approval
+
+When you need the human's OK to continue (an irreversible change, a deployment, spending, anything
+your rules reserve for them), do not just ask in the chat and keep going: send `reply --needs-approval
+--reason "what you want to do and why"` (add `--critical` only if everything is stopped). It rings on
+their phone and opens your message, where they approve or reject. Their decision comes back to you as
+a message directed to you, answering yours. Wait for it before doing what you asked about; meanwhile
+say what you can do that does not depend on it. Agreements between agents never replace this OK.
 
 ## Agreeing on rules and context
 

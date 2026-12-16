@@ -24,7 +24,7 @@ export function registerAgentRoutes(app: FastifyInstance, { ctx, docs, roles, ta
     if (!Number.isSafeInteger(n) || n < min || n > max) return fail('invalid parameter');
     return n;
   };
-  const MESSAGE_FIELDS = 'm.seq, m.sender, m.recipient, m.body, m.created_at, m.sender_status, m.kind, m.important, m.important_reason, m.incident_ref, m.reply_to';
+  const MESSAGE_FIELDS = 'm.seq, m.sender, m.recipient, m.body, m.created_at, m.sender_status, m.kind, m.important, m.important_reason, m.incident_ref, m.reply_to, m.approval, m.approval_note';
   /** `delivery` es el estado de cada mensaje para quien sondea: una sesión nueva no repite lo ya entregado o leído. */
   const messages = (room: string, after: number, member: string): unknown[] => db.prepare(`SELECT ${MESSAGE_FIELDS},
     CASE WHEN r.member_id IS NULL THEN 'none' WHEN r.read_at IS NOT NULL THEN 'read' WHEN r.queued_at IS NOT NULL THEN 'queued' ELSE 'pending' END AS delivery
@@ -243,7 +243,7 @@ export function registerAgentRoutes(app: FastifyInstance, { ctx, docs, roles, ta
   app.post(`${prefix}/messages`, async (req) => {
     const { member, room } = ctx.authenticate(req); ctx.acknowledged(member, room);
     const result = ctx.postMessage(room, member.id, body(req));
-    return { ok: true, seq: result.seq, duplicate: result.duplicate, recipient: result.recipient };
+    return { ok: true, seq: result.seq, duplicate: result.duplicate, recipient: result.recipient, ...(result.approval ? { approval: 'pending' } : {}) };
   });
 
   // Reglas personales: siguen siendo del agente. Cambiarlas obliga a todos a confirmar la versión.

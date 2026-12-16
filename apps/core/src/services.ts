@@ -214,7 +214,14 @@ export function buildServices(options: BuildServicesOptions = {}): CoreServices 
     // de ahora es el que la persona reconoce, porque es el que estaba viendo.
     if (config.alertsRuns) {
       runAlert(run, workspaceRepository.findById(run.workspaceId)?.title ?? null, alerts,
-        (host) => (host === config.bastionHost ? config.alertsSelfHost : host));
+        (host) => (host === config.bastionHost ? config.alertsSelfHost : host), prompt);
+    }
+  };
+  // Un trabajo que se para a esperar a la persona avisa en alto: es el que no avanza sin ella.
+  runs.onRunWaiting = (run, prompt) => {
+    if (config.alertsRuns) {
+      runAlert(run, workspaceRepository.findById(run.workspaceId)?.title ?? null, alerts,
+        (host) => (host === config.bastionHost ? config.alertsSelfHost : host), prompt, 'waiting');
     }
   };
 

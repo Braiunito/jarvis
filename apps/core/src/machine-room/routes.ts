@@ -18,7 +18,7 @@ import { registerAgentRoutes } from './agent-routes.js';
 
 export type RoomModules = { ctx: RoomContext; docs: RoomDocs; roles: RoomRoles; tasks: RoomTasks; attention: RoomAttention };
 
-const MESSAGE_COLUMNS = 'seq, sender, recipient, body, created_at, sender_status, kind, important, important_reason, incident_ref, reply_to';
+const MESSAGE_COLUMNS = 'seq, sender, recipient, body, created_at, sender_status, kind, important, important_reason, incident_ref, reply_to, approval, approval_note, approval_at';
 
 export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreServices): void {
   const ctx = createRoomContext(services);
@@ -108,7 +108,8 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
         (SELECT COUNT(*) FROM machine_messages x WHERE x.room_id = r.id) AS message_count,
         (SELECT COALESCE(MAX(seq), 0) FROM machine_messages x WHERE x.room_id = r.id) AS last_seq,
         (SELECT COALESCE(MAX(seq), 0) FROM machine_messages x WHERE x.room_id = r.id AND x.important = 1) AS last_important_seq,
-        (SELECT COUNT(*) FROM machine_proposals p WHERE p.room_id = r.id AND p.status IN ('open','in_review')) AS open_proposals
+        (SELECT COUNT(*) FROM machine_proposals p WHERE p.room_id = r.id AND p.status IN ('open','in_review')) AS open_proposals,
+        (SELECT COUNT(*) FROM machine_messages x WHERE x.room_id = r.id AND x.approval = 'pending') AS pending_approvals
       FROM machine_rooms r WHERE r.closed_at IS ${closed ? 'NOT NULL' : 'NULL'} ${filter} ORDER BY activity DESC, r.id DESC LIMIT @limit OFFSET @skip`).all({ ...(search ? params : {}), limit, skip });
     const total = (closed: boolean): number => (db.prepare(`SELECT COUNT(*) AS n FROM machine_rooms r WHERE r.closed_at IS ${closed ? 'NOT NULL' : 'NULL'} ${filter}`).get(search ? params : {}) as { n: number }).n;
     const open = status === 'closed' ? [] : page(false, number(query.limit, 200, 500), status === 'open' ? offset : 0);
@@ -281,6 +282,13 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
     const room = ctx.getRoom((req.params as { id: string }).id);
     const result = ctx.postMessage(room, 'user', body(req));
     return { ok: true, seq: result.seq, duplicate: result.duplicate };
+  });
+  /** Aprobar o rechazar lo que una IA pidió para seguir. */
+  app.post(`${prefix}/:id/messages/:seq/approval`, async (req) => {
+    const p = req.params as { id: string; seq: string };
+    if (!/^\d+$/.test(p.seq)) fail('invalid message sequence');
+    const data = body(req);
+    return { ok: true, ...ctx.decideApproval(ctx.getRoom(p.id), Number(p.seq), data.decision, data.note) };
   });
   app.post(`${prefix}/:id/close`, async (req) => {
     const room = ctx.getRoom((req.params as { id: string }).id); ctx.active(room);

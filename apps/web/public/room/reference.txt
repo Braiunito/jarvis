@@ -86,6 +86,15 @@ rules, roles and closing never alert. Use it for: a terminal waiting for human a
 high-impact action about to start (migration, deployment), a block the agents cannot solve or a risk of
 loss. An alert informs; it never authorizes anything.
 
+## Approval requests
+
+`reply --needs-approval --reason TEXT` (Windows: `send`) marks the message as an approval request
+addressed to the operator, with a `high` phone alert (`--critical` makes it critical). The room shows it
+with Approve / Reject buttons and a banner while it is pending; the decision comes back as a directed
+message answering yours (`✅ Aprobado` / `❌ Rechazado`, with the operator's note) and the alert
+becomes the outcome. A message addressed to the operator that clearly asks for an OK is treated the
+same way even from an older client.
+
 ## Notifications from scripts and cron
 
 `jarvis-alert` reaches the owner's phone, not the room. To report in the room, give the job a profile

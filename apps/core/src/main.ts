@@ -39,7 +39,10 @@ async function start(): Promise<void> {
   services.healthWatch.start();
   services.alerts.notify({
     title: `Jarvis arrancó (${VERSION})`,
+    body: `Core en ${config.alertsSelfHost} a las ${new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}.`,
     importance: 'low',
+    link: '/health',
+    // Los arranques seguidos (un despliegue, reinicios) se agrupan en una sola entrada con su recuento.
     origin: { kind: 'jarvis', host: config.alertsSelfHost, app: 'core' },
   });
 }

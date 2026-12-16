@@ -112,7 +112,7 @@ test('dos salas, tres agentes y dos navegadores: todo en vivo, nada filtrado, un
   for (let i = 0; i < 2; i++) expect((await (await a.api.post('/api/machine-room/agent/messages', { data: permission })).json() as { duplicate: boolean }).duplicate).toBe(true);
   const alerts = ((await (await operator.get('/api/alerts')).json()) as { alerts: Array<{ title: string; link: string }> }).alerts;
   expect(alerts.length).toBe(alertsBefore + 1);
-  const raised = alerts.find((x) => x.title.startsWith('Sala importante'))!;
+  const raised = alerts.find((x) => x.title.endsWith(': Terminal detenida esperando permiso'))!;
   expect(raised.link).toBe(`/machine-room/${roomId}?message=${first.seq}`);
   await other.goto(raised.link);
   await expect(other.locator(`[data-room-seq="${first.seq}"]`)).toHaveClass(/machine-highlight/, { timeout: 8000 });

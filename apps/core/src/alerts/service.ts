@@ -10,9 +10,9 @@ import { createHash } from 'node:crypto';
 import type { Database as Db } from 'better-sqlite3';
 import { Value } from '@sinclair/typebox/value';
 import {
-  ALERT_IMPORTANCES, ALERT_ORIGIN_KINDS, CreateAlertRequest, JarvisError, PushSubscriptionRequest,
-  alertImportanceRank,
-  type Alert, type AlertImportance, type AlertList, type AlertOrigin, type AlertOriginKind,
+  ALERT_DETAIL_MAX, ALERT_IMPORTANCES, ALERT_ORIGIN_KINDS, CreateAlertRequest, JarvisError, PushSubscriptionRequest,
+  UpdateAlertRequest, alertImportanceRank,
+  type Alert, type AlertAction, type AlertImportance, type AlertList, type AlertOrigin, type AlertOriginKind,
   type AlertPushPayload, type PushDevice, type PushStatus,
 } from '@jarvis/contracts';
 import type { Clock } from '../platform/clock.js';
@@ -34,6 +34,12 @@ interface AlertRow {
   remote_ip: string | null;
   read_at: string | null;
   pushed_to: number;
+  detail: string | null;
+  actions: string | null;
+  alert_key: string | null;
+  updated_at: string | null;
+  revision: number;
+  repeat_count: number;
 }
 
 interface SubscriptionRow {
@@ -60,7 +66,23 @@ const toAlert = (row: AlertRow): Alert => ({
   origin: { kind: row.origin_kind as AlertOriginKind, host: row.origin_host, app: row.origin_app },
   readAt: row.read_at,
   pushedTo: row.pushed_to,
+  detail: row.detail,
+  actions: parseActions(row.actions),
+  key: row.alert_key,
+  updatedAt: row.updated_at ?? row.created_at,
+  revision: row.revision ?? 1,
+  count: row.repeat_count ?? 1,
 });
+
+function parseActions(raw: string | null): AlertAction[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((item): item is AlertAction => Boolean(item && typeof item === 'object' && 'label' in item && 'href' in item)) : [];
+  } catch {
+    return [];
+  }
+}
 
 /** El id de un dispositivo: resume el endpoint sin enseñarlo, que con él se le podría escribir. */
 export const deviceId = (endpoint: string): string =>
@@ -100,6 +122,41 @@ function safeLink(link: string | undefined | null): string | null {
   throw new JarvisError('VALIDATION_FAILED', 'link must be a console path (/runs/…) or an http(s) URL');
 }
 
+/**
+ * El destino de una alerta: `link`, `href` y `redirect` son la misma cosa con tres nombres, porque
+ * cada cliente la llama distinto. Si llegan varios y no coinciden, mejor un error que elegir mal.
+ */
+export function resolveLink(input: { link?: string | null; href?: string | null; redirect?: string | null }): string | null | undefined {
+  const given = [input.link, input.href, input.redirect].filter((value) => value !== undefined);
+  if (given.length === 0) return undefined;
+  const values = [...new Set(given.map((value) => value ?? null))];
+  if (values.length > 1) throw new JarvisError('VALIDATION_FAILED', 'link, href and redirect point to different places; send only one');
+  return safeLink(values[0]);
+}
+
+function safeActions(actions: AlertAction[] | undefined): AlertAction[] | undefined {
+  if (actions === undefined) return undefined;
+  return actions.slice(0, 3).map((action) => {
+    const label = action.label.trim().slice(0, 40);
+    const href = safeLink(action.href);
+    if (!label || !href) throw new JarvisError('VALIDATION_FAILED', 'each action needs a label and a console path or http(s) URL');
+    return { label, href };
+  });
+}
+
+/** El detalle conserva el final si se pasa del tope: al ir añadiendo progreso, lo último es lo que importa. */
+const clampDetail = (text: string | null | undefined): string | null => {
+  const value = text?.trim();
+  if (!value) return null;
+  return value.length > ALERT_DETAIL_MAX ? `…${value.slice(value.length - ALERT_DETAIL_MAX + 1)}` : value;
+};
+
+const maxImportance = (a: AlertImportance, b: AlertImportance): AlertImportance =>
+  (alertImportanceRank(a) >= alertImportanceRank(b) ? a : b);
+
+/** Lo mismo que vuelve a llegar sin leer en este plazo se agrupa en vez de sumar otra alerta. */
+const COALESCE_MS = 10 * 60_000;
+
 /** Cómo de urgente se lo pide el core al servicio de push: lo grave despierta al teléfono. */
 const URGENCY: Record<AlertImportance, PushUrgency> = {
   low: 'low', normal: 'normal', high: 'high', critical: 'high',
@@ -128,7 +185,20 @@ export interface CreateAlertInput {
   link?: string | null;
   origin: AlertOrigin;
   remoteIp?: string | null;
+  /** Contexto largo en markdown. */
+  detail?: string | null;
+  actions?: AlertAction[];
+  /** La misma clave actualiza la misma alerta (dentro del mismo tipo de origen). */
+  key?: string | null;
+  /** `false`: guardar sin hacer sonar. */
+  notify?: boolean;
+  /** `false`: no agrupar con una alerta igual reciente. */
+  coalesce?: boolean;
+  /** Al actualizar la de su clave, reemplazar la notificación sin volver a sonar (un asunto que se resolvió). */
+  quiet?: boolean;
 }
+
+export type SaveMode = 'created' | 'updated' | 'coalesced';
 
 /** Fallos seguidos a partir de los cuales un dispositivo se da por perdido y se olvida. */
 const MAX_FAILURES = 20;
@@ -200,6 +270,17 @@ export class AlertService {
 
   /** Guarda la alerta. El envío push sale aparte con `dispatch`. */
   record(input: CreateAlertInput): Alert {
+    return this.save(input).alert;
+  }
+
+  /**
+   * Guarda una alerta nueva, actualiza la de su clave o la agrupa con una igual reciente.
+   *
+   * La clave es de quien manda: un hilo de progreso, un incidente que se resuelve, una sesión que
+   * pasa de «te necesita» a «terminó». Sin clave, lo mismo que vuelve a llegar (mismo origen y
+   * título, sin leer, en diez minutos) se agrupa: sube el recuento en vez de llenar la bandeja.
+   */
+  save(input: CreateAlertInput): { alert: Alert; mode: SaveMode; before: Alert | null } {
     const importance = input.importance ?? 'normal';
     if (!ALERT_IMPORTANCES.includes(importance)) {
       throw new JarvisError('VALIDATION_FAILED', `unknown importance ${String(importance)}`);
@@ -209,47 +290,152 @@ export class AlertService {
     }
     const title = input.title.trim().slice(0, 200);
     if (!title) throw new JarvisError('VALIDATION_FAILED', 'title is required');
+    const now = this.#clock.nowIso();
+    const body = input.body?.trim() ? input.body.trim().slice(0, 4000) : null;
+    const detail = clampDetail(input.detail);
+    const link = safeLink(input.link);
+    const actions = safeActions(input.actions) ?? [];
+    const host = input.origin.host.trim().slice(0, 64) || 'desconocido';
+    const app = input.origin.app?.trim().slice(0, 64) || null;
+    const key = input.key?.trim() || null;
+
+    const update = (existing: AlertRow, mode: SaveMode): { alert: Alert; mode: SaveMode; before: Alert | null } => {
+      const next = mode === 'coalesced' ? maxImportance(existing.importance as AlertImportance, importance) : importance;
+      this.#db.prepare(`UPDATE alerts SET title = ?, body = ?, detail = ?, link = ?, actions = ?, importance = ?, origin_host = ?, origin_app = ?,
+        updated_at = ?, revision = revision + 1, repeat_count = repeat_count + 1, read_at = NULL WHERE id = ?`)
+        // Lo que no se vuelve a mandar se conserva: actualizar el título no borra el detalle ni el destino.
+        .run(title, body, detail ?? existing.detail, link ?? existing.link,
+          actions.length ? JSON.stringify(actions) : existing.actions, next, host, app, now, existing.id);
+      return { alert: this.get(existing.id)!, mode, before: toAlert(existing) };
+    };
+
+    if (key) {
+      const existing = this.#db.prepare('SELECT * FROM alerts WHERE alert_key = ? AND origin_kind = ? ORDER BY created_at DESC LIMIT 1')
+        .get(key, input.origin.kind) as AlertRow | undefined;
+      if (existing) return update(existing, 'updated');
+    } else if (input.coalesce !== false) {
+      const since = new Date(this.#clock.nowMs() - COALESCE_MS).toISOString();
+      const twin = this.#db.prepare(`SELECT * FROM alerts WHERE origin_kind = ? AND origin_host = ? AND COALESCE(origin_app, '') = ?
+        AND title = ? AND read_at IS NULL AND alert_key IS NULL AND COALESCE(updated_at, created_at) >= ? ORDER BY created_at DESC LIMIT 1`)
+        .get(input.origin.kind, host, app ?? '', title, since) as AlertRow | undefined;
+      if (twin) return update(twin, 'coalesced');
+    }
+
     const row: AlertRow = {
       id: opaqueId('al'),
-      created_at: this.#clock.nowIso(),
+      created_at: now,
       importance,
       title,
-      body: input.body?.trim() ? input.body.trim().slice(0, 4000) : null,
-      link: safeLink(input.link),
+      body,
+      link,
       origin_kind: input.origin.kind,
-      origin_host: input.origin.host.trim().slice(0, 64) || 'desconocido',
-      origin_app: input.origin.app?.trim().slice(0, 64) || null,
+      origin_host: host,
+      origin_app: app,
       remote_ip: input.remoteIp ?? null,
       read_at: null,
       pushed_to: 0,
+      detail,
+      actions: actions.length ? JSON.stringify(actions) : null,
+      alert_key: key,
+      updated_at: now,
+      revision: 1,
+      repeat_count: 1,
     };
     this.#db.prepare(`INSERT INTO alerts
-      (id, created_at, importance, title, body, link, origin_kind, origin_host, origin_app, remote_ip, read_at, pushed_to)
-      VALUES (@id, @created_at, @importance, @title, @body, @link, @origin_kind, @origin_host, @origin_app, @remote_ip, @read_at, @pushed_to)`)
+      (id, created_at, importance, title, body, link, origin_kind, origin_host, origin_app, remote_ip, read_at, pushed_to,
+       detail, actions, alert_key, updated_at, revision, repeat_count)
+      VALUES (@id, @created_at, @importance, @title, @body, @link, @origin_kind, @origin_host, @origin_app, @remote_ip, @read_at, @pushed_to,
+       @detail, @actions, @alert_key, @updated_at, @revision, @repeat_count)`)
       .run(row);
     this.prune();
-    return toAlert(row);
+    return { alert: toAlert(row), mode: 'created', before: null };
+  }
+
+  /**
+   * Avisar de lo que acaba de guardarse. Una alerta nueva suena; una actualizada reemplaza su
+   * notificación (misma etiqueta), y sólo vuelve a sonar si es un hecho nuevo de su hilo o si subió
+   * de importancia. Una repetición agrupada no vuelve a sonar.
+   */
+  #announce(saved: { alert: Alert; mode: SaveMode; before: Alert | null }, notify: boolean, quiet = false): Promise<number> {
+    if (!notify) return Promise.resolve(saved.alert.pushedTo);
+    if (saved.mode === 'created') return this.dispatch(saved.alert);
+    const rose = saved.before ? alertImportanceRank(saved.alert.importance) > alertImportanceRank(saved.before.importance) : false;
+    return this.dispatch(saved.alert, {
+      replace: true,
+      renotify: !quiet && (saved.mode === 'updated' || rose),
+      ...(saved.before ? { reach: saved.before.importance } : {}),
+    });
   }
 
   /** Guardar y avisar, esperando al envío: lo que usa la API, que quiere saber a cuántos llegó. */
-  async create(input: CreateAlertInput): Promise<Alert> {
-    const alert = this.record(input);
-    const pushedTo = await this.dispatch(alert);
-    return { ...alert, pushedTo };
+  async create(input: CreateAlertInput): Promise<Alert & { mode: SaveMode }> {
+    const saved = this.save(input);
+    const pushedTo = await this.#announce(saved, input.notify !== false, input.quiet);
+    return { ...saved.alert, pushedTo, mode: saved.mode };
   }
 
   /** Guardar y avisar sin esperar: lo que usa Jarvis desde dentro, que no puede quedarse colgado. */
   notify(input: CreateAlertInput): Alert | null {
     try {
-      const alert = this.record(input);
-      const pending = this.dispatch(alert).catch(() => 0);
+      const saved = this.save(input);
+      const pending = this.#announce(saved, input.notify !== false, input.quiet).catch(() => 0);
       this.#inflight.add(pending);
       void pending.finally(() => this.#inflight.delete(pending));
-      return alert;
+      return saved.alert;
     } catch (error) {
       this.#options.onWarn?.(`alert not recorded: ${(error as Error).message}`);
       return null;
     }
+  }
+
+  get(id: string): Alert | null {
+    const row = this.#db.prepare('SELECT * FROM alerts WHERE id = ?').get(id) as AlertRow | undefined;
+    return row ? toAlert(row) : null;
+  }
+
+  parseUpdate(body: unknown): UpdateAlertRequest {
+    if (!Value.Check(UpdateAlertRequest, body)) {
+      const first = [...Value.Errors(UpdateAlertRequest, body)][0];
+      throw new JarvisError('VALIDATION_FAILED', first ? `${first.path || 'body'}: ${first.message}` : 'invalid alert update');
+    }
+    return body;
+  }
+
+  /**
+   * Editar una alerta: completar su detalle, cambiar su destino o su importancia, ir contando el
+   * progreso. Por la API sólo se editan las que entraron por la API: las de Jarvis no son suyas.
+   */
+  async update(id: string, patch: UpdateAlertRequest, actor: { api: boolean }): Promise<Alert> {
+    const row = this.#db.prepare('SELECT * FROM alerts WHERE id = ?').get(id) as AlertRow | undefined;
+    if (!row) throw new JarvisError('NOT_FOUND', `unknown alert ${id}`);
+    if (actor.api && row.origin_kind !== 'api') throw new JarvisError('FORBIDDEN', 'the alerts key can only edit alerts created through the API');
+    const before = toAlert(row);
+    const link = resolveLink(patch);
+    let detail = patch.detail === undefined ? row.detail : clampDetail(patch.detail);
+    if (patch.appendDetail) detail = clampDetail(`${detail ? `${detail}\n\n` : ''}${patch.appendDetail}`);
+    const actions = safeActions(patch.actions);
+    const next = {
+      title: patch.title?.trim().slice(0, 200) || row.title,
+      body: patch.body === undefined ? row.body : (patch.body?.trim() ? patch.body.trim().slice(0, 4000) : null),
+      detail,
+      link: link === undefined ? row.link : link,
+      actions: actions === undefined ? row.actions : (actions.length ? JSON.stringify(actions) : null),
+      importance: patch.importance ?? row.importance,
+    };
+    this.#db.prepare(`UPDATE alerts SET title = @title, body = @body, detail = @detail, link = @link, actions = @actions, importance = @importance,
+      updated_at = @at, revision = revision + 1${patch.notify ? ', read_at = NULL' : ''} WHERE id = @id`)
+      .run({ ...next, at: this.#clock.nowIso(), id });
+    const alert = this.get(id)!;
+    if (patch.notify) {
+      const pushedTo = await this.dispatch(alert, { replace: true, renotify: true, reach: before.importance });
+      return { ...alert, pushedTo };
+    }
+    return alert;
+  }
+
+  /** Borrar de una vez todo lo ya leído. */
+  clearRead(): number {
+    return this.#db.prepare('DELETE FROM alerts WHERE read_at IS NOT NULL').run().changes;
   }
 
   /** Espera a los envíos que estén en vuelo. Para las pruebas y para apagar con orden. */
@@ -264,10 +450,16 @@ export class AlertService {
     kind?: AlertOriginKind;
     host?: string;
     unreadOnly?: boolean;
+    q?: string;
   } = {}): AlertList {
     const where: string[] = [];
     const params: unknown[] = [];
-    if (query.before) { where.push('created_at < ?'); params.push(query.before); }
+    if (query.before) { where.push('COALESCE(updated_at, created_at) < ?'); params.push(query.before); }
+    if (query.q?.trim()) {
+      const like = `%${query.q.trim().slice(0, 100).replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      where.push("(title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\' OR detail LIKE ? ESCAPE '\\' OR origin_app LIKE ? ESCAPE '\\' OR origin_host LIKE ? ESCAPE '\\')");
+      params.push(like, like, like, like, like);
+    }
     if (query.importance?.length) {
       where.push(`importance IN (${query.importance.map(() => '?').join(',')})`);
       params.push(...query.importance);
@@ -277,7 +469,7 @@ export class AlertService {
     if (query.unreadOnly) where.push('read_at IS NULL');
     const limit = Math.min(Math.max(query.limit ?? 50, 1), 200);
     const rows = this.#db.prepare(`SELECT * FROM alerts ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-      ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(...params, limit) as AlertRow[];
+      ORDER BY COALESCE(updated_at, created_at) DESC, rowid DESC LIMIT ?`).all(...params, limit) as AlertRow[];
 
     const unreadRows = this.#db.prepare(
       'SELECT importance, COUNT(*) AS n FROM alerts WHERE read_at IS NULL GROUP BY importance',
@@ -309,9 +501,9 @@ export class AlertService {
   /** Lo viejo se va solo: 30 días y, como mucho, unas cuantas miles. */
   prune(): void {
     const cutoff = new Date(this.#clock.nowMs() - this.#options.retentionDays * 86_400_000).toISOString();
-    this.#db.prepare('DELETE FROM alerts WHERE created_at < ?').run(cutoff);
+    this.#db.prepare('DELETE FROM alerts WHERE COALESCE(updated_at, created_at) < ?').run(cutoff);
     this.#db.prepare(`DELETE FROM alerts WHERE id IN (
-      SELECT id FROM alerts ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?)`).run(this.#options.maxStored);
+      SELECT id FROM alerts ORDER BY COALESCE(updated_at, created_at) DESC, rowid DESC LIMIT -1 OFFSET ?)`).run(this.#options.maxStored);
   }
 
   // ---- dispositivos ---------------------------------------------------------
@@ -351,9 +543,12 @@ export class AlertService {
    *
    * `low` no suena nunca: es «que conste», no «mírame».
    */
-  async dispatch(alert: Alert): Promise<number> {
-    if (alert.importance === 'low') return 0;
-    const rank = alertImportanceRank(alert.importance);
+  async dispatch(alert: Alert, options: { replace?: boolean; renotify?: boolean; reach?: AlertImportance } = {}): Promise<number> {
+    // Una actualización llega también a quien recibió la versión anterior, para reemplazarla en su
+    // pantalla aunque la nueva sea de menos importancia (una caída que se resolvió).
+    const reach = options.replace && options.reach ? maxImportance(alert.importance, options.reach) : alert.importance;
+    if (reach === 'low') return 0;
+    const rank = alertImportanceRank(reach);
     const targets = (this.#db.prepare('SELECT * FROM push_subscriptions').all() as SubscriptionRow[])
       .filter((row) => alertImportanceRank(row.min_importance as AlertImportance) <= rank);
     if (targets.length === 0) return 0;
@@ -369,6 +564,8 @@ export class AlertService {
     const payload: AlertPushPayload = {
       id: alert.id, title: alert.title, body: alert.body, importance: alert.importance,
       origin: alert.origin, link: alert.link, createdAt: alert.createdAt,
+      actions: alert.actions.slice(0, 2), count: alert.count,
+      ...(options.replace ? { replace: true, renotify: options.renotify === true } : {}),
     };
     // Un mensaje cifrado cabe en 4 KiB: el cuerpo se recorta para el aviso, no en la bandeja.
     const message = Buffer.from(JSON.stringify({ ...payload, body: payload.body?.slice(0, 1500) ?? null }));
@@ -376,7 +573,7 @@ export class AlertService {
     const results = await Promise.all(targets.map(async (target) => ({
       target,
       result: await this.#send(target, message, {
-        keys, subject: this.#options.pushSubject, urgency: URGENCY[alert.importance],
+        keys, subject: this.#options.pushSubject, urgency: options.replace && !options.renotify ? 'low' : URGENCY[alert.importance],
       }),
     })));
 

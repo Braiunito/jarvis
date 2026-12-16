@@ -189,3 +189,25 @@ They are copies: anything you change here is lost when the run ends.
     expect(turns[0]?.attachments).toHaveLength(1);
   });
 });
+
+describe('el turno en curso', () => {
+  it('un aviso del arnés delante de lo pedido no impide reconocer el trabajo, y no se pinta como texto de la persona', () => {
+    const reminder = '<system-reminder>\nAttribution for git commits…\n</system-reminder>\n';
+    expect(parsePrompt(`${reminder}bien, otro cambio`).text).toBe('bien, otro cambio');
+    const turns = buildTurns([
+      msg('user', `${reminder}bien, otro cambio en las notificaciones`, '2026-12-16T15:31:29Z'),
+      msg('assistant', 'Empiezo por ver el estado.', '2026-12-16T15:31:35Z'),
+    ], [run('r1', 'bien, otro cambio en las notificaciones', '2026-12-16T15:31:25Z', { status: 'running', finishedAt: null, resultSummary: null })]);
+    expect(turns).toHaveLength(1);
+    expect(turns[0]).toMatchObject({ kind: 'run', prompt: 'bien, otro cambio en las notificaciones' });
+  });
+
+  it('un trabajo en marcha sin su turno en el transcript va al final, no arriba de lo último que se dijo', () => {
+    const turns = buildTurns([
+      msg('user', 'pregunta anterior', '2026-12-16T15:00:00Z'),
+      msg('assistant', 'respuesta anterior', '2026-12-16T15:00:10Z'),
+      msg('user', 'algo escrito desde la terminal', '2026-12-16T15:31:40Z'),
+    ], [run('r2', 'pedido que aún no llegó al transcript', '2026-12-16T15:31:25Z', { status: 'running', finishedAt: null, resultSummary: null })]);
+    expect(turns.map((turn) => turn.kind)).toEqual(['transcript', 'transcript', 'run']);
+  });
+});

@@ -567,6 +567,7 @@ export interface AlertFilter {
   kind?: AlertOriginKind;
   host?: string;
   unread?: boolean;
+  q?: string;
 }
 
 const ALERT_PAGE = 50;
@@ -577,6 +578,7 @@ const alertSearch = (filter: AlertFilter, extra: Record<string, string> = {}): s
   if (filter.kind) params.set('kind', filter.kind);
   if (filter.host) params.set('host', filter.host);
   if (filter.unread) params.set('unread', '1');
+  if (filter.q?.trim()) params.set('q', filter.q.trim());
   return `?${params.toString()}`;
 };
 
@@ -605,9 +607,35 @@ export function useAlerts(filter: AlertFilter) {
     })}`),
     initialPageParam: null as string | null,
     getNextPageParam: (last) =>
-      last.alerts.length >= ALERT_PAGE ? last.alerts.at(-1)?.createdAt ?? null : null,
+      // La bandeja se ordena por el último movimiento de cada alerta, y la página sigue ese orden.
+      last.alerts.length >= ALERT_PAGE ? (last.alerts.at(-1)?.updatedAt ?? last.alerts.at(-1)?.createdAt) ?? null : null,
     staleTime: 10_000,
     refetchInterval: 30_000,
+  });
+}
+
+/** Lo último, para el desplegable de la campana: sólo se pide mientras está abierto. */
+export const useAlertPreview = (enabled: boolean): UseQueryResult<AlertList> => useQuery({
+  queryKey: ['alerts', 'preview'],
+  queryFn: () => get<AlertList>('/api/alerts?limit=6'),
+  enabled,
+  staleTime: 5_000,
+});
+
+/** Una alerta concreta: la que abre un enlace `/alerts/<id>` aunque no esté en la página cargada. */
+export const useAlert = (id: string | null): UseQueryResult<Alert> => useQuery({
+  queryKey: ['alerts', 'one', id],
+  queryFn: () => get<Alert>(`/api/alerts/${encodeURIComponent(id ?? '')}`),
+  enabled: Boolean(id),
+  retry: 0,
+});
+
+export function useClearReadAlerts() {
+  const client = useQueryClient();
+  return useMutation({
+    retry: 0,
+    mutationFn: () => post<{ removed: number }>('/api/alerts/clear', {}),
+    onSuccess: () => { void client.invalidateQueries({ queryKey: keys.alerts }); },
   });
 }
 

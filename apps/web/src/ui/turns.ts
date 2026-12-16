@@ -26,7 +26,9 @@ export type PromptAttachment = { name: string; mime: string; size: number | null
 /** Separa únicamente el preámbulo de adjuntos generado por Jarvis, no el texto del usuario. */
 export function parsePrompt(input: string): { text: string; attachments: PromptAttachment[] } {
   const attachments: PromptAttachment[] = [];
-  const withoutEnvironment = stripForkContext(input.replace(/(?:\s*<jarvis_(canvas|room)_instructions>[^]*?<\/jarvis_\1_instructions>)+\s*$/i, ''))
+  // Lo que el arnés del agente inyecta (`<system-reminder>`) no lo escribió la persona.
+  const withoutHarness = input.replace(/<system-reminder>[^]*?<\/system-reminder>\s*/gi, '');
+  const withoutEnvironment = stripForkContext(withoutHarness.replace(/(?:\s*<jarvis_(canvas|room)_instructions>[^]*?<\/jarvis_\1_instructions>)+\s*$/i, ''))
     .replace(/<environment_context>[^]*?<\/environment_context>/gi, '')
     .replace(/<environment_context>[^]*$/i, '');
   const text = withoutEnvironment.replace(/^\s*\[jarvis attachments\] The core staged these user-provided files on this execution host\.\r?\n(?:[^\n]*\n)*?(?=\s*\n|$)/i, (block) => {
@@ -61,6 +63,8 @@ export type Turn =
     attachments: PromptAttachment[];
     messages: TranscriptMessage[];
   };
+
+const ACTIVE = new Set(['queued', 'preparing', 'running', 'cancelling', 'waiting']);
 
 const normalize = (text: string): string => text.replace(/\s+/g, ' ').trim().toLowerCase();
 
@@ -176,9 +180,12 @@ export function buildTurns(messages: TranscriptMessage[], runs: Run[]): Turn[] {
   });
 
   for (const run of loose) {
+    // Un trabajo en marcha es el turno actual: va al final aunque su hora sea anterior a la del
+    // último mensaje del transcript, que es lo que lo dejaba arriba de lo que acababa de pedirse.
+    const current = ACTIVE.has(run.status);
     result.push({
       turn: { kind: 'run', key: `r${run.id}`, at: run.createdAt, prompt: parsePrompt(stripForkPreview(run.promptPreview ?? '')).text || null, answer: runAnswer(run), attachments: parsePrompt(run.promptPreview ?? '').attachments, run },
-      time: Date.parse(run.createdAt),
+      time: current ? Number.MAX_SAFE_INTEGER : Date.parse(run.createdAt),
       order: Number.MAX_SAFE_INTEGER,
     });
   }

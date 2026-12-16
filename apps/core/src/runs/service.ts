@@ -85,6 +85,9 @@ export class RunService {
    */
   onRunFinished: ((run: Run, prompt: string) => void) | null = null;
 
+  /** Un trabajo que se queda esperando una respuesta o un permiso de la persona. Mismo trato de gancho. */
+  onRunWaiting: ((run: Run, prompt: string) => void) | null = null;
+
   /**
    * Lo que el agente contó sobre la cuota de su cuenta mientras trabajaba.
    *
@@ -465,6 +468,13 @@ export class RunService {
 
     this.#deps.bus.notify(runId);
     const updated = repository.find(runId) as Run;
+    if (to === 'waiting' && this.onRunWaiting) {
+      try {
+        this.onRunWaiting(updated, row.prompt);
+      } catch {
+        // Igual que al terminar: avisar es accesorio.
+      }
+    }
     if (isTerminalStatus(to) && !steered && this.onRunFinished) {
       try {
         this.onRunFinished(updated, row.prompt);

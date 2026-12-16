@@ -5,6 +5,7 @@ import {
 } from '@jarvis/contracts';
 import { identityOf } from '../app.js';
 import type { CoreServices } from '../services.js';
+import { resolveLink } from './service.js';
 
 /**
  * La IP que vio el gateway. La pone él en cada petición que reenvía —y borra la que traiga el
@@ -25,22 +26,27 @@ export function registerAlertRoutes(app: FastifyInstance, services: CoreServices
     alerts.takeApiSlot();
     const ip = request.headers[CLIENT_IP_HEADER];
     const remoteIp = typeof ip === 'string' && ip ? ip : null;
-    const alert = await alerts.create({
+    const { mode, ...alert } = await alerts.create({
       title: body.title,
       body: body.body ?? null,
       importance: body.importance ?? 'normal',
-      link: body.link ?? null,
+      link: resolveLink(body) ?? null,
       origin: { kind: 'api', host: body.host ?? remoteIp ?? 'desconocido', app: body.app ?? null },
       remoteIp,
+      detail: body.detail ?? null,
+      ...(body.actions ? { actions: body.actions } : {}),
+      key: body.key ?? null,
+      ...(body.notify === false ? { notify: false } : {}),
     });
-    request.log.info({ alert: alert.id, importance: alert.importance, host: alert.origin.host, by: identityOf(request).username },
+    request.log.info({ alert: alert.id, importance: alert.importance, host: alert.origin.host, mode, by: identityOf(request).username },
       'alert received');
-    return reply.code(201).send(alert);
+    // 201 si es nueva; 200 si actualizó la de su clave o se agrupó con una igual reciente.
+    return reply.code(mode === 'created' ? 201 : 200).send({ ...alert, mode });
   });
 
   app.get('/api/alerts', async (request, reply) => {
     const query = (request.query ?? {}) as {
-      limit?: string; before?: string; importance?: string; kind?: string; host?: string; unread?: string;
+      limit?: string; before?: string; importance?: string; kind?: string; host?: string; unread?: string; q?: string;
     };
     const importance = (query.importance ?? '').split(',').map((value) => value.trim()).filter(Boolean);
     if (importance.some((value) => !(ALERT_IMPORTANCES as readonly string[]).includes(value))) {
@@ -56,8 +62,28 @@ export function registerAlertRoutes(app: FastifyInstance, services: CoreServices
       ...(query.kind ? { kind: query.kind as AlertOriginKind } : {}),
       ...(query.host ? { host: query.host } : {}),
       unreadOnly: query.unread === '1' || query.unread === 'true',
+      ...(query.q ? { q: query.q } : {}),
     }));
   });
+
+  app.get('/api/alerts/:id', async (request, reply) => {
+    const alert = alerts.get((request.params as { id: string }).id);
+    if (!alert) throw new JarvisError('NOT_FOUND', 'unknown alert');
+    return reply.send(alert);
+  });
+
+  /**
+   * Editar una alerta. Con la clave de la API, sólo las que entraron por la API —el gateway deja
+   * pasar la clave aquí además de en el alta— y con el mismo tope por minuto.
+   */
+  app.patch('/api/alerts/:id', async (request, reply) => {
+    const api = identityOf(request).userId === 'svc:alerts-api';
+    const patch = alerts.parseUpdate(request.body ?? {});
+    if (api) alerts.takeApiSlot();
+    return reply.send(await alerts.update((request.params as { id: string }).id, patch, { api }));
+  });
+
+  app.post('/api/alerts/clear', async (_request, reply) => reply.send({ removed: alerts.clearRead() }));
 
   app.post('/api/alerts/read', async (request, reply) => {
     const body = (request.body ?? {}) as MarkAlertsReadRequest;

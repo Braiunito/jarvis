@@ -2,7 +2,9 @@
 # Manda una alerta a Jarvis: aparece en la campana de la consola y, según su importancia, suena en
 # los dispositivos con notificaciones activadas.
 #
-#   jarvis-alert [-i low|normal|high|critical] [-a remitente] [-l enlace] [-H máquina] "título" [cuerpo|-]
+#   jarvis-alert [-i low|normal|high|critical] [-a remitente] [-l enlace] [-H máquina]
+#                [-d detalle|-] [-k clave] [-A "etiqueta=destino"]... [-q] "título" [cuerpo|-]
+#   jarvis-alert -u ID [-i …] [-l …] [-d detalle|-] [-D añadir|-] [-A …] [-q|-n] ["título"] [cuerpo]
 #
 #   -i  importancia. `low` sólo se apunta; `normal` y `high` suenan; `critical` se queda en pantalla.
 #       Por defecto, normal.
@@ -10,7 +12,12 @@
 #       defecto «claude-code».
 #   -l  a dónde lleva tocarla: una ruta de la consola (/runs/r…) o una URL http(s).
 #   -H  la máquina de origen. Por defecto, JARVIS_ALERTS_HOST o `hostname`.
-#   cuerpo  el detalle; con `-` se lee de la entrada estándar.
+#   -d  detalle largo en markdown (se ve al abrir la alerta); con `-` se lee de la entrada estándar.
+#   -k  clave: la misma clave actualiza la misma alerta en vez de crear otra (un hilo de progreso).
+#   -A  un botón «etiqueta=destino» (ruta de la consola o URL); hasta 3.
+#   -q  guardar o actualizar sin hacer sonar ningún dispositivo.
+#   -u  editar la alerta ID (sólo las creadas por la API). -D añade al final del detalle; -n vuelve a sonar.
+#   cuerpo  una o dos líneas; con `-` se lee de la entrada estándar.
 #
 # Lee la URL y la clave de JARVIS_ALERTS_URL / JARVIS_ALERTS_KEY o, si no están, de
 # ~/.config/jarvis/alerts.env. La clave sólo sirve para crear alertas.
@@ -19,7 +26,7 @@
 # petición falló. Nunca espera más de 20 segundos: un aviso no puede colgar la tarea que avisa.
 set -euo pipefail
 
-usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; }
 
 config="${JARVIS_ALERTS_CONFIG:-$HOME/.config/jarvis/alerts.env}"
 if [[ -z "${JARVIS_ALERTS_KEY:-}" || -z "${JARVIS_ALERTS_URL:-}" ]] && [[ -r "$config" ]]; then
@@ -32,15 +39,29 @@ if [[ -z "${JARVIS_ALERTS_KEY:-}" || -z "${JARVIS_ALERTS_URL:-}" ]] && [[ -r "$c
   done < <(grep -E '^JARVIS_ALERTS_[A-Z]+=' "$config")
 fi
 
-importance=normal
+importance=""
 app=""
 link=""
+detail=""
+append=""
+key=""
+update=""
+quiet=""
+ring=""
+actions=()""
 host="${JARVIS_ALERTS_HOST:-$(hostname 2>/dev/null || echo desconocido)}"
 [[ -n "${CLAUDECODE:-}" ]] && app="claude-code"
 
-while getopts ":i:a:l:H:h" opt; do
+while getopts ":i:a:l:H:d:D:k:A:u:qnh" opt; do
   case "$opt" in
     i) importance="$OPTARG" ;;
+    d) detail="$OPTARG" ;;
+    D) append="$OPTARG" ;;
+    k) key="$OPTARG" ;;
+    A) actions+=("$OPTARG") ;;
+    u) update="$OPTARG" ;;
+    q) quiet=1 ;;
+    n) ring=1 ;;
     a) app="$OPTARG" ;;
     l) link="$OPTARG" ;;
     H) host="$OPTARG" ;;
@@ -52,47 +73,66 @@ shift $((OPTIND - 1))
 
 title="${1:-}"
 body="${2:-}"
-if [[ -z "$title" ]]; then usage >&2; exit 1; fi
+if [[ -z "$title" && -z "$update" ]]; then usage >&2; exit 1; fi
+stdin_uses=0
+for value in "$body" "$detail" "$append"; do [[ "$value" == "-" ]] && stdin_uses=$((stdin_uses + 1)); done
+if (( stdin_uses > 1 )); then echo "jarvis-alert: sólo uno de cuerpo, -d o -D puede leer la entrada estándar" >&2; exit 1; fi
 if [[ "$body" == "-" ]]; then body="$(cat)"; fi
-case "$importance" in low|normal|high|critical) ;; *) echo "jarvis-alert: importancia desconocida: $importance" >&2; exit 1 ;; esac
+if [[ "$detail" == "-" ]]; then detail="$(cat)"; fi
+if [[ "$append" == "-" ]]; then append="$(cat)"; fi
+case "${importance:-normal}" in low|normal|high|critical) ;; *) echo "jarvis-alert: importancia desconocida: $importance" >&2; exit 1 ;; esac
+for action in "${actions[@]}"; do
+  [[ "$action" == *=* ]] || { echo "jarvis-alert: -A espera «etiqueta=destino»: $action" >&2; exit 1; }
+done
 
 if [[ -z "${JARVIS_ALERTS_URL:-}" || -z "${JARVIS_ALERTS_KEY:-}" ]]; then
   echo "jarvis-alert: falta JARVIS_ALERTS_URL o JARVIS_ALERTS_KEY (ni en el entorno ni en $config)" >&2
   exit 1
 fi
 
-# El JSON lo arma jq o python: escapar a mano en bash rompe con la primera comilla del cuerpo.
-if command -v jq >/dev/null 2>&1; then
-  payload="$(jq -n --arg title "$title" --arg body "$body" --arg importance "$importance" \
-    --arg host "$host" --arg app "$app" --arg link "$link" \
-    '{title: $title[0:200], importance: $importance, host: $host}
-     + (if $body != "" then {body: $body[0:4000]} else {} end)
-     + (if $app != "" then {app: $app} else {} end)
-     + (if $link != "" then {link: $link} else {} end)')"
-else
-  payload="$(TITLE="$title" BODY="$body" IMPORTANCE="$importance" HOST="$host" APP="$app" LINK="$link" python3 -c '
+# El JSON lo arma python, que ya hace falta para el hook: escapar a mano en bash rompe con la primera comilla.
+payload="$(TITLE="$title" BODY="$body" IMPORTANCE="$importance" HOST="$host" APP="$app" LINK="$link" DETAIL="$detail" \
+  APPEND="$append" KEY="$key" QUIET="$quiet" RING="$ring" UPDATE="$update" ACTIONS="$(printf '%s\n' "${actions[@]}")" python3 -c '
 import json, os
 e = os.environ
-d = {"title": e["TITLE"][:200], "importance": e["IMPORTANCE"], "host": e["HOST"]}
+update = bool(e["UPDATE"])
+d = {}
+if e["TITLE"]: d["title"] = e["TITLE"][:200]
 if e["BODY"]: d["body"] = e["BODY"][:4000]
-if e["APP"]: d["app"] = e["APP"]
+if e["IMPORTANCE"]: d["importance"] = e["IMPORTANCE"]
+elif not update: d["importance"] = "normal"
 if e["LINK"]: d["link"] = e["LINK"]
+if e["DETAIL"]: d["detail"] = e["DETAIL"][:20000]
+acts = [line.split("=", 1) for line in e["ACTIONS"].splitlines() if "=" in line][:3]
+if acts: d["actions"] = [{"label": label[:40], "href": href} for label, href in acts]
+if update:
+    if e["APPEND"]: d["appendDetail"] = e["APPEND"][:8000]
+    if e["RING"]: d["notify"] = True
+else:
+    d["host"] = e["HOST"]
+    if e["APP"]: d["app"] = e["APP"]
+    if e["KEY"]: d["key"] = e["KEY"]
+    if e["QUIET"]: d["notify"] = False
 print(json.dumps(d))')"
-fi
 
-response="$(curl -sS --max-time 20 -w '\n%{http_code}' -X POST "${JARVIS_ALERTS_URL%/}/api/alerts" \
+if [[ -n "$update" ]]; then
+  method=PATCH; url="${JARVIS_ALERTS_URL%/}/api/alerts/${update}"
+else
+  method=POST; url="${JARVIS_ALERTS_URL%/}/api/alerts"
+fi
+response="$(curl -sS --max-time 20 -w '\n%{http_code}' -X "$method" "$url" \
   -H "Authorization: Bearer ${JARVIS_ALERTS_KEY}" \
   -H 'Content-Type: application/json' \
   --data-binary "$payload")" || { echo "jarvis-alert: no se pudo contactar con ${JARVIS_ALERTS_URL}" >&2; exit 2; }
 
 status="${response##*$'\n'}"
 answer="${response%$'\n'*}"
-if [[ "$status" != "201" ]]; then
+if [[ "$status" != "201" && "$status" != "200" ]]; then
   echo "jarvis-alert: Jarvis respondió $status: $answer" >&2
   exit 2
 fi
 if command -v jq >/dev/null 2>&1; then
-  jq -r '"alerta \(.id) [\(.importance)] guardada; notificada a \(.pushedTo) dispositivo(s)"' <<<"$answer"
+  jq -r '"alerta \(.id) [\(.importance)] \(if .mode == "updated" then "actualizada" elif .mode == "coalesced" then "agrupada (×\(.count))" elif .revision > 1 then "editada" else "guardada" end); notificada a \(.pushedTo) dispositivo(s)"' <<<"$answer"
 else
   echo "$answer"
 fi

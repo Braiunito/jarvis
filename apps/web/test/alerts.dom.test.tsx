@@ -24,6 +24,12 @@ const ALERTS: Alert[] = [
     origin: { kind: 'jarvis', host: 'zeus', app: 'salud' },
     readAt: null,
     pushedTo: 2,
+    updatedAt: '2026-11-10T20:00:00.000Z',
+    detail: '## Qué pasó\n\nEl **ssh** a goro2 no contesta desde las 20:00.',
+    actions: [{ label: 'Ver el host', href: '/hosts/goro2' }, { label: 'Panel externo', href: 'https://status.example.com/' }],
+    key: 'health:host:goro2',
+    revision: 3,
+    count: 3,
   },
   {
     id: 'alr_2',
@@ -35,6 +41,12 @@ const ALERTS: Alert[] = [
     origin: { kind: 'api', host: 'braian', app: 'claude-code' },
     readAt: '2026-11-10T19:30:00.000Z',
     pushedTo: 0,
+    updatedAt: '2026-11-10T19:00:00.000Z',
+    detail: null,
+    actions: [],
+    key: null,
+    revision: 1,
+    count: 1,
   },
 ];
 
@@ -111,6 +123,21 @@ describe('Alertas', () => {
     expect(critical.querySelector('a[href="/health"]')).not.toBeNull();
     expect(normal.querySelector('a')).toBeNull();
     expect(host.innerHTML).not.toContain('javascript:');
+  });
+
+  it('el detalle se despliega con su markdown y sus botones, y abrirlo la marca leída', async () => {
+    await render();
+
+    const [critical] = [...host.querySelectorAll('.alert-row')] as [HTMLElement];
+    expect(critical.textContent).toContain('×3');
+    expect(critical.querySelector('.alert-detail')).toBeNull();
+    await act(async () => { button('Detalle').click(); });
+    expect(critical.querySelector('.alert-detail strong')?.textContent).toBe('ssh');
+    expect(critical.querySelector('a[href="/hosts/goro2"]')?.textContent).toContain('Ver el host');
+    const external = critical.querySelector('a[href="https://status.example.com/"]');
+    expect(external?.getAttribute('target')).toBe('_blank');
+    expect(external?.getAttribute('rel')).toContain('noopener');
+    expect(calls.find((call) => call.url === '/api/alerts/read')).toMatchObject({ method: 'POST', body: { ids: ['alr_1'] } });
   });
 
   it('los filtros viajan en la petición', async () => {

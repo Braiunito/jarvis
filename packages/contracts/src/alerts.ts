@@ -36,6 +36,17 @@ export const AlertOrigin = Type.Object({
 });
 export type AlertOrigin = Static<typeof AlertOrigin>;
 
+/** Un botón de la alerta: a dónde lleva y cómo se llama. Ruta de la consola o URL http(s). */
+export const AlertAction = Type.Object({
+  label: Type.String({ minLength: 1, maxLength: 40 }),
+  href: Type.String({ minLength: 1, maxLength: 500 }),
+}, { additionalProperties: false });
+export type AlertAction = Static<typeof AlertAction>;
+
+/** Una clave elegida por quien manda la alerta: la misma clave actualiza la misma alerta. */
+const AlertKey = Type.String({ minLength: 1, maxLength: 120, pattern: '^[A-Za-z0-9._:/@#-]+$' });
+export const ALERT_DETAIL_MAX = 20000;
+
 export const Alert = Type.Object({
   id: Type.String(),
   createdAt: Iso8601,
@@ -48,6 +59,16 @@ export const Alert = Type.Object({
   readAt: Type.Union([Iso8601, Type.Null()]),
   /** A cuántos dispositivos se entregó como notificación; 0 si no se mandó a ninguno. */
   pushedTo: Type.Integer({ minimum: 0 }),
+  /** El contexto largo, en markdown: lo que no cabe en una notificación. */
+  detail: Type.Union([Type.String(), Type.Null()]),
+  actions: Type.Array(AlertAction),
+  key: Type.Union([Type.String(), Type.Null()]),
+  /** El último movimiento: una edición o una repetición agrupada. La bandeja se ordena por esto. */
+  updatedAt: Iso8601,
+  /** Cuántas veces cambió: 1 si nunca se tocó. */
+  revision: Type.Integer({ minimum: 1 }),
+  /** Cuántas veces llegó lo mismo y se agrupó en esta alerta. */
+  count: Type.Integer({ minimum: 1 }),
 });
 export type Alert = Static<typeof Alert>;
 
@@ -63,9 +84,35 @@ export const CreateAlertRequest = Type.Object({
   importance: Type.Optional(AlertImportanceSchema),
   host: Type.Optional(Label),
   app: Type.Optional(Label),
+  /** A dónde lleva tocarla. `href` y `redirect` son lo mismo con otro nombre. */
   link: Type.Optional(Type.String({ maxLength: 500 })),
+  href: Type.Optional(Type.String({ maxLength: 500 })),
+  redirect: Type.Optional(Type.String({ maxLength: 500 })),
+  /** Contexto largo en markdown; se ve al abrir la alerta, no en la notificación. */
+  detail: Type.Optional(Type.String({ maxLength: ALERT_DETAIL_MAX })),
+  actions: Type.Optional(Type.Array(AlertAction, { maxItems: 3 })),
+  /** Con una clave ya usada se actualiza esa alerta en vez de crear otra. */
+  key: Type.Optional(AlertKey),
+  /** `false`: guardar o actualizar sin hacer sonar ningún dispositivo. */
+  notify: Type.Optional(Type.Boolean()),
 }, { additionalProperties: false });
 export type CreateAlertRequest = Static<typeof CreateAlertRequest>;
+
+/** Editar una alerta ya creada. Sin `notify: true`, cambiar no vuelve a sonar. */
+export const UpdateAlertRequest = Type.Object({
+  title: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+  body: Type.Optional(Type.Union([Type.String({ maxLength: 4000 }), Type.Null()])),
+  detail: Type.Optional(Type.Union([Type.String({ maxLength: ALERT_DETAIL_MAX }), Type.Null()])),
+  /** Se añade al final del detalle, separado: para ir contando el progreso. */
+  appendDetail: Type.Optional(Type.String({ minLength: 1, maxLength: 8000 })),
+  importance: Type.Optional(AlertImportanceSchema),
+  link: Type.Optional(Type.Union([Type.String({ maxLength: 500 }), Type.Null()])),
+  href: Type.Optional(Type.Union([Type.String({ maxLength: 500 }), Type.Null()])),
+  redirect: Type.Optional(Type.Union([Type.String({ maxLength: 500 }), Type.Null()])),
+  actions: Type.Optional(Type.Array(AlertAction, { maxItems: 3 })),
+  notify: Type.Optional(Type.Boolean()),
+}, { additionalProperties: false });
+export type UpdateAlertRequest = Static<typeof UpdateAlertRequest>;
 
 export const AlertList = Type.Object({
   alerts: Type.Array(Alert),
@@ -130,4 +177,9 @@ export interface AlertPushPayload {
   origin: AlertOrigin;
   link: string | null;
   createdAt: string;
+  actions?: AlertAction[];
+  count?: number;
+  /** Sustituye a una notificación anterior de la misma alerta: sin sonido salvo que suba de importancia. */
+  replace?: boolean;
+  renotify?: boolean;
 }

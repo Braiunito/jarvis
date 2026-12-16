@@ -4,6 +4,24 @@ Todas las entradas describen **qué cambió para quien usa esto**, no qué fiche
 
 ## [0.1.0] — en curso · migración desde LiteChat
 
+### Cambiado — notificaciones que explican, llevan a su sitio y evolucionan (2026-12-16)
+
+- **Cada alerta puede traer un detalle largo en markdown**, botones de acción (también en la
+  notificación del teléfono) y un enlace a cualquier ruta de Jarvis o página externa (`link`,
+  `href` o `redirect`).
+- **Las alertas evolucionan en vez de acumularse.** Con una clave, la misma alerta se actualiza (×N);
+  sin ella, las repetidas de los últimos 10 minutos se juntan. Quien la creó puede editarla o ir
+  añadiendo al detalle (`PATCH`, `jarvis-alert -u`).
+- **Los avisos de Jarvis dicen qué pasó**: el trabajo dice lo que se pidió y abre la conversación;
+  un trabajo que espera tu respuesta avisa; la salud dice cuánto estuvo mal; las alertas de sala
+  abren el mensaje exacto, también con la sala ya abierta. *(Antes llevaban a la lista de salas.)*
+- **Una IA que necesita tu OK te lo pide con una alerta alta o crítica**, y lo apruebas o rechazas
+  desde el propio mensaje; la respuesta le llega al agente. Clientes de sala 4.1 / windows-4.2.
+- **La bandeja**: búsqueda, agrupada por día, detalle desplegable, «Borrar leídas», y la campana
+  muestra las últimas sin salir de la pantalla.
+- **Los hilos de `/w/…`** ya no repiten respuestas ni muestran como tuyos los avisos internos de
+  Claude Code, y «Trabajando…» queda al final.
+
 ### Cambiado — la sala, con la conversación al frente (2026-12-16)
 
 - **Reglas, contexto, acuerdos, tareas y actividad se abren en ventanas**, y cada uno avisa cuando

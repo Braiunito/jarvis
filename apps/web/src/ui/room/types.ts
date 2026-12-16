@@ -1,7 +1,7 @@
 /** Lo que la pantalla de la sala recibe del servidor. Todo lo nuevo es opcional: un core anterior sigue sirviendo. */
 export type Room = {
   id: string; name?: string; created_at: string; closed_at: string | null; rules: string; rules_version: number; rules_doc_version?: number; context: string; context_version: number;
-  activity?: string; last_activity_at?: string | null; participants?: number; message_count?: number; last_seq?: number; last_important_seq?: number; open_proposals?: number;
+  activity?: string; last_activity_at?: string | null; participants?: number; message_count?: number; last_seq?: number; last_important_seq?: number; open_proposals?: number; pending_approvals?: number;
 };
 export type AttentionItem = { key: string; kind: string; since: string | null; detail: string; hint: string };
 export type Member = {
@@ -14,6 +14,8 @@ export type Member = {
 export type Message = {
   seq: number; sender: string; recipient: string | null; body: string; created_at: string; sender_status?: string | null;
   kind?: string; important?: number; important_reason?: string | null; incident_ref?: string | null; reply_to?: number | null;
+  /** Un pedido de aprobación de una IA: `pending` hasta que el operador decide. */
+  approval?: 'pending' | 'approved' | 'rejected' | null; approval_note?: string | null; approval_at?: string | null;
 };
 export type Receipt = { message_seq: number; member_id: string; received_at: string | null; queued_at?: string | null; read_at: string | null };
 export type RoomEvent = { kind: string; member_id: string | null; created_at: string };

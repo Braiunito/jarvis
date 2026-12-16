@@ -971,4 +971,28 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX machine_tasks_room ON machine_tasks(room_id, status);
     `,
   },
+  {
+    version: 33,
+    name: 'alerts_detail_actions_and_updates',
+    sql: `
+      -- Alertas más ricas y vivas: un detalle largo en markdown, acciones con su propio destino, una
+      -- clave para actualizar la misma alerta en vez de crear otra, y el recuento de repeticiones
+      -- agrupadas. El orden de la bandeja pasa a ser el del último movimiento de cada alerta.
+      ALTER TABLE alerts ADD COLUMN detail TEXT;
+      ALTER TABLE alerts ADD COLUMN actions TEXT;
+      ALTER TABLE alerts ADD COLUMN alert_key TEXT;
+      ALTER TABLE alerts ADD COLUMN updated_at TEXT;
+      ALTER TABLE alerts ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE alerts ADD COLUMN repeat_count INTEGER NOT NULL DEFAULT 1;
+      UPDATE alerts SET updated_at = created_at;
+      CREATE INDEX idx_alerts_key ON alerts (alert_key) WHERE alert_key IS NOT NULL;
+      CREATE INDEX idx_alerts_moved ON alerts (updated_at DESC);
+
+      -- Pedidos de aprobación en la sala: la IA espera el OK del operador para seguir.
+      ALTER TABLE machine_messages ADD COLUMN approval TEXT;
+      ALTER TABLE machine_messages ADD COLUMN approval_note TEXT;
+      ALTER TABLE machine_messages ADD COLUMN approval_at TEXT;
+      ALTER TABLE machine_room_alerts ADD COLUMN importance TEXT NOT NULL DEFAULT 'high';
+    `,
+  },
 ];

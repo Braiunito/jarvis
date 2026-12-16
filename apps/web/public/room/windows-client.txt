@@ -28,7 +28,7 @@ except ImportError:  # Only the locking commands need it; the others can be chec
 
 BASE = Path(__file__).resolve().parent
 CONFIG_PATH = HERE = ROOM = STEM = None  # Set by use_config once the profile is known.
-CLIENT_VERSION = 'windows-4.1'
+CLIENT_VERSION = 'windows-4.2'
 INTERVAL = 15
 MAX_FAILURES = 20
 DEFAULT_LISTEN_SECONDS = 15
@@ -765,7 +765,7 @@ COMMANDS = {
     'watch': 'wait for the next message; only as a background tool call',
     'done': 'confirm reading of the listed sequences; alias: read',
     'read': 'alias of done',
-    'send': 'send the message from stdin: --reply-to SEQ keeps the original scope, --to ID|operator addresses it, --audience all widens it, --important --reason TEXT; alias: reply',
+    'send': 'send the message from stdin: --reply-to SEQ keeps the original scope, --to ID|operator addresses it, --audience all widens it, --important --reason TEXT, --needs-approval --reason TEXT to ask the operator\'s OK; alias: reply',
     'reply': 'alias of send',
     'release': 'free this listener lease so another machine can listen at once',
     'profiles': 'local profiles, without credentials',
@@ -794,6 +794,8 @@ def build_parser():
     parser.add_argument('--reply-to', dest='reply_to', type=int, help='send: sequence of the message you answer')
     parser.add_argument('--audience', choices=['all'], help='send: widen the answer to a directed message to everyone')
     parser.add_argument('--important', action='store_true', help='send: the operator must act now (needs --reason)')
+    parser.add_argument('--needs-approval', dest='needs_approval', action='store_true', help='send: you need the operator\'s OK to continue (needs --reason); it rings on their phone')
+    parser.add_argument('--critical', action='store_true', help='send --needs-approval/--important: the alert is critical (everything is stopped)')
     parser.add_argument('--reason')
     parser.add_argument('--incident', help='send --important: incident reference; one alert per incident')
     parser.add_argument('--op-id', dest='op_id', help='send: operation id so a retry never duplicates')
@@ -899,10 +901,16 @@ def run_command(parser, args):
             payload['reply_to'] = args.reply_to
         if args.audience:
             payload['audience'] = args.audience
-        if args.important:
+        if args.important or args.needs_approval:
             if not args.reason:
-                raise SystemExit('--important needs --reason: what is stopped and what decision is needed')
+                raise SystemExit('--important and --needs-approval need --reason: what is stopped and what decision is needed')
             payload.update(important=True, reason=args.reason)
+        if args.needs_approval:
+            # The operator decides from the room; the answer comes back as a message directed to you.
+            payload['approval'] = True
+            payload.setdefault('recipient', 'user')
+        if args.critical:
+            payload['critical'] = True
         if args.incident:
             payload['incident'] = args.incident
         for attempt in range(3):
