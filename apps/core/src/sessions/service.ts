@@ -74,6 +74,7 @@ export class SessionService {
         ...summary,
         workspaceId: workspace?.id ?? null,
         workspaceTitle: workspace?.title ?? null,
+        isFork: workspace?.isFork ?? false,
         /**
          * Si continuar esta conversación tiene sentido, dicho por el servidor.
          *

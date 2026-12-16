@@ -42,8 +42,8 @@ export class WorkspaceService {
    * y hasta entonces el workspace queda marcado como pendiente para poder adoptarlo una vez.
    */
   startSession(
-    { host, provider, cwd, permissionProfile: _permissionProfile }: {
-      host: string; provider: Provider; cwd?: string | null; permissionProfile?: string;
+    { host, provider, cwd, isFork, permissionProfile: _permissionProfile }: {
+      host: string; provider: Provider; cwd?: string | null; permissionProfile?: string; isFork?: boolean;
     },
     user: UserIdentity,
   ): Workspace {
@@ -62,6 +62,7 @@ export class WorkspaceService {
       updatedAt: at,
       lastOpenedAt: at,
       provenance: 'jarvis',
+      isFork: isFork === true,
       // Claude respeta el id que se le da; los otros dos lo dirán ellos.
       sessionPending: provider !== 'claude',
       // Todavía no existe al otro lado: existirá cuando arranque su primer trabajo.

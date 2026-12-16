@@ -22,6 +22,7 @@ export interface WorkspaceRow {
   session_pending: number | null;
   session_launched: number | null;
   cwd_source: string | null;
+  is_fork: number;
 }
 
 export const toWorkspace = (row: WorkspaceRow): Workspace => ({
@@ -35,6 +36,7 @@ export const toWorkspace = (row: WorkspaceRow): Workspace => ({
   updatedAt: row.updated_at,
   lastOpenedAt: row.last_opened_at,
   provenance: row.provenance as Workspace['provenance'],
+  isFork: row.is_fork === 1,
   sessionPending: row.session_pending === 1,
   sessionLaunched: row.session_launched !== 0,
   cwdSource: (row.cwd_source as Workspace['cwdSource']) ?? null,
@@ -70,8 +72,8 @@ export class WorkspaceRepository {
     this.#db.prepare(`INSERT INTO workspaces
       (id, session_host, provider, session_id, cwd, source_root, title, created_by, created_at,
        updated_at, last_opened_at, provenance, source_installation_id, source_conversation_id,
-       session_pending, session_launched, cwd_source)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+       session_pending, session_launched, cwd_source, is_fork)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       workspace.id, workspace.ref.host, workspace.ref.provider, workspace.ref.sessionId,
       workspace.cwd, workspace.sourceRoot, workspace.title, workspace.createdBy,
       workspace.createdAt, workspace.updatedAt, workspace.lastOpenedAt, workspace.provenance,
@@ -79,6 +81,7 @@ export class WorkspaceRepository {
       workspace.sessionPending ? 1 : 0,
       workspace.sessionLaunched === false ? 0 : 1,
       workspace.cwd ? workspace.cwdSource ?? 'index' : null,
+      workspace.isFork ? 1 : 0,
     );
   }
 

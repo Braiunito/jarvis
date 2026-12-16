@@ -107,7 +107,7 @@ export function RunCenterScreen({ runId }: { runId: string | null }): JSX.Elemen
                   <span className="visually-hidden">{RUN_STATUS[item.status].name}</span>
                 </span>
                 <span className="run-row-main">
-                  <span className="run-row-title truncate" title={item.promptPreview ?? undefined}>{runTitle(item)}</span>
+                  <span className="run-row-title truncate" title={runTitle(item, 500)}>{runTitle(item)}</span>
                   <span className="run-row-sub truncate">
                     {folderName(item.cwd)} · {item.executionHost} · {item.provider}
                     {` · ${engineLabel(runModel(item), runEffort(item), item.provider)}`}

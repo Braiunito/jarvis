@@ -1785,11 +1785,11 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 .dot-status.warn { background: var(--warn); }
 .dot-status.danger { background: var(--danger); }
 
-/* ---- sesiones: grupos por carpeta ---- */
+/* ---- sesiones: lista por servidor ---- */
 
 .groups {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   align-items: start;
 }
@@ -1807,7 +1807,7 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 
 .group-head {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 12px;
   align-items: start;
   width: 100%;
@@ -1828,6 +1828,8 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
   color: var(--accent);
 }
 .group-main { display: grid; gap: 2px; min-width: 0; }
+.group-chevron { align-self: center; color: var(--text-muted); transition: transform 120ms ease; }
+.group-chevron.open { transform: rotate(90deg); }
 .group-title {
   display: flex;
   align-items: center;
@@ -1885,6 +1887,7 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 .session-main { display: grid; gap: 1px; min-width: 0; }
 .session-title { font-weight: 600; color: var(--text-strong); }
 .session-sub { font-size: 12px; color: var(--text-muted); }
+.session-summary { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: var(--text-muted); font-size: 12.5px; margin-top: 4px; overflow-wrap: anywhere; }
 .session-side { display: flex; align-items: center; gap: 8px; }
 .session-detail { display: grid; gap: 10px; padding: 0 12px 12px 37px; }
 .path-full { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--text); overflow-wrap: anywhere; }
@@ -2501,6 +2504,7 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 .chat-message-actions { display: flex; align-items: center; gap: 3px; margin-top: 5px; }
 .chat-user .chat-message-actions { justify-content: flex-end; }
 .fork-btn:disabled { opacity: .45; cursor: wait; }
+.fork-mark { display: inline-flex; align-items: center; vertical-align: middle; margin-right: 6px; color: var(--accent, #a78bfa); }
 
 .machine-dot { display: inline-block; width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: var(--text-faint); }
 .machine-dot.online, .machine-receipt.read .machine-dot { background: var(--ok); }
@@ -2729,3 +2733,16 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 /* En el panel estrecho, el destino parte en líneas en vez de taparse con su etiqueta. */
 .ws-details .badge { white-space: normal; text-align: right; }
 .ws-details .row.tight { flex-wrap: wrap; min-width: 0; }
+
+/* ---- Sesiones: lo que está en trabajo ---- */
+.live-sessions { display: grid; gap: 6px; min-width: 0; }
+.live-sessions h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; }
+.live-session { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: var(--touch); padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--running) 55%, var(--border)); border-radius: var(--radius); background: color-mix(in srgb, var(--running) 9%, var(--bg-card)); color: var(--text); text-decoration: none; }
+.live-session:hover { border-color: var(--running); text-decoration: none; }
+.live-session-main { display: grid; gap: 1px; flex: 1 1 0; min-width: 0; }
+.live-session-title { font-weight: 600; color: var(--text-strong); }
+.live-session-sub { font-size: 12px; color: var(--text-muted); }
+.live-session-side { display: grid; justify-items: end; gap: 3px; flex: 0 0 auto; }
+@media (max-width: 650px) {
+  .session-card .session-side { flex-direction: column; align-items: flex-end; gap: 4px; }
+}

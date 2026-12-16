@@ -18,6 +18,7 @@ export const Workspace = Type.Object({
   updatedAt: Iso8601,
   lastOpenedAt: Type.Union([Iso8601, Type.Null()]),
   provenance: Provenance,
+  isFork: Type.Optional(Type.Boolean()),
   /**
    * La sesión se estrenó desde Jarvis y su identificador todavía no lo ha confirmado el agente.
    *

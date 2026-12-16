@@ -16,6 +16,7 @@ import { terminalHref } from '../api/links.js';
 import { relativeTime } from './bits.jsx';
 import { openNewSession } from './new-session.jsx';
 import { ACTION_ICON, Glyph, NAV_ICON } from './icons.jsx';
+import { sessionText } from './session-text.js';
 
 /** Abrir la paleta desde cualquier parte, sin pasar el estado por media aplicación. */
 export const openCommandPalette = (): void => {
@@ -90,7 +91,7 @@ export function CommandPalette(): JSX.Element | null {
                 >
                   <span className="row" style={{ gap: 8, flexWrap: 'nowrap', minWidth: 0 }}>
                     <Glyph icon={ACTION_ICON.open} />
-                    <span className="palette-label">{workspace.title ?? workspace.ref.sessionId}</span>
+                    <span className="palette-label">{sessionText(workspace.title) ?? workspace.ref.sessionId}</span>
                   </span>
                   <span className="palette-hint">
                     {workspace.ref.provider} · {workspace.ref.host} · {relativeTime(workspace.lastOpenedAt)}
@@ -115,14 +116,14 @@ export function CommandPalette(): JSX.Element | null {
                       value={`${session.title ?? ''} ${session.ref.sessionId}`}
                       onSelect={() => {
                         void openWorkspace.mutateAsync({
-                          ref: session.ref, cwd: session.cwd, title: session.title,
+                          ref: session.ref, cwd: session.cwd, title: sessionText(session.title),
                         }).then((result) => go(`/w/${result.workspace.id}`));
                       }}
                     >
                       <span className="row" style={{ gap: 8, flexWrap: 'nowrap', minWidth: 0 }}>
                         <Glyph icon={ACTION_ICON.session} />
                         <span className="palette-label">
-                          {session.workspaceTitle ?? session.title ?? session.ref.sessionId}
+                          {sessionText(session.workspaceTitle) ?? sessionText(session.title) ?? session.ref.sessionId}
                         </span>
                       </span>
                       <span className="palette-hint">

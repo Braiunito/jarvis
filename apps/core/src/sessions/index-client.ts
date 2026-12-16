@@ -27,7 +27,8 @@ export interface IndexRow {
   updated_at: string | null;
   model: string;
   /** Ausente en un índice anterior a su esquema 5. */
-  effort?: string;
+  effort?: string | null;
+  reasoning_effort?: string | null;
   size_bytes: number;
   user_messages: number;
   /** Turnos de la persona que dicen algo: ni resultados de herramienta ni envoltorios de comando. */
@@ -215,7 +216,7 @@ export class HttpSessionIndex implements SessionIndex {
       empty: isEmptyRow(row),
       // El modelo de la sesión, que se enseña al abrirla. También viene en la fila.
       model: cleanModel(row.model),
-      effort: row.effort || null,
+      effort: row.reasoning_effort || row.effort || null,
     };
   }
 

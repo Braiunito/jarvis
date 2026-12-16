@@ -1,26 +1,21 @@
 /**
- * Sesiones: la portada.
- *
- * Se agrupan por **dónde se ejecutaron**, que es como se piensa en ellas: «lo de jarvis», «lo de
- * wallet». Cada grupo es una tarjeta con el nombre corto de la carpeta —`jarvis`, no
- * `/var/www/jarvis`— y la ruta entera aparece al abrirlo, que es cuando hace falta. Todo va
- * ordenado por lo último que se movió, grupos y sesiones, porque casi siempre se viene a retomar.
- *
- * Tres niveles y un clic por nivel: grupo → sesión → abrir. Se cambió una tabla de cinco columnas
- * con cifras y vista previa lateral por esto a propósito: aquello había que leerlo; esto se recorre.
- *
- * El grupo abierto vive en la URL (`?g=jarvis`): al volver de una sesión se vuelve al mismo sitio.
+ * Sesiones agrupadas por servidor y ordenadas por actividad reciente.
+ * El servidor abierto vive en la URL para regresar a él desde un chat.
  */
 import type { JSX } from 'react';
 import { useMemo, useState } from 'react';
-import type { SessionSummary } from '@jarvis/contracts';
-import { useOpenWorkspace, useRuns, useSessions } from '../api/queries.js';
+import type { SessionSummary, TranscriptMessage, Workspace } from '@jarvis/contracts';
+import { useQuery } from '@tanstack/react-query';
+import { useOpenWorkspace, useRuns, useSessions, useWorkspaces } from '../api/queries.js';
+import { get } from '../api/client.js';
 import { useRoute } from '../router.js';
 import { terminalHref } from '../api/links.js';
-import { Empty, ErrorNote, Link, Loading, StaleNote, relativeTime } from '../ui/bits.jsx';
+import { Empty, ErrorNote, Link, Loading, RunStatusBadge, StaleNote, relativeTime } from '../ui/bits.jsx';
 import { ACTION_ICON, Glyph, NAV_ICON, PROVIDER_ICON, STATUS_ICON } from '../ui/icons.jsx';
 import { NewSessionButton, openNewSession } from '../ui/new-session.jsx';
 import { usePageMeta } from '../ui/page-meta.jsx';
+import { latestSessionText, sessionText } from '../ui/session-text.js';
+import { LiveSessions, liveFor, liveSessions, type LiveSession } from '../ui/live-sessions.jsx';
 
 /** El nombre corto de una carpeta: lo último de la ruta. */
 export function folderName(cwd: string | null | undefined): string {
@@ -31,7 +26,23 @@ export function folderName(cwd: string | null | undefined): string {
 
 /** El nombre que hay que enseñar: el que se le puso aquí gana al que trae el índice. */
 const sessionTitle = (session: SessionSummary): string =>
-  session.workspaceTitle ?? session.title ?? session.ref.sessionId;
+  sessionText(session.workspaceTitle) ?? sessionText(session.title) ?? session.ref.sessionId;
+
+// Evita pedir decenas de exportaciones simultáneas al abrir un servidor con índices antiguos.
+let previewRequests = 0;
+const previewWaiters: Array<() => void> = [];
+async function recoverPreview(session: SessionSummary): Promise<string | null> {
+  if (previewRequests >= 3) await new Promise<void>((resolve) => previewWaiters.push(resolve));
+  previewRequests += 1;
+  try {
+    const ref = session.ref;
+    const result = await get<{ messages: TranscriptMessage[] }>(`/api/sessions/transcript?host=${encodeURIComponent(ref.host)}&provider=${encodeURIComponent(ref.provider)}&sessionId=${encodeURIComponent(ref.sessionId)}&last=40`);
+    return latestSessionText(result.messages);
+  } finally {
+    previewRequests -= 1;
+    previewWaiters.shift()?.();
+  }
+}
 
 const sessionKey = (session: SessionSummary): string =>
   `${session.ref.host}:${session.ref.provider}:${session.ref.sessionId}`;
@@ -42,24 +53,24 @@ const activity = (session: SessionSummary): number =>
 export interface SessionGroup {
   name: string;
   sessions: SessionSummary[];
-  /** Las rutas completas distintas que caen bajo este nombre, con su máquina. */
-  paths: Array<{ host: string; cwd: string }>;
-  hosts: string[];
   providers: string[];
   lastActivityAt: string | null;
 }
 
 /**
- * Agrupar por carpeta y ordenar por lo último.
- *
- * Se agrupa por el **nombre** y no por la ruta: `jarvis` en zeus y `jarvis` en goro1 son el mismo
- * proyecto para quien mira, y separarlos devolvería la lista larga que se quería quitar. Las rutas
- * se conservan en el grupo y se enseñan al abrirlo, así que no se pierde de dónde es cada una.
+ * Agrupar por servidor y ordenar servidores y sesiones por la actividad más reciente.
  */
 export function groupSessions(rows: SessionSummary[]): SessionGroup[] {
   const groups = new Map<string, SessionSummary[]>();
+  // The index can contain multiple paths for the same remote session reference.
+  const unique = new Map<string, SessionSummary>();
   for (const row of rows) {
-    const name = folderName(row.cwd);
+    const key = sessionKey(row);
+    const previous = unique.get(key);
+    if (!previous || activity(row) > activity(previous)) unique.set(key, row);
+  }
+  for (const row of unique.values()) {
+    const name = row.ref.host;
     const list = groups.get(name) ?? [];
     list.push(row);
     groups.set(name, list);
@@ -67,15 +78,9 @@ export function groupSessions(rows: SessionSummary[]): SessionGroup[] {
   return [...groups.entries()]
     .map(([name, sessions]) => {
       const sorted = [...sessions].sort((a, b) => activity(b) - activity(a));
-      const paths = new Map<string, { host: string; cwd: string }>();
-      for (const session of sorted) {
-        if (session.cwd) paths.set(`${session.ref.host}|${session.cwd}`, { host: session.ref.host, cwd: session.cwd });
-      }
       return {
         name,
         sessions: sorted,
-        paths: [...paths.values()],
-        hosts: [...new Set(sorted.map((session) => session.ref.host))],
         providers: [...new Set(sorted.map((session) => session.ref.provider))],
         lastActivityAt: sorted[0]?.lastActivityAt ?? sorted[0]?.startedAt ?? null,
       };
@@ -93,6 +98,8 @@ export function SessionsScreen(): JSX.Element {
 
   const sessions = useSessions(query ? { q: query } : {});
   const runs = useRuns();
+  const workspaces = useWorkspaces();
+  const live = useMemo(() => liveSessions(runs.data?.runs ?? []), [runs.data]);
 
   const rows = useMemo(() => sessions.data?.sessions ?? [], [sessions.data]);
   const empty = rows.filter((row) => row.empty);
@@ -142,6 +149,9 @@ export function SessionsScreen(): JSX.Element {
       <StaleNote stale={sessions.data?.stale} freshness={sessions.data?.freshness} />
       <ErrorNote error={sessions.error} onRetry={() => void sessions.refetch()} />
 
+      {/* Buscando se quiere encontrar, no vigilar: la lista de arriba estorbaría a los resultados. */}
+      {query ? null : <LiveSessions live={live} sessions={rows} workspaces={workspaces.data?.workspaces ?? []} />}
+
       {sessions.isLoading ? <Loading rows={5} shape="list" label="Buscando sesiones…" /> : null}
 
       {!sessions.isLoading && groups.length === 0 ? (
@@ -165,12 +175,14 @@ export function SessionsScreen(): JSX.Element {
 
       <div className="groups">
         {groups.map((group) => (
-          <FolderGroup
+          <ServerGroup
             key={group.name}
             group={group}
             open={openGroup === group.name}
             onToggle={() => toggleGroup(group.name)}
             attention={attention}
+            live={live}
+            workspaces={workspaces.data?.workspaces ?? []}
           />
         ))}
       </div>
@@ -197,7 +209,9 @@ function ProviderIcons({ providers }: { providers: string[] }): JSX.Element {
   );
 }
 
-function FolderGroup({ group, open, onToggle, attention }: {
+function ServerGroup({ group, open, onToggle, attention, live, workspaces }: {
+  workspaces: Workspace[];
+  live: Map<string, LiveSession>;
   group: SessionGroup;
   open: boolean;
   onToggle: () => void;
@@ -207,39 +221,32 @@ function FolderGroup({ group, open, onToggle, attention }: {
   const latest = group.sessions[0];
   const failing = group.sessions.some((session) => session.workspaceId && attention.has(session.workspaceId));
   const count = group.sessions.length;
+  const working = group.sessions.filter((session) => liveFor(live, session, workspaces)).length;
 
   return (
     <section className={`group-card ${open ? 'open' : ''}`}>
       <button type="button" className="group-head" aria-expanded={open} onClick={onToggle}>
         <span className="group-mark">
-          <Glyph icon={open ? STATUS_ICON.folder : STATUS_ICON.folderClosed} size={18} />
+          <Glyph icon={STATUS_ICON.host} size={18} />
         </span>
         <span className="group-main">
           <span className="group-title">
             <span className="truncate">{group.name}</span>
             {failing ? <span className="dot-status danger" title="Hay trabajo que se paró mal" /> : null}
+            {working ? <span className="badge running">{working} en trabajo</span> : null}
             <span className="tiny faint nowrap group-when">{relativeTime(group.lastActivityAt)}</span>
           </span>
           <span className="group-sub">
-            <span className="truncate">{count} {count === 1 ? 'sesión' : 'sesiones'} · {group.hosts.join(', ')}</span>
+            <span className="truncate">{count} {count === 1 ? 'sesión' : 'sesiones'}</span>
             <ProviderIcons providers={group.providers} />
           </span>
           {!open && latest ? <span className="group-latest truncate">{sessionTitle(latest)}</span> : null}
         </span>
+        <Glyph icon={ACTION_ICON.chevron} size={16} className={`group-chevron ${open ? 'open' : ''}`} />
       </button>
 
       {open ? (
         <div className="group-body">
-          {group.paths.length ? (
-            <div className="group-paths">
-              {group.paths.map((path) => (
-                <span key={`${path.host}|${path.cwd}`} className="path-chip" title={`${path.cwd} en ${path.host}`}>
-                  <span className="faint">{path.host}:</span>
-                  <span className="mono">{path.cwd}</span>
-                </span>
-              ))}
-            </div>
-          ) : null}
           <div className="session-list">
             {group.sessions.map((session) => (
               <SessionCard
@@ -248,6 +255,7 @@ function FolderGroup({ group, open, onToggle, attention }: {
                 open={selected === sessionKey(session)}
                 onToggle={() => setSelected((value) => (value === sessionKey(session) ? null : sessionKey(session)))}
                 failing={Boolean(session.workspaceId && attention.has(session.workspaceId))}
+                live={liveFor(live, session, workspaces)}
               />
             ))}
           </div>
@@ -257,7 +265,8 @@ function FolderGroup({ group, open, onToggle, attention }: {
   );
 }
 
-function SessionCard({ session, open, onToggle, failing }: {
+function SessionCard({ session, open, onToggle, failing, live }: {
+  live: LiveSession | undefined;
   session: SessionSummary;
   open: boolean;
   onToggle: () => void;
@@ -265,6 +274,16 @@ function SessionCard({ session, open, onToggle, failing }: {
 }): JSX.Element {
   const route = useRoute();
   const openWorkspace = useOpenWorkspace();
+  const indexedPreview = sessionText(session.preview);
+  const recovered = useQuery({
+    queryKey: ['session-preview-recovery', session.ref.host, session.ref.provider, session.ref.sessionId],
+    queryFn: () => recoverPreview(session),
+    enabled: !indexedPreview && !session.empty,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const preview = indexedPreview ?? recovered.data ?? null;
+  const title = sessionText(session.workspaceTitle) ?? sessionText(session.title) ?? preview ?? session.ref.sessionId;
   /*
    * Una sesión sin un solo turno no se puede continuar: el agente ni la reanuda ni reutiliza su
    * identificador. Lo que se ofrece primero es lo único que funciona: empezar otra en la misma
@@ -277,7 +296,7 @@ function SessionCard({ session, open, onToggle, failing }: {
       route.navigate(`/w/${session.workspaceId}`);
       return;
     }
-    const result = await openWorkspace.mutateAsync({ ref: session.ref, cwd: session.cwd, title: session.title });
+    const result = await openWorkspace.mutateAsync({ ref: session.ref, cwd: session.cwd, title: sessionText(session.title) });
     route.navigate(`/w/${result.workspace.id}`);
   }
 
@@ -286,14 +305,16 @@ function SessionCard({ session, open, onToggle, failing }: {
       <button type="button" className="session-head" aria-expanded={open} onClick={onToggle}>
         <Glyph icon={PROVIDER_ICON[session.ref.provider] ?? NAV_ICON.terminal} size={15} className="session-provider" />
         <span className="session-main">
-          <span className="session-title truncate">{sessionTitle(session)}</span>
+          <span className="session-title truncate">{session.isFork ? <span className="fork-mark" title="Sesión bifurcada" aria-label="Sesión bifurcada"><Glyph icon={ACTION_ICON.fork} size={14} /></span> : null}{title}</span>
           <span className="session-sub truncate">
-            {session.ref.host} · {session.ref.provider}
+            {folderName(session.cwd)} · {session.ref.provider}{session.model ? ` · ${session.model}` : ''}
             {session.messageCount ? ` · ${session.messageCount} mensajes` : ''}
           </span>
+          {preview && preview !== title ? <span className="session-summary">{preview}</span> : null}
         </span>
         <span className="session-side">
-          {failing ? <span className="badge danger">con fallo</span>
+          {live ? <RunStatusBadge status={live.run.status} />
+            : failing ? <span className="badge danger">con fallo</span>
             : session.empty ? <span className="badge neutral">vacía</span> : null}
           <span className="tiny faint nowrap">{relativeTime(session.lastActivityAt)}</span>
         </span>
@@ -305,7 +326,7 @@ function SessionCard({ session, open, onToggle, failing }: {
             <Glyph icon={STATUS_ICON.folder} size={13} />
             <span>{session.cwd ?? 'sin carpeta conocida'}</span>
           </p>
-          {session.preview ? <p className="session-preview">{session.preview}</p> : null}
+          {preview ? <p className="session-preview">{preview}</p> : null}
           {dead ? (
             <p className="tiny faint" style={{ margin: 0 }}>
               Nadie habló nunca en esta sesión, así que no hay nada que continuar.

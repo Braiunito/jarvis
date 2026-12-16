@@ -57,6 +57,7 @@ export function registerSessionRoutes(app: FastifyInstance, services: CoreServic
       /** El de la primera tarea. Lo valida la creación del trabajo, como el de cualquier otro. */
       model?: string | null;
       effort?: string | null;
+      isFork?: boolean;
     };
     if (!body.host || !body.provider) {
       throw new JarvisError('BAD_REQUEST', 'hacen falta la máquina y el agente');
@@ -80,6 +81,7 @@ export function registerSessionRoutes(app: FastifyInstance, services: CoreServic
     const workspace = services.workspaces.startSession({
       host: body.host,
       provider: body.provider,
+      ...(body.isFork === true ? { isFork: true } : {}),
       ...(body.cwd !== undefined ? { cwd: body.cwd } : {}),
     }, user);
 

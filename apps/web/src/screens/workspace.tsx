@@ -37,6 +37,7 @@ import { useChatKeyboard } from '../ui/chat-keyboard.js';
 import { RunToast } from '../ui/run-toast.jsx';
 import { SideQuestion } from '../ui/side-question.jsx';
 import { readPermissionPreference, savePermissionPreference } from '../ui/permission-preference.js';
+import { sessionText } from '../ui/session-text.js';
 import { PERMISSION, RUN_STATUS, effortLabel, engineLabel, isRunLive, modelLabel, runEffort, runModel } from '../ui/labels.js';
 import { EffortPicker } from '../ui/effort-picker.jsx';
 import { currentEngine } from '../ui/engine.js';
@@ -110,9 +111,9 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }): JSX.E
   const folder = workspace ? folderName(workspace.cwd) : null;
   usePageMeta({
     title: folder ?? 'Sesión',
-    parent: { label: 'Sesiones', to: folder ? `/?g=${encodeURIComponent(folder)}` : '/' },
+    parent: { label: 'Sesiones', to: workspace ? `/?g=${encodeURIComponent(workspace.ref.host)}` : '/' },
     ...(engineText ? { badge: engineText } : {}),
-    ...(workspace?.title ? { documentTitle: engineText ? `${workspace.title} — ${engineText}` : workspace.title } : {}),
+    ...(sessionText(workspace?.title) ? { documentTitle: engineText ? `${sessionText(workspace?.title)!} — ${engineText}` : sessionText(workspace?.title)! } : {}),
   });
 
   if (detail.isLoading) {
@@ -237,9 +238,10 @@ function Header({ workspace, engine, details, setDetails }: {
       <div className="ws-head-main">
         {editing === null ? (
           <h2 className="ws-title">
+            {workspace.isFork ? <span className="fork-mark" title="Sesión bifurcada" aria-label="Sesión bifurcada"><Glyph icon={ACTION_ICON.fork} size={16} /></span> : null}
             <button type="button" className="title-edit" title="Cambiar el nombre"
               onClick={() => setEditing(workspace.title ?? '')}>
-              {workspace.title ?? 'Sin nombre todavía'}
+              {sessionText(workspace.title) ?? 'Sin nombre todavía'}
               <Glyph icon={ACTION_ICON.rename} size={13} />
             </button>
           </h2>
@@ -249,6 +251,7 @@ function Header({ workspace, engine, details, setDetails }: {
             if (editing.trim()) rename.mutate(editing.trim());
             setEditing(null);
           }}>
+            {workspace.isFork ? <span className="fork-mark" title="Sesión bifurcada" aria-label="Sesión bifurcada"><Glyph icon={ACTION_ICON.fork} size={16} /></span> : null}
             <input className="input" autoFocus value={editing} aria-label="Nombre de la sesión"
               onChange={(event) => setEditing(event.target.value)}
               onKeyDown={(event) => { if (event.key === 'Escape') setEditing(null); }} />
@@ -413,7 +416,7 @@ function Thread({ workspace, runs, attachments, messages, loading, error, trunca
       }
       const context = forkContext(sourceTurns, sourceKey, point, { ...workspace.ref, workspaceId: workspace.id }, answers, partial);
       const created = await post<{ workspace: Workspace }>('/api/sessions/new', {
-        host: workspace.ref.host, provider: workspace.ref.provider, cwd: workspace.cwd, mode: 'task',
+        host: workspace.ref.host, provider: workspace.ref.provider, cwd: workspace.cwd, mode: 'task', isFork: true,
       });
       await put(`/api/workspaces/${created.workspace.id}/draft`, { body: encodeForkDraft(context, ''), expectedVersion: 0 });
       const target = `/w/${encodeURIComponent(created.workspace.id)}`;

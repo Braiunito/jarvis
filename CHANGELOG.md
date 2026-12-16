@@ -4,6 +4,12 @@ Todas las entradas describen **qué cambió para quien usa esto**, no qué fiche
 
 ## [0.1.0] — en curso · migración desde LiteChat
 
+### Añadido — en Sesiones se ve lo que está en trabajo (2026-11-30)
+
+- **«En trabajo»**, arriba en Sesiones: cada sesión con un trabajo vivo, con su estado, modelo,
+  effort y lo que espera en cola; un toque la abre. La tarjeta de la sesión y su servidor también
+  lo marcan. Cuenta los trabajos lanzados desde Jarvis, los mismos que enseña Trabajo.
+
 ### Añadido — enviar ahora, modelo y effort a la vista (2026-11-30)
 
 - **«Enviar ahora»** en un mensaje en cola: entra en el turno que está en marcha sin pararlo, en

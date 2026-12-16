@@ -39,6 +39,7 @@ export const SessionSummary = Type.Object({
    * guardó.
    */
   workspaceTitle: Type.Union([Type.String(), Type.Null()]),
+  isFork: Type.Optional(Type.Boolean()),
   /**
    * Una sesión en la que nunca llegó a pasar nada.
    *

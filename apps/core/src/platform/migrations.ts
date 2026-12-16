@@ -782,6 +782,18 @@ export const MIGRATIONS: Migration[] = [
     `,
   },
   {
+    version: 24,
+    name: 'workspace_forks',
+    sql: `
+      ALTER TABLE workspaces ADD COLUMN is_fork INTEGER NOT NULL DEFAULT 0;
+      UPDATE workspaces SET is_fork = 1 WHERE
+        EXISTS (SELECT 1 FROM drafts WHERE drafts.workspace_id = workspaces.id
+          AND (body LIKE '[jarvis-fork-draft-v1]%' OR body LIKE 'Contexto de una conversación anterior hasta el mensaje elegido.%'))
+        OR EXISTS (SELECT 1 FROM runs WHERE runs.workspace_id = workspaces.id
+          AND instr(prompt, '[jarvis-fork-context-v1 length=') > 0);
+    `,
+  },
+  {
     version: 25,
     name: 'machine_room_names',
     sql: `ALTER TABLE machine_rooms ADD COLUMN name TEXT NOT NULL DEFAULT '';`,

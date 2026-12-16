@@ -7,6 +7,7 @@
  * CLI por dentro.
  */
 import type { AlertImportance, AlertOriginKind, PermissionProfile, RunStatus } from '@jarvis/contracts';
+import { sessionText } from './session-text.js';
 
 export interface PermissionLabel {
   name: string;
@@ -116,7 +117,7 @@ export const USAGE_LOW_PERCENT = 15;
  * hay que citarlo.
  */
 export function runTitle(run: { promptPreview?: string | null; id: string }, max = 72): string {
-  const text = (run.promptPreview ?? '').trim();
+  const text = sessionText(run.promptPreview) ?? '';
   if (!text) return `trabajo ${run.id.slice(0, 8)}`;
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
 }
