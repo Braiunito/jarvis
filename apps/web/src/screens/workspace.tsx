@@ -438,7 +438,11 @@ function Thread({ workspace, runs, attachments, messages, loading, error, trunca
   const toggle = (turn: Turn): void => setManual((previous) => ({ ...previous, [turn.key]: !isOpen(turn) }));
 
   const hidden = showAll ? 0 : Math.max(0, turns.length - VISIBLE_TURNS);
-  const shown = turns.slice(hidden);
+  // Un mensaje entregado a mitad de turno ya sale dentro del turno que lo recibió («Tú · enviado
+  // durante el turno»): repetirlo como turno aparte descolocaba el estado «Trabajando».
+  const folded = (turn: Turn): boolean => turn.kind === 'run' && Boolean(turn.run.steeredIntoRunId)
+    && turns.some((other) => other.kind === 'run' && other.run.id === turn.run.steeredIntoRunId);
+  const shown = turns.slice(hidden).filter((turn) => !folded(turn));
 
   // Lo que se paró mal y nadie ha mirado: se avisa una vez, arriba, con un atajo al turno.
   const failing = turns.filter((turn): turn is Extract<Turn, { kind: 'run' }> =>
