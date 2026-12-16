@@ -48,7 +48,7 @@ key=""
 update=""
 quiet=""
 ring=""
-actions=()""
+actions=()
 host="${JARVIS_ALERTS_HOST:-$(hostname 2>/dev/null || echo desconocido)}"
 [[ -n "${CLAUDECODE:-}" ]] && app="claude-code"
 
