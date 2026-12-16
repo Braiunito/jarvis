@@ -378,7 +378,7 @@ describe('estado, atención y supervisión', () => {
     await call('POST', `/${room}/messages`, { body: 'hola' });
     const old = new Date(Date.now() - 10 * 60_000).toISOString();
     services.db.prepare('UPDATE machine_messages SET created_at = ? WHERE room_id = ?').run(old, room);
-    services.db.prepare('UPDATE machine_members SET receiver_seen_at = ? WHERE id = ?').run(old, a.id);
+    services.db.prepare('UPDATE machine_members SET receiver_seen_at = ? WHERE id = ?').run(new Date(Date.now() - 11 * 60_000).toISOString(), a.id);
     expect((await call('GET', `/${room}`)).json().members[0]).toMatchObject({ receiver_down: true, receiver_mode: 'stream', receiver_host: 'zeus' });
     watch.sweepReceivers();
     expect(services.db.prepare("SELECT COUNT(*) AS n FROM machine_room_events WHERE room_id = ? AND kind = 'receiver_down'").get(room)).toEqual({ n: 1 });
@@ -387,6 +387,39 @@ describe('estado, atención y supervisión', () => {
     await call('GET', '/agent/poll?receiver=1&provider=claude&version=3.1&instance=aaaaaaaa-1&host=zeus&mode=stream&health=ok', undefined, agent(a.token));
     watch.sweepReceivers();
     expect(services.db.prepare("SELECT COUNT(*) AS n FROM machine_room_events WHERE room_id = ? AND kind = 'receiver_back'").get(room)).toEqual({ n: 1 });
+  });
+
+  it('una escucha de Windows callada mientras la IA trabaja está en pausa, no caída, y lo viejo saltado no cuenta', async () => {
+    const { room, agents: [a] } = await newRoom(['A']) as { room: string; agents: [Agent] };
+    const ago = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString();
+    await call('POST', `/${room}/messages`, { body: 'saltado' });
+    services.db.prepare('UPDATE machine_messages SET created_at = ? WHERE room_id = ?').run(ago(60), room);
+    await call('GET', '/agent/poll?receiver=1&provider=claude&version=windows-2.1', undefined, agent(a.token));
+    services.db.prepare("UPDATE machine_members SET receiver_seen_at = ?, status = 'working' WHERE id = ?").run(ago(8), a.id);
+    const member = async () => (await call('GET', `/${room}`)).json().members[0];
+    expect(await member()).toMatchObject({ receiver_down: false, receiver_paused: false }); // lo anterior al último contacto no cuenta
+    await call('POST', `/${room}/messages`, { body: 'nuevo' });
+    services.db.prepare("UPDATE machine_messages SET created_at = ? WHERE room_id = ? AND body = 'nuevo'").run(ago(5), room);
+    expect(await member()).toMatchObject({ receiver_down: false, receiver_paused: true, waiting: 1 });
+    services.db.prepare('UPDATE machine_members SET receiver_seen_at = ? WHERE id = ?').run(ago(40), a.id);
+    expect(await member()).toMatchObject({ receiver_down: true, receiver_paused: false });
+  });
+
+  it('reentrega a un cliente Windows lo que su cursor saltó, una sola vez, y deja que lo confirme', async () => {
+    const { room, agents: [a] } = await newRoom(['A']) as { room: string; agents: [Agent] };
+    const first = (await call('POST', `/${room}/messages`, { body: 'saltado' })).json().seq as number;
+    const second = (await call('POST', `/${room}/messages`, { body: 'visto' })).json().seq as number;
+    services.db.prepare('UPDATE machine_messages SET created_at = ? WHERE room_id = ?').run(new Date(Date.now() - 600_000).toISOString(), room);
+    const windows = { ...agent(a.token), 'user-agent': 'jarvis-room-client' };
+    const listen = async () => bodies((await call('GET', `/agent/poll?after=${second}&receiver=1&provider=claude&version=windows-2.1`, undefined, windows)).json().messages);
+    expect(await listen()).toEqual(['saltado', 'visto']);
+    for (const seq of [first, second]) await call('POST', '/agent/receipt', { seq, state: 'received' }, agent(a.token));
+    expect(await listen()).toEqual([]);
+    expect(bodies((await call('GET', `/agent/poll?after=${second}`, undefined, windows)).json().messages)).toEqual(['saltado', 'visto']); // para `done`
+    await call('POST', '/agent/receipt', { seq: first, state: 'read' }, agent(a.token));
+    expect(bodies((await call('GET', `/agent/poll?after=${second}`, undefined, windows)).json().messages)).toEqual(['visto']);
+    // Otros clientes mantienen su cursor tal cual.
+    expect(bodies((await call('GET', `/agent/poll?after=${second}&receiver=1&provider=codex&version=4.0`, undefined, agent(a.token))).json().messages)).toEqual([]);
   });
 
   it('el sondeo de un receptor entrega la lista de atención y reporta su salud y modalidad', async () => {

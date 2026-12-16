@@ -145,7 +145,7 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
   // ---- detalle ------------------------------------------------------------------------------------------
   const memberView = (room: Room, m: Member, streaming: Set<string>, owned: Map<string, Record<string, unknown>>): Record<string, unknown> => ({
     ...m,
-    receiver_down: attention.isDown(room, m),
+    ...(() => { const listening = attention.receiverState(room, m); return { receiver_down: listening.state === 'down', receiver_paused: listening.state === 'paused', waiting: listening.waiting }; })(),
     attention: attention.forMember(room, m),
     listening: streaming.has(m.id) ? 'stream' : m.receiver_mode ?? null,
     task: owned.get(m.id) ? { id: owned.get(m.id)!['id'], title: owned.get(m.id)!['title'], status: owned.get(m.id)!['status'], blocked_reason: owned.get(m.id)!['blocked_reason'] } : null,

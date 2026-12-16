@@ -4,7 +4,7 @@
  */
 export const ROOM_CLIENTS = {
   'linux-receiver': { file: 'receiver.txt', version: '4.0', sha256: 'f1a0be4e9fc9526330fb2919d12de31550fb1ace69af8ce53a752ea89c939ade' },
-  'windows-client': { file: 'windows-client.txt', version: 'windows-4.0', sha256: '18065bfc091fe06832ac15e1bb2801ad7663f336fda9874e372b7c91a186e82d' },
+  'windows-client': { file: 'windows-client.txt', version: 'windows-4.1', sha256: '138b294fb5336a8cdb7318bbedfb3d2f473bfe9584d454397da190d94c37e313' },
 } as const;
 const published = (id: keyof typeof ROOM_CLIENTS) => ({ version: ROOM_CLIENTS[id].version, sha256: ROOM_CLIENTS[id].sha256 });
 

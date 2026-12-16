@@ -7,7 +7,7 @@ export type AttentionItem = { key: string; kind: string; since: string | null; d
 export type Member = {
   id: string; name: string; role?: string; role_name?: string; role_responsibility?: string; role_limits?: string; role_version?: number; role_ack_version?: number;
   status: string; seen_at: string | null; receiver_seen_at?: string | null; receiver_provider?: string | null; receiver_version?: string | null; receiver_host?: string | null;
-  receiver_mode?: string | null; receiver_health?: string | null; receiver_down?: boolean; listening?: string | null;
+  receiver_mode?: string | null; receiver_health?: string | null; receiver_down?: boolean; receiver_paused?: boolean; waiting?: number; listening?: string | null;
   task?: { id: string; title: string; status: string; blocked_reason: string | null } | null; attention?: AttentionItem[];
   rules: string; revoked_at: string | null; removed_at?: string | null;
 };

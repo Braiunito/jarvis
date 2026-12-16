@@ -41,8 +41,11 @@ export function ParticipantDetails({ member, revision, delivery, closed, onSaveR
     <ListeningInfo member={member} />
     <small className="machine-delivery" title="Cada paso se confirma por separado: recibir no es leer ni responder">Mensajes para esta máquina: {delivery.unreceived} sin recibir · {delivery.received} recibidos · {delivery.queued} en cola de la sesión · {delivery.read} leídos{delivery.lastReply ? ` · última respuesta #${delivery.lastReply}` : ' · aún no respondió'}</small>
     {member.task && <small className="machine-task-line">Tarea: {member.task.title}{member.task.blocked_reason ? ` · bloqueada: ${member.task.blocked_reason}` : ''}</small>}
+    {member.receiver_paused && !member.revoked_at && <p role="status" className="notice machine-paused">
+      <strong>Escucha en pausa.</strong> Esta máquina solo escucha entre turnos: {member.waiting === 1 ? '1 mensaje espera' : `${member.waiting ?? 0} mensajes esperan`} a que vuelva a lanzar <code>watch</code>. No requiere que hagas nada todavía.
+    </p>}
     {member.receiver_down && !member.revoked_at && <div role="alert" className="notice danger machine-down">
-      <strong>Receptor caído.</strong> Hay mensajes sin recibir y no da señales hace minutos: la IA no puede enterarse.
+      <strong>Receptor caído.</strong> Hay mensajes sin recibir y no da señales hace minutos: la IA no puede enterarse. Si la sesión de esa máquina está quieta, escribile allí: «relanzá watch de la sala en segundo plano».
       <button type="button" className="btn small ghost" aria-expanded={diagnosing} onClick={() => setDiagnosing((value) => !value)}>Diagnosticar</button>
       {diagnosing && <ol className="machine-diagnosis">
         <li>En esa máquina, <code>doctor --profile NOMBRE</code> dice qué etapa falla (conexión, credencial, sesión de destino, reglas, escucha).</li>

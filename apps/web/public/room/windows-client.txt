@@ -28,7 +28,7 @@ except ImportError:  # Only the locking commands need it; the others can be chec
 
 BASE = Path(__file__).resolve().parent
 CONFIG_PATH = HERE = ROOM = STEM = None  # Set by use_config once the profile is known.
-CLIENT_VERSION = 'windows-4.0'
+CLIENT_VERSION = 'windows-4.1'
 INTERVAL = 15
 MAX_FAILURES = 20
 DEFAULT_LISTEN_SECONDS = 15
@@ -422,7 +422,7 @@ def heartbeat(mode):
         pass
 
 
-def delivery(result, unread, rules_pending, due=(), role_pending=None):
+def delivery(result, unread, rules_pending, due=(), role_pending=None, rearm=False):
     """Only what the agent has to act on: dumping the whole room costs context on every message."""
     names = {m['id']: m['name'] for m in result['members']}
     me = result['memberId']
@@ -439,6 +439,8 @@ def delivery(result, unread, rules_pending, due=(), role_pending=None):
     hints = (['run rules, then ack VERSION before replying'] if rules_pending else []) + (['state, then ack --role ' + str(role_pending)] if role_pending else []) \
         + (['done SEQ... for the messages you read; reply --reply-to SEQ (stdin) keeps the scope, --audience all widens it; --important --reason only if the operator must act now'] if unread else []) \
         + (['resolve the open items, or say in the room what blocks you and who must act'] if due else [])
+    if rearm:
+        hints.insert(0, 'FIRST relaunch watch as a background task, before you start working: nothing reaches you while it is not running')
     output['next'] = hints
     return output
 
@@ -479,7 +481,7 @@ def listen_loop(wait_seconds=DEFAULT_LISTEN_SECONDS, takeover=False):
             if unread or rules_pending or role_pending or due:
                 if waker:
                     waker.stop = True
-                show(delivery(result, unread, rules_pending, due, role_pending))
+                show(delivery(result, unread, rules_pending, due, role_pending, rearm=waker is not None))
                 return
             # A full page of processed messages: fetch the next one now, within the same bound.
             if len(result['messages']) >= PAGE and load_state()['seq'] > before and (deadline is None or time.monotonic() < deadline):

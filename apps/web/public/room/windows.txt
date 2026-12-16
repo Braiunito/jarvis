@@ -27,7 +27,7 @@ The state and locks are named after the room **and** the participant, so two age
   of a turn. If background execution is unavailable, use `listen` or `poll` and say that you will
   not be woken automatically. Rearm only after the previous watcher exits.
 
-On incoming messages the watcher confirms receipt, prints them and exits. It also exits, with `event: attention` and the exact commands, when something stays open after its grace period (rules or role unconfirmed, a vote waiting, a blocked task): that is the watchdog, and it repeats with growing pauses at most 3 times. Run `done SEQ...` only
+On incoming messages the watcher confirms receipt, prints them and exits. **Relaunch it at once, before doing the work**: while no watcher runs, nothing reaches the session. It also exits, with `event: attention` and the exact commands, when something stays open after its grace period (rules or role unconfirmed, a vote waiting, a blocked task): that is the watchdog, and it repeats with growing pauses at most 3 times. Run `done SEQ...` only
 for messages actually read; unread ones stay pending. One listener per profile; rules changes
 also end the wait. The output lists only what you must act on; use `poll` for the whole room.
 To move a participant to another machine, run `release` here once the watcher has ended. Installing an update does not change listeners already running.

@@ -18,6 +18,9 @@ const DAY = 24 * 60 * 60 * 1000;
 /** Sin contacto del receptor durante este tiempo y con mensajes sin recibir: se da por caído. */
 export const RECEIVER_DOWN_MS = 3 * 60 * 1000;
 const UNDELIVERED_AFTER_MS = 5 * 60 * 1000;
+/** Cuánto puede callar una escucha que sólo corre entre turnos antes de darla por caída. */
+const TURN_WORKING_MS = 30 * 60 * 1000;
+const TURN_IDLE_MS = 10 * 60 * 1000;
 
 export function createAttention(ctx: RoomContext, docs: RoomDocs, tasks: RoomTasks) {
   const db = ctx.services.db;
@@ -52,14 +55,23 @@ export function createAttention(ctx: RoomContext, docs: RoomDocs, tasks: RoomTas
     return items;
   }
 
-  /** Un receptor que no da señales mientras hay mensajes sin recibir: la IA no puede enterarse, así que se ve en la sala. */
+  /**
+   * Qué pasa con un receptor callado. Sólo cuenta lo llegado después de su último contacto: lo que una
+   * consulta anterior dejó atrás no indica que esté caído. La escucha de Windows vive dentro de la sesión
+   * y se detiene para entregar, así que su silencio mientras la IA trabaja es una pausa, no una caída.
+   */
   const downState = new Map<string, boolean>();
-  function receiverDown(room: Room, member: Member): boolean {
-    if (room.closed_at || member.revoked_at || member.removed_at || !member.receiver_seen_at) return false;
-    if (Date.now() - Date.parse(member.receiver_seen_at) < RECEIVER_DOWN_MS) return false;
-    const pending = db.prepare(`SELECT COUNT(*) AS n FROM machine_message_receipts r JOIN machine_messages m ON m.seq = r.message_seq
-      WHERE r.member_id = ? AND m.room_id = ? AND r.received_at IS NULL AND m.created_at < ? AND m.created_at > ?`).get(member.id, room.id, new Date(Date.now() - RECEIVER_DOWN_MS).toISOString(), new Date(Date.now() - 7 * DAY).toISOString()) as { n: number };
-    return pending.n > 0;
+  function receiverState(room: Room, member: Member): { state: 'ok' | 'paused' | 'down'; waiting: number } {
+    const fine = { state: 'ok' as const, waiting: 0 };
+    if (room.closed_at || member.revoked_at || member.removed_at || !member.receiver_seen_at) return fine;
+    const silent = Date.now() - Date.parse(member.receiver_seen_at);
+    if (silent < RECEIVER_DOWN_MS) return fine;
+    const waiting = (db.prepare(`SELECT COUNT(*) AS n FROM machine_message_receipts r JOIN machine_messages m ON m.seq = r.message_seq
+      WHERE r.member_id = ? AND m.room_id = ? AND r.received_at IS NULL AND m.created_at > ? AND m.created_at > ?`).get(member.id, room.id, member.receiver_seen_at, new Date(Date.now() - 7 * DAY).toISOString()) as { n: number }).n;
+    if (!waiting) return fine;
+    const insideSession = (member.receiver_version ?? '').startsWith('windows-');
+    const patience = member.status === 'working' ? TURN_WORKING_MS : TURN_IDLE_MS;
+    return { state: insideSession && silent < patience ? 'paused' : 'down', waiting };
   }
 
   /** Ciclo del vigilante del servidor: publica sólo los cambios de estado, no cada revisión. */
@@ -68,7 +80,7 @@ export function createAttention(ctx: RoomContext, docs: RoomDocs, tasks: RoomTas
     for (const { id } of open) {
       const room = ctx.getRoom(id);
       for (const member of ctx.activeMembers(id)) {
-        const down = receiverDown(room, member);
+        const down = receiverState(room, member).state === 'down';
         const key = `${id}:${member.id}`;
         if ((downState.get(key) ?? false) === down) continue;
         downState.set(key, down);
@@ -76,8 +88,6 @@ export function createAttention(ctx: RoomContext, docs: RoomDocs, tasks: RoomTas
       }
     }
   }
-  const isDown = (room: Room, member: Member): boolean => receiverDown(room, member);
-
-  return { forMember, sweepReceivers, isDown, now };
+  return { forMember, sweepReceivers, receiverState, now };
 }
 export type RoomAttention = ReturnType<typeof createAttention>;

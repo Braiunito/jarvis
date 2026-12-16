@@ -30,6 +30,17 @@ export function registerAgentRoutes(app: FastifyInstance, { ctx, docs, roles, ta
     CASE WHEN r.member_id IS NULL THEN 'none' WHEN r.read_at IS NOT NULL THEN 'read' WHEN r.queued_at IS NOT NULL THEN 'queued' ELSE 'pending' END AS delivery
     FROM machine_messages m LEFT JOIN machine_message_receipts r ON r.message_seq = m.seq AND r.member_id = ?
     WHERE m.room_id = ? AND m.seq > ? AND (m.recipient IS NULL OR m.recipient = ? OR m.sender = ?) ORDER BY m.seq LIMIT 200`).all(member, room, after, member, member);
+  /**
+   * Lo que un cursor de Windows dejó atrás sin recibir (los clientes anteriores compartían cursor entre
+   * participantes de una misma carpeta). Ese cliente muestra cualquier entrante del sondeo aunque sea
+   * anterior a su cursor, así que basta con volver a incluirlo, sin actualizarlo. Una escucha sólo recibe
+   * lo que nunca llegó; una consulta suelta incluye además lo no leído, para que `done` pueda cerrarlo.
+   */
+  const stranded = (room: string, after: number, member: string, listener: boolean): unknown[] => db.prepare(`SELECT ${MESSAGE_FIELDS},
+    CASE WHEN r.queued_at IS NOT NULL THEN 'queued' ELSE 'pending' END AS delivery
+    FROM machine_messages m JOIN machine_message_receipts r ON r.message_seq = m.seq AND r.member_id = ?
+    WHERE m.room_id = ? AND m.seq <= ? AND r.read_at IS NULL ${listener ? 'AND r.received_at IS NULL' : ''} AND m.created_at > ? AND m.created_at < ? ORDER BY m.seq LIMIT 20`)
+    .all(member, room, after, new Date(Date.now() - 24 * 3600_000).toISOString(), new Date(Date.now() - (listener ? 60_000 : 0) + 1000).toISOString());
   const publicMember = (m: Member): Record<string, unknown> => ({
     id: m.id, name: m.name, role: m.role, role_name: m.role_name, role_responsibility: m.role_responsibility, role_limits: m.role_limits, role_version: m.role_version, role_confirmed: m.role_ack_version === m.role_version,
     status: m.status, revoked: !!m.revoked_at, removed: !!m.removed_at, seen_at: m.seen_at, receiver_seen_at: m.receiver_seen_at, receiver_host: m.receiver_host, receiver_provider: m.receiver_provider, receiver_version: m.receiver_version, receiver_mode: m.receiver_mode, receiver_health: m.receiver_health,
@@ -170,7 +181,8 @@ export function registerAgentRoutes(app: FastifyInstance, { ctx, docs, roles, ta
     const after = Number.isSafeInteger(input) && input >= 0 ? input : 0;
     const fresh = ctx.getRoom(room.id);
     return {
-      closed: false, memberId: member.id, room: fresh, members: ctx.members(room.id), messages: messages(room.id, after, member.id), sync_cursor: ctx.latestSync(room.id),
+      closed: false, memberId: member.id, room: fresh, members: ctx.members(room.id),
+      messages: [...(req.headers['user-agent'] === 'jarvis-room-client' ? stranded(room.id, after, member.id, receiver) : []), ...messages(room.id, after, member.id)], sync_cursor: ctx.latestSync(room.id),
       // Lo que quedó sin resolver, calculado por el servidor; el watchdog del receptor decide cuándo despertar a la IA.
       ...(receiver ? { attention: attention.forMember(fresh, ctx.memberOf(room.id, member.id)!) } : {}),
     };
