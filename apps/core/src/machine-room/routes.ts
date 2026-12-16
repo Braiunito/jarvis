@@ -13,10 +13,11 @@ import { DOCS, createDocs, type Doc, type RoomDocs } from './docs.js';
 import { createRoles, composeRole, type RoomRoles } from './roles.js';
 import { createTasks, type RoomTasks } from './tasks.js';
 import { createAttention, type RoomAttention } from './attention.js';
+import { createBoard, type RoomBoard } from './board.js';
 import { openOperatorFeed, openRoomStream } from './stream.js';
 import { registerAgentRoutes } from './agent-routes.js';
 
-export type RoomModules = { ctx: RoomContext; docs: RoomDocs; roles: RoomRoles; tasks: RoomTasks; attention: RoomAttention };
+export type RoomModules = { ctx: RoomContext; docs: RoomDocs; roles: RoomRoles; tasks: RoomTasks; attention: RoomAttention; board: RoomBoard };
 
 const MESSAGE_COLUMNS = 'seq, sender, recipient, body, created_at, sender_status, kind, important, important_reason, incident_ref, reply_to, approval, approval_note, approval_at';
 
@@ -26,7 +27,8 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
   const roles = createRoles(ctx);
   const tasks = createTasks(ctx);
   const attention = createAttention(ctx, docs, tasks);
-  const modules: RoomModules = { ctx, docs, roles, tasks, attention };
+  const board = createBoard(ctx, tasks, docs);
+  const modules: RoomModules = { ctx, docs, roles, tasks, attention, board };
   const db = ctx.services.db;
   const prefix = '/api/machine-room';
 

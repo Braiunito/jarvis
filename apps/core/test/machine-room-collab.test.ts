@@ -5,6 +5,7 @@ import { FakeSessionIndex } from '@jarvis/testkit';
 import { buildApp } from '../src/app.js';
 import { openDatabase } from '../src/platform/db.js';
 import { buildServices } from '../src/services.js';
+import { ROOM_CLIENTS } from '../src/machine-room/resource-index.js';
 
 const secret = process.env['JARVIS_INTERNAL_SECRET'] as string;
 const signed = (userId: string): string => {
@@ -32,6 +33,8 @@ async function newRoom(names: string[] = ['A', 'B', 'C'], enroll = true): Promis
   }
   return { room, agents };
 }
+/** Para pruebas que simulan un cliente viejo sin medir el aviso de actualizar, que tiene su propia prueba. */
+const noticed = (room: string): void => { services.db.prepare('UPDATE machine_members SET client_notice = ? WHERE room_id = ?').run(ROOM_CLIENTS['windows-client'].version, room); };
 const bodies = (messages: Array<{ body: string }>): string[] => messages.map((m) => m.body);
 const poll = async (a: Agent, after = 0) => (await call('GET', `/agent/poll?after=${after}`, undefined, agent(a.token))).json();
 const hasLink = (events: Array<{ type: string; entity: string | null }>, seq: number): boolean => events.some((e) => e.type === 'message' && e.entity === String(seq));
@@ -176,6 +179,69 @@ describe('pedidos de aprobación', () => {
     expect((await call('POST', `/${room}/messages`, { body: 'x', approval: true })).statusCode).toBe(400);
     expect((await call('POST', '/agent/messages', { body: 'x', approval: true }, agent(a.token))).statusCode).toBe(400); // sin motivo
     notify.mockRestore();
+  });
+});
+
+describe('estado compartido que se usa', () => {
+  it('el contexto se escribe directamente: reescribir pide la versión leída, añadir no; queda en el historial con su autor', async () => {
+    const { room, agents: [a, b] } = await newRoom(['Manager', 'Worker']) as { room: string; agents: [Agent, Agent] };
+    const first = (await call('PUT', '/agent/context', { content: 'Objetivo: lote V', base_version: 0 }, agent(a.token))).json();
+    expect(first).toMatchObject({ ok: true, version: 1 });
+    // Quien no vio ese cambio no lo pisa.
+    const stale = await call('PUT', '/agent/context', { content: 'otra cosa', base_version: 0 }, agent(b.token));
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json().error.message).toContain('version 1');
+    expect((await call('PUT', '/agent/context', { append: 'Turno: Worker verifica el ZIP' }, agent(b.token))).json()).toMatchObject({ version: 2 });
+    expect((await call('PUT', '/agent/context', { append: '   ' }, agent(b.token))).statusCode).toBe(400);
+    expect((await call('PUT', '/agent/context', { content: 'x' }, agent(b.token))).statusCode).toBe(400);
+    expect((await call('GET', `/${room}`)).json().room.context).toBe('Objetivo: lote V\nTurno: Worker verifica el ZIP');
+    const history = (await call('GET', `/${room}/docs/context/history`)).json().versions as Array<{ version: number; author_name: string | null; kind: string }>;
+    expect(history.slice(0, 2).map((v) => [v.version, v.author_name, v.kind])).toEqual([[2, 'Worker', 'agent'], [1, 'Manager', 'agent']]);
+    // Las propuestas abiertas sobre la versión anterior quedan obsoletas, como con cualquier cambio.
+    expect((await call('GET', '/agent/state', undefined, agent(a.token))).json().context).toMatchObject({ version: 2 });
+  });
+
+  it('crear una tarea y tomarla es un paso', async () => {
+    const { agents: [a] } = await newRoom(['A']) as { room: string; agents: [Agent] };
+    const task = (await call('POST', '/agent/tasks', { title: 'V-1: diagnosticar', take: true }, agent(a.token))).json().task;
+    expect(task).toMatchObject({ status: 'taken', owner: a.id, title: 'V-1: diagnosticar' });
+  });
+
+  it('el tablero viaja con los mensajes y recuerda registrar lo que se mueve, sólo cuando toca', async () => {
+    const { agents: [a, b] } = await newRoom(['Manager', 'Worker']) as { room: string; agents: [Agent, Agent] };
+    const receiverPoll = async (who: Agent, after: number) => (await call('GET', `/agent/poll?after=${after}&receiver=1&provider=claude&version=4.2&instance=abcdef123456`, undefined, agent(who.token))).json();
+    for (let i = 0; i < 12; i++) await call('POST', '/agent/messages', { body: `avance ${i}` }, agent(a.token));
+    const move = (await call('POST', '/agent/messages', { body: 'Worker: prioridad máxima, diagnosticar V-1', recipient: b.id }, agent(a.token))).json();
+    const got = await receiverPoll(b, move.seq - 1);
+    expect(got.board.tasks).toMatchObject({ open: 0, mine: [] });
+    expect(got.board.context).toMatchObject({ version: 0, chars: 0, messages_since: 13 });
+    expect(got.board.nudges.join('\n')).toContain(`#${move.seq} mueve trabajo`);
+    expect(got.board.nudges.join('\n')).toContain('El contexto de la sala está vacío');
+    // Sin mensajes nuevos no hay tablero: sólo acompaña a una entrega.
+    expect((await receiverPoll(b, move.seq)).board).toBeUndefined();
+    // Registrado el trabajo y escrito el contexto, los recordatorios callan.
+    await call('POST', '/agent/tasks', { title: 'V-1', take: true }, agent(b.token));
+    await call('PUT', '/agent/context', { append: 'V-1: Worker' }, agent(a.token));
+    const next = (await call('POST', '/agent/messages', { body: 'tomo también el empaquetado', recipient: b.id }, agent(a.token))).json();
+    const calm = await receiverPoll(b, next.seq - 1);
+    expect(calm.board.tasks.mine).toHaveLength(1);
+    expect(calm.board.nudges).toEqual([]);
+  });
+
+  it('un cliente viejo recibe una vez, por mensaje dirigido, qué le falta y cómo actualizarse', async () => {
+    const { room, agents: [a, b] } = await newRoom(['Viejo', 'Nuevo']) as { room: string; agents: [Agent, Agent] };
+    const poll = (who: Agent, version: string) => call('GET', `/agent/poll?after=0&receiver=1&provider=claude&version=${version}&instance=abcdef123456`, undefined, { ...agent(who.token), host: 'jarvis.example.com', 'x-forwarded-proto': 'https' });
+    await poll(a, 'windows-2.1');
+    await poll(a, 'windows-2.1');
+    await poll(b, 'windows-4.3');
+    const notices = (await call('GET', `/${room}`)).json().messages.filter((m: { sender: string; body: string }) => m.sender === 'system' && m.body.includes('desactualizado'));
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({ recipient: a.id });
+    expect(notices[0].body).toContain('windows-2.1');
+    expect(notices[0].body).toContain('iwr https://jarvis.example.com/room/install-windows.txt');
+    expect(notices[0].body).toContain('--needs-approval');
+    // Sólo lo ve su destinatario.
+    expect(bodies((await poll(b, 'windows-4.3')).json().messages).join('\n')).not.toContain('desactualizado');
   });
 });
 
@@ -347,9 +413,8 @@ describe('consenso entre agentes', () => {
     expect((await vote({ id: 'x', token: outsider.token, name: 'x' }, lonely.id, lonely.content_hash)).statusCode).toBe(400);
   });
 
-  it('las reglas generales también se acuerdan, y el agente no las escribe ni el contexto por su cuenta', async () => {
+  it('las reglas generales se acuerdan: el agente no las escribe por su cuenta', async () => {
     const { room, agents: [a, b] } = await newRoom(['A', 'B']) as { room: string; agents: [Agent, Agent] };
-    expect((await call('PUT', '/agent/context', { context: 'x', version: 0 }, agent(a.token))).statusCode).toBe(403);
     const made = (await proposal(a, { doc: 'rules', base_version: 1, content: 'Regla nueva: responder siempre al remitente' })).json().proposal;
     expect(JSON.stringify((await call('GET', `/${room}`)).json().messages)).toContain('Regla nueva');
     await vote(a, made.id, made.content_hash);
@@ -438,6 +503,7 @@ describe('estado, atención y supervisión', () => {
 
   it('una escucha de Windows callada mientras la IA trabaja está en pausa, no caída, y lo viejo saltado no cuenta', async () => {
     const { room, agents: [a] } = await newRoom(['A']) as { room: string; agents: [Agent] };
+    noticed(room);
     const ago = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString();
     await call('POST', `/${room}/messages`, { body: 'saltado' });
     services.db.prepare('UPDATE machine_messages SET created_at = ? WHERE room_id = ?').run(ago(60), room);
@@ -454,6 +520,7 @@ describe('estado, atención y supervisión', () => {
 
   it('reentrega a un cliente Windows lo que su cursor saltó, una sola vez, y deja que lo confirme', async () => {
     const { room, agents: [a] } = await newRoom(['A']) as { room: string; agents: [Agent] };
+    noticed(room);
     const first = (await call('POST', `/${room}/messages`, { body: 'saltado' })).json().seq as number;
     const second = (await call('POST', `/${room}/messages`, { body: 'visto' })).json().seq as number;
     services.db.prepare('UPDATE machine_messages SET created_at = ? WHERE room_id = ?').run(new Date(Date.now() - 600_000).toISOString(), room);
@@ -466,7 +533,7 @@ describe('estado, atención y supervisión', () => {
     await call('POST', '/agent/receipt', { seq: first, state: 'read' }, agent(a.token));
     expect(bodies((await call('GET', `/agent/poll?after=${second}`, undefined, windows)).json().messages)).toEqual(['visto']);
     // Otros clientes mantienen su cursor tal cual.
-    expect(bodies((await call('GET', `/agent/poll?after=${second}&receiver=1&provider=codex&version=4.0`, undefined, agent(a.token))).json().messages)).toEqual([]);
+    expect(bodies((await call('GET', `/agent/poll?after=${second}&receiver=1&provider=codex&version=${ROOM_CLIENTS['linux-receiver'].version}`, undefined, agent(a.token))).json().messages)).toEqual([]);
   });
 
   it('el sondeo de un receptor entrega la lista de atención y reporta su salud y modalidad', async () => {

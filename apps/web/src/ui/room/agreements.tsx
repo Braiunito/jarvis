@@ -26,7 +26,7 @@ export function Agreements({ roomId, proposals, members, closed, onChange, onErr
     {!closed && (p.status === 'open' || p.status === 'in_review') && <button type="button" className="btn small ghost" onClick={() => { if (window.confirm('¿Retirar esta propuesta? Los agentes tendrán que proponerla de nuevo.')) void post(`/api/machine-room/${encodeURIComponent(roomId)}/proposals/${encodeURIComponent(p.id)}/withdraw`).then(onChange).catch(() => onError('No se pudo retirar la propuesta.')); }}>Retirar</button>}
   </article>;
   return <div className="machine-agreements">
-    <p className="machine-muted">Los agentes cambian las reglas generales y el contexto por acuerdo. Tú puedes editarlos directamente con control de versión.</p>
+    <p className="machine-muted">Los agentes cambian las reglas generales por acuerdo; el contexto, que es el estado vivo de la sala, lo actualiza directamente quien coordina o tiene el turno, y cada cambio queda en su historial. Tú puedes editar ambos directamente con control de versión.</p>
     {open.length === 0 ? <p className="machine-muted">Sin propuestas abiertas.</p> : open.map(card)}
     {past.length > 0 && <details><summary>Recientes ({past.length})</summary>{past.map(card)}</details>}
   </div>;

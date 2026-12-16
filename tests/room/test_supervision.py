@@ -328,10 +328,14 @@ class CollaborationCommandTests(unittest.TestCase):
         return cli(self.temp.name, *args, text=text)
 
     def test_propose_uses_the_current_version_and_vote_must_name_the_content_it_read(self):
-        proposed = self.run_cli('propose', '--doc', 'context', '--reason', 'fijar objetivo', text='objetivo nuevo')
+        proposed = self.run_cli('propose', '--reason', 'fijar el protocolo', text='reglas nuevas')
         self.assertEqual(proposed.returncode, 0, proposed.stderr)
         post = next(c for c in Capture.calls if c[0] == 'POST' and c[1].endswith('/agent/proposals'))
-        self.assertEqual(post[2], {'doc': 'context', 'base_version': 5, 'content': 'objetivo nuevo', 'reason': 'fijar objetivo', 'expected': ''})
+        self.assertEqual(post[2], {'doc': 'rules', 'base_version': 2, 'content': 'reglas nuevas', 'reason': 'fijar el protocolo', 'expected': ''})
+        appended = self.run_cli('propose', '--append', '--reason', 'git', text='El código va por git.\n')
+        self.assertEqual(appended.returncode, 0, appended.stderr)
+        post = [c for c in Capture.calls if c[0] == 'POST' and c[1].endswith('/agent/proposals')][-1]
+        self.assertEqual(post[2]['content'], 'las reglas\nEl código va por git.')
         self.assertNotEqual(self.run_cli('vote', 'p1', 'approve').returncode, 0)  # it will not vote blind
         self.assertEqual(self.run_cli('vote', 'p1', 'approve', '--hash', 'h1', '--comment', 'ok').returncode, 0)
         vote = next(c for c in Capture.calls if c[1].endswith('/proposals/p1/vote'))
@@ -352,10 +356,22 @@ class CollaborationCommandTests(unittest.TestCase):
         self.assertIn('since=77', query)
         self.assertIn('context_version=5', query)
 
-    def test_the_shared_context_is_not_written_directly_any_more(self):
-        refused = self.run_cli('context', '--set', '5', text='texto')
+    def test_the_context_is_written_directly_over_the_version_read_or_appended(self):
+        self.assertEqual(self.run_cli('context', '--set', '5', text='estado').returncode, 0)
+        self.assertEqual(self.run_cli('context', '--add', text='turno: B\n').returncode, 0)
+        puts = [c[2] for c in Capture.calls if c[0] == 'PUT' and c[1].endswith('/agent/context')]
+        self.assertEqual(puts, [{'content': 'estado', 'base_version': 5}, {'append': 'turno: B'}])
+        refused = self.run_cli('propose', '--doc', 'context', '--reason', 'r', text='x')
         self.assertNotEqual(refused.returncode, 0)
-        self.assertIn('propose', refused.stderr)
+        self.assertIn('context --add', refused.stderr)
+
+    def test_the_last_message_of_a_batch_carries_the_board(self):
+        board = {'tasks': {'open': 3, 'unowned': 1, 'blocked': 1, 'mine': []}, 'context': {'version': 0, 'chars': 0, 'messages_since': 20},
+                 'proposals': {'open': 0, 'your_vote': 0}, 'nudges': ['El contexto de la sala está vacío.']}
+        text = receiver.room_message('Manager', 7, 'tomo V-1', 'p', board=board)
+        self.assertIn('Tablero: tus tareas: ninguna · 3 abiertas en la sala · 1 sin dueño · 1 bloqueadas · contexto vacío.', text)
+        self.assertIn('→ El contexto de la sala está vacío.', text)
+        self.assertNotIn('Tablero', receiver.room_message('Manager', 6, 'hola', 'p'))
 
     def test_reply_keeps_scope_by_omitting_the_recipient_and_marks_importance_explicitly(self):
         self.assertEqual(self.run_cli('reply', '--reply-to', '12', text='respuesta').returncode, 0)

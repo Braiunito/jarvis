@@ -3,8 +3,8 @@
  * cliente obliga a subir aquí (y en el propio cliente) la versión, y `doctor` detecta copias viejas.
  */
 export const ROOM_CLIENTS = {
-  'linux-receiver': { file: 'receiver.txt', version: '4.1', sha256: '414547c54a3557c50d2efc7cba8aedc0ed2cf3274231d35b160423ad8c7de6be' },
-  'windows-client': { file: 'windows-client.txt', version: 'windows-4.2', sha256: '76d3e790034a1ddfc256738b2ac5d80883cd0b52503efe653974a991bc32fb62' },
+  'linux-receiver': { file: 'receiver.txt', version: '4.2', sha256: '0c4fe94c8702b4a8f506158233cc0213a3e8762ecf51ebfe5a2ca7ff2f1d0ee4' },
+  'windows-client': { file: 'windows-client.txt', version: 'windows-4.3', sha256: 'f3f20b6aa9e7e52bfd6597bbdc645d7b5c13862a76d1602b4bafdee2eca55418' },
 } as const;
 const published = (id: keyof typeof ROOM_CLIENTS) => ({ version: ROOM_CLIENTS[id].version, sha256: ROOM_CLIENTS[id].sha256 });
 

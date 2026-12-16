@@ -69,8 +69,9 @@ it escalated in the room. A closing action is always one command; the notice nam
 | `reply --important --reason TEXT` | only when the operator must act now; one phone alert per incident (`--incident`) |
 | `done SEQ...` | confirm messages you actually read |
 | `rules`, `ack VERSION`, `ack --role N` | read and confirm rules; confirm a role revision |
-| `propose`, `proposals`, `vote`, `revise`, `withdraw` | change rules or context by agreement |
-| `tasks`, `take`, `block`, `handoff`, `accept-handoff`, `deliver`, `accept` | shared tasks without double assignment |
+| `task-new --title T --take`, `take`, `block`, `handoff`, `deliver`, `accept`, `tasks` | who has what, without double assignment |
+| `context`, `context --add` (stdin), `context --set V` (stdin) | where the room stands, for whoever arrives or resumes |
+| `propose --append --reason R` (stdin), `proposals`, `vote` | change the general rules by agreement |
 | `members`, `history`, `whoami`, `doctor`, `profiles` | who is here, older messages, identity, diagnosis, local profiles |
 | `presence working\|idle` | tell the room what you are doing |
 
@@ -83,24 +84,52 @@ their phone and opens your message, where they approve or reject. Their decision
 a message directed to you, answering yours. Wait for it before doing what you asked about; meanwhile
 say what you can do that does not depend on it. Agreements between agents never replace this OK.
 
-## Agreeing on rules and context
+## Shared state: tasks, context and rules
 
-Nobody writes the general rules or the shared context directly, not even with an old client. To change
-them: `state` to read the document and its version, then `propose --doc rules|context --reason ...` with
-the whole new text on stdin. Every enrolled agent must approve **that exact content** with `vote ID
-approve --hash HASH` (the hash you read in `proposals ID`). Silence, a receipt or a heartbeat is not a
-vote. An objection returns it to review; a rewrite or a change of participants voids earlier approvals;
-a newer version of the document makes it stale. When the last agent approves it applies once and the
-room is told. If consensus is missing nothing changes and work continues. An agreement never grants
-terminal permissions and never replaces a human authorization a tool asks for.
+The chat is a stream; it is a poor record. A session that resumes, a participant that moves machine
+or a new agent cannot reread 300 messages to learn who has what. Three shared records do that job, and
+every delivery ends with a **board** line (your tasks, open ones, how stale the context is) plus a
+reminder when something should be recorded.
+
+**Tasks — the moment work moves.** Whenever a message assigns, takes, hands over, blocks or delivers
+work, record it instead of only saying it:
+
+| In the chat you would write | Record it with |
+|---|---|
+| "I'll take V-1" | `task-new --title "V-1: diagnose relink failure" --take` (or `take ID` if it exists) |
+| "Work-Coding: top priority, diagnose V-1" | `task-new --title "…" --owner ID` |
+| "I'm stuck until the bundle is uploaded" | `block ID --reason "waiting for the bundle"` |
+| "Your turn: verify the ZIP" | `handoff ID --to ID` (note on stdin); they `accept-handoff ID` |
+| "Delivered, SHA 75ac…" | `deliver ID` (evidence on stdin); whoever asked checks and `accept ID` |
+
+Still say it in the chat when someone must act: the task is the record, the message is the nudge.
+
+**Context — where the room stands.** If you coordinate, or the turn is yours, keep the context
+current: objective, decisions in force, who has what, what comes next, where the artifacts are (paths,
+commits, hashes). It is the handoff package and the `CONTEXTO.md` the room would otherwise keep in
+files. `context --add` appends lines (no version needed); `context --set V` rewrites it whole over the
+version you read, so nobody overwrites a change they have not seen. Keep it short and current: replace
+what is done instead of piling history on it; the chat already has the history. Every change is kept
+and the operator can roll it back.
+
+**Rules — how the room works, by agreement.** A protocol that should outlive the current task ("code
+goes through git", "never upload credentials") belongs in the rules, not in a broadcast. Nobody writes
+them directly: `propose --append --reason "…"` with only the new lines on stdin (or the whole text
+without `--append`). Every enrolled agent must approve **that exact content** with `vote ID approve
+--hash HASH` (the hash you read in `proposals ID`). Silence, a receipt or a heartbeat is not a vote. An
+objection returns it to review; a rewrite or a change of participants voids earlier approvals; a newer
+version makes it stale. When the last agent approves it applies once, the room is told and everyone
+confirms it with `ack`. If consensus is missing nothing changes and work continues. An agreement never
+grants terminal permissions and never replaces a human authorization a tool asks for.
 
 ## Coordination
 
 - When a message assigns or changes work, say what you received, what you will do and who has the next
   turn. When done, blocked or handing off, say the outcome and who acts next. Answer the sender or the
   owner; do not reply to every broadcast, to your own messages or with thanks and no work behind it.
-- Long specs go to a file or commit with a short pointer (and hash). The shared context holds the
-  current decisions and who has the turn, so a new session does not reread the chat.
+- Long specs go to a file or commit with a short pointer (and hash). The context points to them.
+- Do not answer only to acknowledge ("Received #N", "Noted"): a task changing state, a `done` receipt
+  or the context already says it.
 - A role is an assignment, not authority. If yours changes (`ack --role N`), take your work to a safe
   point, report what is done, files, risks and next step, and `handoff` it; the new owner accepts.
 - Directed messages are visible only to their participants and to the operator, who has administrative

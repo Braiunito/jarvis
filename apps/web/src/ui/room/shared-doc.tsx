@@ -88,7 +88,7 @@ export function DiffView({ lines, caption }: { lines: ReturnType<typeof lineDiff
     <pre aria-label="Diferencias">{shown.map(({ line, index }) => <span key={index} className={`machine-diff-${line.kind}`}>{line.kind === 'add' ? '+ ' : line.kind === 'remove' ? '− ' : '  '}{line.text}{'\n'}</span>)}</pre></figure>;
 }
 
-type Version = { version: number; content: string | null; author: string; kind: string; created_at: string };
+type Version = { version: number; content: string | null; author: string; author_name?: string | null; kind: string; created_at: string };
 /** El historial de un documento y su reversión, que es una versión nueva y no reescribe nada. */
 export function DocHistory({ roomId, doc, currentVersion, disabled, onReverted }: { roomId: string; doc: 'rules' | 'context'; currentVersion: number; disabled: boolean; onReverted: () => void }): JSX.Element {
   const [open, setOpen] = useState(false);
@@ -100,7 +100,7 @@ export function DocHistory({ roomId, doc, currentVersion, disabled, onReverted }
     void get<{ versions: Version[] }>(`/api/machine-room/${encodeURIComponent(roomId)}/docs/${doc}/history`).then((r) => { if (!cancelled) setVersions(r.versions); }).catch(() => { if (!cancelled) setError('No se pudo leer el historial.'); });
     return () => { cancelled = true; };
   }, [open, roomId, doc, currentVersion]);
-  const who = (v: Version): string => (v.author === 'user' ? 'operador' : v.kind === 'consensus' ? 'acuerdo de agentes' : v.author === 'system' ? 'versión inicial' : 'agente');
+  const who = (v: Version): string => (v.author === 'user' ? 'operador' : v.kind === 'consensus' ? 'acuerdo de agentes' : v.author === 'system' ? 'versión inicial' : v.author_name ?? 'agente');
   return <details className="machine-history" onToggle={(event) => setOpen((event.currentTarget as HTMLDetailsElement).open)}>
     <summary>Historial de versiones</summary>
     {error && <p role="alert" className="notice danger">{error}</p>}

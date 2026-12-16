@@ -995,4 +995,13 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE machine_room_alerts ADD COLUMN importance TEXT NOT NULL DEFAULT 'high';
     `,
   },
+  {
+    version: 34,
+    name: 'machine_room_client_notice',
+    sql: `
+      -- La versión de cliente de la que ya se avisó a cada participante: el aviso de actualizar llega
+      -- una vez por versión publicada, no en cada sondeo.
+      ALTER TABLE machine_members ADD COLUMN client_notice TEXT;
+    `,
+  },
 ];

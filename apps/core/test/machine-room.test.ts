@@ -146,6 +146,8 @@ describe('machine room protocol', () => {
     const room = (await call('POST', '')).json().room.id as string;
     const a = (await call('POST', `/${room}/members`, { name: 'A' })).json() as { id: string; token: string };
     const b = (await call('POST', `/${room}/members`, { name: 'B' })).json() as { id: string; token: string };
+    // Simula clientes viejos; el aviso de actualizar (probado aparte) no es lo que se mide aquí.
+    services.db.prepare('UPDATE machine_members SET client_notice = ? WHERE room_id = ?').run(ROOM_CLIENTS['linux-receiver'].version, room);
     await call('POST', `/${room}/messages`, { body: 'hello', recipient: a.id });
     const initial = (await call('GET', `/${room}`)).json();
     const seq = initial.messages[0].seq as number;
@@ -226,11 +228,11 @@ describe('machine room protocol', () => {
     expect((await call('POST', '/agent/messages', { body: 'private', recipient: b.id }, agent(a.token))).statusCode).toBe(200);
     expect((await call('GET', '/agent/poll', undefined, agent(b.token))).json().messages).toHaveLength(1);
     expect((await call('GET', '/agent/poll', undefined, agent(c.token))).json().messages).toHaveLength(0);
-    // Ningún agente escribe el contexto compartido por su cuenta: se propone y se acuerda.
-    const unilateral = await call('PUT', '/agent/context', { context: 'one', version: 0 }, agent(a.token));
-    expect(unilateral.statusCode).toBe(403);
-    expect(unilateral.json().error.message).toContain('proposals');
-    expect((await call('GET', `/${room}`)).json().room.context).toBe('');
+    // El contexto es el estado vivo de la sala: un agente lo escribe sobre la versión que leyó, también con un cliente viejo.
+    const direct = await call('PUT', '/agent/context', { context: 'one', version: 0 }, agent(a.token));
+    expect(direct.json()).toMatchObject({ ok: true, version: 1 });
+    expect((await call('PUT', '/agent/context', { context: 'two', version: 0 }, agent(b.token))).statusCode).toBe(409);
+    expect((await call('GET', `/${room}`)).json().room.context).toBe('one');
     expect((await call('PUT', '/agent/rules', { rules: 'test on B' }, agent(b.token))).statusCode).toBe(200);
     expect((await call('POST', '/agent/messages', { body: 'stale' }, agent(a.token))).statusCode).toBe(400);
     expect((await call('POST', `/${room}/close`)).statusCode).toBe(200);

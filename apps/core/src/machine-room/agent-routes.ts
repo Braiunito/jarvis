@@ -1,8 +1,8 @@
 /**
  * El protocolo de un participante: sondeo, estado, recibos, mensajes, propuestas, tareas y flujo en vivo.
  *
- * Las reglas generales y el contexto no se escriben desde aquí: se proponen y se acuerdan. Un
- * cliente antiguo que intente escribirlos recibe un error que dice qué hacer, nunca una escritura.
+ * Las reglas generales no se escriben desde aquí: se proponen y se acuerdan. El contexto —el estado
+ * vivo de la sala— sí, con versión esperada o añadiendo al final (ver docs.ts).
  */
 import type { FastifyInstance } from 'fastify';
 import { JarvisError } from '@jarvis/contracts';
@@ -15,7 +15,16 @@ const MODES = new Set(['stream', 'poll', 'manual']);
 const HEALTH = new Set(['ok', 'degraded', 'target_unreachable']);
 const prefix = '/api/machine-room/agent';
 
-export function registerAgentRoutes(app: FastifyInstance, { ctx, docs, roles, tasks, attention }: RoomModules): void {
+/** El origen público con el que el cliente llegó, para darle un comando de instalación que funcione. */
+function originOf(headers: Record<string, string | string[] | undefined>): string | null {
+  const first = (v: string | string[] | undefined): string | undefined => (Array.isArray(v) ? v[0] : v)?.split(',')[0]?.trim();
+  const host = first(headers['x-forwarded-host']) ?? first(headers.host);
+  if (!host || !/^[a-zA-Z0-9.-]+(:\d+)?$/.test(host) || /^(core|localhost|127\.)/.test(host)) return null;
+  const proto = first(headers['x-forwarded-proto']) === 'http' ? 'http' : 'https';
+  return `${proto}://${host}`;
+}
+
+export function registerAgentRoutes(app: FastifyInstance, { ctx, docs, roles, tasks, attention, board }: RoomModules): void {
   const db = ctx.services.db;
   const integer = (value: unknown, fallback: number, min: number, max: number): number => {
     if (value === undefined) return fallback;
@@ -177,14 +186,20 @@ export function registerAgentRoutes(app: FastifyInstance, { ctx, docs, roles, ta
         if (mode !== member.receiver_mode || health !== (member.receiver_health ?? 'ok') || host !== member.receiver_host) ctx.sync(room.id, 'presence', { entity: member.id, data: { mode, health } });
       }
     });
+    // Un cliente viejo no sabe que hay tareas, contexto vivo ni aprobaciones: se le dice una vez.
+    if (receiver && !room.closed_at) board.noticeOutdated(room, member, query.version as string, originOf(req.headers));
     const input = Number(query.after ?? 0);
     const after = Number.isSafeInteger(input) && input >= 0 ? input : 0;
     const fresh = ctx.getRoom(room.id);
+    const delivered = [...(req.headers['user-agent'] === 'jarvis-room-client' ? stranded(room.id, after, member.id, receiver) : []), ...messages(room.id, after, member.id)];
+    const current = receiver ? ctx.memberOf(room.id, member.id)! : null;
     return {
       closed: false, memberId: member.id, room: fresh, members: ctx.members(room.id),
-      messages: [...(req.headers['user-agent'] === 'jarvis-room-client' ? stranded(room.id, after, member.id, receiver) : []), ...messages(room.id, after, member.id)], sync_cursor: ctx.latestSync(room.id),
+      messages: delivered, sync_cursor: ctx.latestSync(room.id),
       // Lo que quedó sin resolver, calculado por el servidor; el watchdog del receptor decide cuándo despertar a la IA.
-      ...(receiver ? { attention: attention.forMember(fresh, ctx.memberOf(room.id, member.id)!) } : {}),
+      ...(current ? { attention: attention.forMember(fresh, current) } : {}),
+      // El tablero va con los mensajes: es el único momento en que el modelo mira la sala.
+      ...(current && delivered.length > 0 ? { board: board.forMember(fresh, current, delivered as Array<{ seq: number; sender: string; kind?: string | null; body: string }>) } : {}),
     };
   });
 
@@ -257,10 +272,10 @@ export function registerAgentRoutes(app: FastifyInstance, { ctx, docs, roles, ta
     });
     return { ok: true };
   });
-  // La vía directa quedó cerrada para todos los clientes, también los antiguos: el contexto se acuerda.
+  // El contexto es el estado vivo de la sala: se escribe directamente, con versión o añadiendo.
   app.put(`${prefix}/context`, async (req) => {
-    const { member, room } = ctx.authenticate(req); ctx.acknowledged(member, room);
-    throw new JarvisError('FORBIDDEN', 'agents no longer write the shared context directly: propose the change (POST /api/machine-room/agent/proposals with doc "context") and agree it with the other agents');
+    const { member, room } = ctx.authenticate(req);
+    return { ok: true, ...docs.agentContext(room, member, body(req)) };
   });
 
   // ---- propuestas -----------------------------------------------------------------------------------------
@@ -272,7 +287,13 @@ export function registerAgentRoutes(app: FastifyInstance, { ctx, docs, roles, ta
 
   // ---- tareas --------------------------------------------------------------------------------------------
   app.get(`${prefix}/tasks`, async (req, reply) => { const { room } = ctx.authenticate(req); return reply.header('cache-control', 'no-store').send({ tasks: tasks.list(room) }); });
-  app.post(`${prefix}/tasks`, async (req) => { const { member, room } = ctx.authenticate(req); ctx.acknowledged(member, room); ctx.roleCurrent(member); return { task: tasks.create(room, member.id, body(req)) }; });
+  app.post(`${prefix}/tasks`, async (req) => {
+    const { member, room } = ctx.authenticate(req); ctx.acknowledged(member, room); ctx.roleCurrent(member);
+    const data = body(req);
+    const task = tasks.create(room, member.id, data);
+    // Crear y tomar en un paso: lo habitual es registrar lo que uno mismo va a hacer.
+    return { task: data.take === true && task['status'] === 'open' ? tasks.take(room, member, task['id'] as string) : task };
+  });
   const taskId = (req: { params: unknown }): string => (req.params as { id: string }).id;
   app.post(`${prefix}/tasks/:id/take`, async (req) => { const { member, room } = ctx.authenticate(req); return { task: tasks.take(room, member, taskId(req)) }; });
   app.post(`${prefix}/tasks/:id/block`, async (req) => { const { member, room } = ctx.authenticate(req); return { task: tasks.block(room, member, taskId(req), body(req)) }; });

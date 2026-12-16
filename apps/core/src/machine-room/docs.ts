@@ -2,9 +2,13 @@
  * Documentos compartidos de una sala —las reglas generales y el contexto temporal— y el consenso
  * entre agentes para cambiarlos.
  *
- * Dos vías, y sólo dos: el operador edita con control de versión, y los agentes proponen. Ningún
- * agente escribe un documento compartido por su cuenta. Un acuerdo entre IA autoriza cambios de
- * coordinación; no concede permisos de terminal ni sustituye una autorización humana.
+ * Las reglas generales cambian por acuerdo: el operador edita con control de versión y los agentes
+ * proponen y votan. El contexto, en cambio, es el estado vivo de la sala —objetivo, decisiones
+ * vigentes, quién tiene qué— y cambia cada poco: exigir unanimidad para eso hacía que nadie lo
+ * tocara y el estado acababa en ficheros sueltos y en el chat. Lo escribe cualquier agente con alta
+ * completa, con versión esperada (o añadiendo al final), y cada cambio queda en el historial que el
+ * operador puede revertir. Un acuerdo entre IA autoriza cambios de coordinación; no concede permisos
+ * de terminal ni sustituye una autorización humana.
  */
 import { createHash } from 'node:crypto';
 import { JarvisError } from '@jarvis/contracts';
@@ -62,7 +66,7 @@ export function createDocs(ctx: RoomContext) {
    * Aplica un cambio a un documento y deja su versión, su historial y su evento de sincronización
    * en la misma transacción. Las propuestas abiertas sobre otra versión base quedan obsoletas.
    */
-  function commit(room: Room, doc: Doc, content: string, author: string, kind: 'operator' | 'consensus' | 'revert' | 'scope'): number {
+  function commit(room: Room, doc: Doc, content: string, author: string, kind: 'operator' | 'consensus' | 'revert' | 'scope' | 'agent'): number {
     return ctx.tx(() => {
       const current = state(roomNow(room.id), doc);
       db.prepare('INSERT OR IGNORE INTO machine_doc_versions(room_id, doc, version, content, author, kind, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(room.id, doc, current.version, current.content, 'system', 'baseline', now());
@@ -93,8 +97,35 @@ export function createDocs(ctx: RoomContext) {
     });
   }
 
+  /**
+   * Un agente actualiza el contexto. Reescribirlo pide la versión que leyó (nadie pisa sin saberlo lo
+   * que otro acaba de escribir); añadir al final no la necesita. Acepta también la forma de los
+   * clientes antiguos, `{ context, version }`.
+   */
+  function agentContext(room: Room, member: Member, data: Record<string, unknown>): { version: number; chars: number } {
+    ctx.acknowledged(member, room);
+    ctx.roleCurrent(member);
+    const appended = data.append === undefined ? null : text(data.append, DOC_LIMIT.context, true).trim();
+    return ctx.committed(() => {
+      const current = state(roomNow(room.id), 'context');
+      let content: string;
+      if (appended !== null) {
+        if (!appended) fail('nothing to add');
+        content = current.content.trim() ? `${current.content.replace(/\s+$/, '')}\n${appended}` : appended;
+        if (content.length > DOC_LIMIT.context) fail(`the context would exceed ${DOC_LIMIT.context} characters: rewrite it shorter with context --set ${current.version}`);
+      } else {
+        content = text(data.content ?? data.context, DOC_LIMIT.context);
+        const base = data.base_version ?? data.version;
+        if (!Number.isInteger(base)) fail('base_version is required: the context version you read (or use append)');
+        if (base !== current.version) throw new JarvisError('CONFLICT', `context is at version ${current.version}, not ${String(base)}: someone changed it; read it again (context), merge and write again`);
+      }
+      if (content === current.content) return { version: current.version, chars: content.length };
+      return { version: commit(room, 'context', content, member.id, 'agent'), chars: content.length };
+    });
+  }
+
   function history(room: Room, doc: Doc): unknown[] {
-    return db.prepare('SELECT version, content, author, kind, created_at FROM machine_doc_versions WHERE room_id = ? AND doc = ? ORDER BY version DESC LIMIT 100').all(room.id, doc);
+    return db.prepare('SELECT v.version, v.content, v.author, m.name AS author_name, v.kind, v.created_at FROM machine_doc_versions v LEFT JOIN machine_members m ON m.id = v.author WHERE v.room_id = ? AND v.doc = ? ORDER BY v.version DESC LIMIT 100').all(room.id, doc);
   }
 
   /** La reversión es una versión nueva con el contenido de una anterior: la historia no se reescribe. */
@@ -345,7 +376,7 @@ export function createDocs(ctx: RoomContext) {
     db.prepare("UPDATE machine_proposals SET status = 'cancelled', resolved_at = COALESCE(resolved_at, ?) WHERE room_id = ? AND status IN ('open','in_review')").run(now(), roomId);
   }
 
-  return { state, commit, operatorEdit, history, revert, scopePreview, setRules, list, view, pendingFor, create, revise, vote, tryApply, withdraw, expire, participantsChanged, purgeContext, enabledIds, proposalOf };
+  return { state, commit, operatorEdit, agentContext, history, revert, scopePreview, setRules, list, view, pendingFor, create, revise, vote, tryApply, withdraw, expire, participantsChanged, purgeContext, enabledIds, proposalOf };
 }
 
 export type RoomDocs = ReturnType<typeof createDocs>;

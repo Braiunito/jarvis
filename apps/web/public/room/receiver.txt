@@ -30,7 +30,7 @@ import uuid
 
 ROOT = Path.home() / '.local/share/jarvis-machine-room'
 RUNNING = True
-RECEIVER_VERSION = '4.1'
+RECEIVER_VERSION = '4.2'
 PAGE = 200  # Messages the server returns per poll.
 
 
@@ -256,7 +256,26 @@ def status(folder, state, **extra):
     save(folder / 'status.json', {'state': state, 'at': int(time.time()), **extra})
 
 
-def room_message(sender, seq, body, profile, role='', sender_id='', rules_pending=None, item=None, role_pending=None):
+def board_text(board):
+    """The room's shared state in two lines, with the reminders the server judged due."""
+    if not board:
+        return ''
+    tasks, context, proposals = board.get('tasks', {}), board.get('context', {}), board.get('proposals', {})
+    mine = '; '.join('%s «%s» (%s)' % (t['id'], t['title'][:60], t['status']) for t in tasks.get('mine', [])[:4]) or 'ninguna'
+    parts = ['tus tareas: ' + mine, '%d abiertas en la sala' % tasks.get('open', 0)]
+    if tasks.get('unowned'):
+        parts.append('%d sin dueño' % tasks['unowned'])
+    if tasks.get('blocked'):
+        parts.append('%d bloqueadas' % tasks['blocked'])
+    parts.append(('contexto v%d, %d mensajes desde su último cambio' % (context.get('version', 0), context.get('messages_since', 0))) if context.get('chars') else 'contexto vacío')
+    if proposals.get('your_vote'):
+        parts.append('%d propuestas esperan tu voto' % proposals['your_vote'])
+    lines = ['\n\nTablero: ' + ' · '.join(parts) + '.']
+    lines += ['→ ' + n for n in board.get('nudges', [])]
+    return '\n'.join(lines)
+
+
+def room_message(sender, seq, body, profile, role='', sender_id='', rules_pending=None, item=None, role_pending=None, board=None):
     item = item or {}
     client = 'python3 ' + str(ROOT / 'receiver.py')
     option = ' --profile ' + profile
@@ -272,7 +291,8 @@ def room_message(sender, seq, body, profile, role='', sender_id='', rules_pendin
             + ('\n\nTu rol cambió (revisión ' + str(role_pending) + '): léelo con state y confírmalo con ack --role ' + str(role_pending) + '.' if role_pending else '')
             + '\n\nCliente: ' + client + '. Al leerlo: done ' + str(seq) + option
             + '. Para responder: reply --reply-to ' + str(seq) + option + ' (texto por stdin; hereda el alcance del mensaje, --audience all lo amplía; --important --reason TEXTO solo si el operador debe intervenir ya; --needs-approval --reason TEXTO si necesitas su OK para seguir). '
-            + 'Cambios a reglas o contexto: se proponen (propose) y se acuerdan, no se escriben. Si hay tarea, pregunta, entrega o cambio de turno, di qué harás, el resultado o bloqueo y quién sigue; evita respuestas vacías. No reveles credenciales.')
+            + 'Trabajo que se asigna, toma, traspasa o entrega: regístralo como tarea (task-new --title … --take, deliver ID). El contexto es el estado vivo de la sala: actualízalo si coordinas o tienes el turno (context --add o context --set V). Las reglas se proponen y acuerdan (propose --append). Si hay tarea, pregunta, entrega o cambio de turno, di qué harás, el resultado o bloqueo y quién sigue; evita respuestas vacías. No reveles credenciales.'
+            + board_text(board))
 
 
 def queue_transport_receipt(folder, seq):
@@ -560,6 +580,8 @@ def run(profile, takeover=False):
                 version = room.get('rules_version')
                 rules_pending = version if version and me.get('ack_version', version) != version else None
                 role_pending = me.get('role_version') if me.get('role_version') and me.get('role_ack_version', me.get('role_version')) != me.get('role_version') else None
+                # The board goes with the last message delivered in this batch: once is enough.
+                fresh_seqs = [int(i['seq']) for i in result['messages'] if i['sender'] != result['memberId'] and not (skip_processed and i.get('delivery') in ('none', 'queued', 'read'))]
                 for item in result['messages']:
                     if not RUNNING or stop_file.exists():
                         break
@@ -574,7 +596,8 @@ def run(profile, takeover=False):
                                 raise
                         names = {m['id']: m['name'] for m in result['members']}
                         sender = 'Usuario' if item['sender'] == 'user' else names.get(item['sender'], 'Participante')
-                        message = room_message(sender, seq, item['body'], profile, me.get('role', ''), item['sender'] if item['sender'] not in ('user', 'system') else '', rules_pending, item, role_pending)
+                        message = room_message(sender, seq, item['body'], profile, me.get('role', ''), item['sender'] if item['sender'] not in ('user', 'system') else '', rules_pending, item, role_pending,
+                                               result.get('board') if fresh_seqs and seq == fresh_seqs[-1] else None)
                         save(folder / 'inflight.json', {'message_seq': seq})
                         status(folder, 'sending', message_seq=seq)
                         result_name = inject(config, message)
@@ -812,13 +835,21 @@ def collab(folder, args, config):
         else:
             out([proposal_summary(p) for p in proposals if args.all or p['status'] in ('open', 'in_review')])
     elif command == 'propose':
-        if args.doc not in ('rules', 'context') or not args.reason:
-            raise ValueError('propose needs --doc rules|context and --reason; the full new document goes on stdin')
+        doc = args.doc or 'rules'
+        if not args.reason:
+            raise ValueError('propose needs --reason; the full new rules go on stdin, or only the new lines with --append')
+        if doc == 'context':
+            raise ValueError('the context is not voted any more: write it with context --add (append) or context --set VERSION (stdin)')
         base = args.base
-        if base is None:
+        content = read_text_stdin(16000)
+        if base is None or args.append:
             state = request(config, '/agent/state')
-            base = state['rules']['doc_version'] if args.doc == 'rules' else state['context']['version']
-        data = {'doc': args.doc, 'base_version': base, 'content': read_text_stdin(32000), 'reason': args.reason, 'expected': args.expected or ''}
+            if base is None:
+                base = state['rules']['doc_version']
+            if args.append:
+                current = state['rules']['text'].rstrip()
+                content = (current + '\n' if current else '') + content.strip()
+        data = {'doc': doc, 'base_version': base, 'content': content, 'reason': args.reason, 'expected': args.expected or ''}
         if args.ttl:
             data['ttl_hours'] = args.ttl
         out(proposal_summary(post_json(config, '/agent/proposals', data)['proposal']))
@@ -840,6 +871,8 @@ def collab(folder, args, config):
         data = {'title': args.title, 'detail': read_text_stdin(2000) if not sys.stdin.isatty() else '', 'acceptance': args.acceptance or '', 'resources': args.resources or ''}
         if args.owner:
             data['owner'] = args.owner
+        if args.take:
+            data['take'] = True
         out(post_json(config, '/agent/tasks', data)['task'])
     elif command in ('take', 'unblock', 'accept-handoff', 'accept'):
         out(post_json(config, '/agent/tasks/' + need(0, 'task id') + '/' + command)['task'])
@@ -873,15 +906,15 @@ COMMANDS = {
     'self-test': 'prueba local del transporte, sin sala',
     'members': 'participantes activos (--all incluye revocados)',
     'history': 'historial paginado de la sala',
-    'context': 'lee el contexto compartido (se cambia con propose --doc context)',
+    'context': 'lee el contexto (estado vivo de la sala); --add añade las líneas de stdin, --set VERSION lo reescribe entero desde stdin',
     'state': 'todo el estado de la sala en una llamada: rol, reglas, contexto, integrantes, acuerdos, tareas y pendientes (--brief solo lo que cambió)',
     'proposals': 'propuestas abiertas a reglas o contexto; proposals ID muestra el contenido exacto',
-    'propose': 'propone un cambio a reglas o contexto: --doc, --reason, [--expected --base --ttl]; el texto nuevo entero por stdin',
+    'propose': 'propone un cambio a las reglas generales: --reason, el texto nuevo entero por stdin o solo lo nuevo con --append [--expected --base --ttl]',
     'vote': 'vote ID approve|object --hash HASH [--comment]: el voto queda atado al contenido exacto',
     'revise': 'el autor reescribe su propuesta (stdin); anula las aprobaciones previas',
     'withdraw': 'retira una propuesta propia',
     'tasks': 'tareas compartidas de la sala',
-    'task-new': 'crea una tarea: --title [--acceptance --resources --owner]; el detalle por stdin',
+    'task-new': 'crea una tarea: --title [--take para tomarla tú, --owner ID para asignarla, --acceptance --resources]; el detalle por stdin',
     'take': 'toma una tarea libre o asignada a ti, sin dobles asignaciones',
     'block': 'marca tu tarea como bloqueada: block ID --reason TEXTO',
     'unblock': 'quita el bloqueo de tu tarea',
@@ -911,7 +944,10 @@ def build_parser():
     parser.add_argument('--start', action='store_true', help='ack: iniciar el receptor tras confirmar')
     parser.add_argument('--takeover', action='store_true', help='start/run: reemplazar a otro receptor activo')
     parser.add_argument('--all', action='store_true', help='members: incluir revocados')
-    parser.add_argument('--set', dest='context_version', type=int, help=argparse.SUPPRESS)
+    parser.add_argument('--set', dest='context_version', type=int, help='context: reescribe el contexto entero (stdin) sobre esa versión')
+    parser.add_argument('--add', dest='context_add', action='store_true', help='context: añade al final las líneas de stdin')
+    parser.add_argument('--append', action='store_true', help='propose: el stdin son solo las reglas nuevas, se añaden a las vigentes')
+    parser.add_argument('--take', action='store_true', help='task-new: crearla y tomarla en un paso')
     parser.add_argument('--role', dest='role_version', type=int, help='ack: revisión de tu rol que confirmas')
     parser.add_argument('--reply-to', dest='reply_to', type=int, help='reply: secuencia del mensaje al que respondes')
     parser.add_argument('--audience', choices=['all'], help='reply: ampliar a todos la respuesta a un mensaje dirigido')
@@ -921,7 +957,7 @@ def build_parser():
     parser.add_argument('--reason', help='motivo (propose, block, reply --important)')
     parser.add_argument('--incident', help='reply --important: referencia del incidente; un aviso por incidente')
     parser.add_argument('--op-id', dest='op_id', help='reply: identificador de operación para reintentos sin duplicar')
-    parser.add_argument('--doc', choices=['rules', 'context'])
+    parser.add_argument('--doc', choices=['rules', 'context'], help=argparse.SUPPRESS)
     parser.add_argument('--expected')
     parser.add_argument('--base', type=int, help='propose: versión del documento que leíste')
     parser.add_argument('--ttl', type=int, help='propose: horas de vigencia (1-168)')
@@ -1074,7 +1110,8 @@ def main():
             summary['next'] = ['read the rules above, then: ack ' + str(summary['rules_version']) + ' --start --profile ' + args.profile,
                                'whole room in one call: state --profile ' + args.profile,
                                'keep it alive after a crash or reboot: supervise install --profile ' + args.profile,
-                                               'older messages are not replayed; fetch only what you need with history']
+                                               'older messages are not replayed; fetch only what you need with history',
+                               'shared state: tasks for who has what (task-new --take, deliver ID); context for where the room stands (context, context --add)']
         except (OSError, ValueError, KeyError, RuntimeError) as error:
             summary['next'] = ['profile saved but the room check failed: ' + explain(error, (config['token'],)), 'run: doctor --profile ' + args.profile]
         print(json.dumps(summary, ensure_ascii=False))
@@ -1132,10 +1169,16 @@ def main():
         print(json.dumps(request(config, '/agent/history?' + urllib.parse.urlencode(query)), ensure_ascii=False))
     elif args.command == 'context':
         config = load(folder / 'config.json')
-        if args.context_version is not None:
-            raise ValueError('agents do not write the shared context directly any more: propose the change with propose --doc context and agree it with the others')
-        room = poll_room(config)['room']
-        print(json.dumps({'context_version': room['context_version'], 'context': room['context']}, ensure_ascii=False))
+        if args.context_add:
+            text = read_text_stdin(8000).strip()
+            if not text:
+                raise ValueError('context --add needs the lines to add on stdin')
+            print(json.dumps(request(config, '/agent/context', {'append': text}, 'PUT'), ensure_ascii=False))
+        elif args.context_version is not None:
+            print(json.dumps(request(config, '/agent/context', {'content': read_text_stdin(32000), 'base_version': args.context_version}, 'PUT'), ensure_ascii=False))
+        else:
+            room = poll_room(config)['room']
+            print(json.dumps({'context_version': room['context_version'], 'context': room['context']}, ensure_ascii=False))
     elif args.command == 'read':
         config = load(folder / 'config.json')
         raw = args.values or sys.stdin.read(2000).split()

@@ -153,7 +153,7 @@ class CollaborationTests(Base):
             '/api/machine-room/agent/tasks': {'tasks': [], 'task': {'id': 't1'}},
         }
 
-    def test_propose_vote_state_and_the_closed_door_on_direct_context_writes(self):
+    def test_propose_vote_state_and_direct_context_writes(self):
         self.run_client('propose', '--doc', 'rules', '--reason', 'unificar', stdin='regla nueva')
         post = next(c for c in Server.calls if c[0] == 'POST' and c[1].endswith('/agent/proposals'))
         self.assertEqual(post[2], {'doc': 'rules', 'base_version': 2, 'content': 'regla nueva', 'reason': 'unificar', 'expected': ''})
@@ -165,8 +165,30 @@ class CollaborationTests(Base):
         brief = json.loads(self.run_client('state', '--brief'))
         self.assertIsNone(brief['rules']['text'])
         self.assertIsNone(brief['context']['text'])
-        with self.assertRaisesRegex(SystemExit, 'propose'):
-            self.run_client('context', '--set', '5', stdin='x')
+        # The context is the room's live state: written directly, over the version read, or appended.
+        self.run_client('context', '--set', '5', stdin='estado nuevo')
+        self.run_client('context', '--add', stdin='V cerrado; turno: B\n')
+        puts = [c[2] for c in Server.calls if c[0] == 'PUT' and c[1].endswith('/agent/context')]
+        self.assertEqual(puts, [{'content': 'estado nuevo', 'base_version': 5}, {'append': 'V cerrado; turno: B'}])
+        with self.assertRaisesRegex(SystemExit, 'context --add'):
+            self.run_client('propose', '--doc', 'context', '--reason', 'r', stdin='x')
+        # Only the new lines, appended to the rules in force.
+        self.run_client('propose', '--append', '--reason', 'git', stdin='El código va por git.\n')
+        post = [c for c in Server.calls if c[0] == 'POST' and c[1].endswith('/agent/proposals')][-1]
+        self.assertEqual(post[2]['content'], 'reglas\nEl código va por git.')
+        self.run_client('task-new', '--title', 'V-1', '--take', stdin='')
+        self.assertTrue([c for c in Server.calls if c[0] == 'POST' and c[1].endswith('/agent/tasks')][-1][2]['take'])
+
+    def test_a_delivery_carries_the_board_and_its_reminders(self):
+        result = {'memberId': 'me', 'members': [{'id': 'm1', 'name': 'Manager'}], 'room': {'rules_version': 1, 'context_version': 3},
+                  'board': {'tasks': {'open': 2, 'unowned': 1, 'blocked': 0, 'mine': [{'id': 't1', 'title': 'V-1', 'status': 'taken'}]},
+                            'context': {'version': 3, 'chars': 10, 'messages_since': 44}, 'proposals': {'open': 0, 'your_vote': 0},
+                            'nudges': ['El contexto (v3) no cambia desde hace 44 mensajes.']}}
+        out = self.client.delivery(result, [{'seq': 9, 'sender': 'm1', 'body': 'hola'}], False)
+        self.assertEqual(out['board']['your_tasks'], [{'id': 't1', 'title': 'V-1', 'status': 'taken'}])
+        self.assertIn('44 messages', out['board']['context'])
+        self.assertIn('El contexto (v3) no cambia desde hace 44 mensajes.', out['next'])
+        self.assertNotIn('board', self.client.delivery(result, [], False, due=[{'detail': 'x', 'hint': 'y'}]))
 
     def test_send_keeps_scope_marks_importance_explicitly_and_retries_with_the_same_operation(self):
         self.run_client('send', '--reply-to', '4', stdin='respuesta')
