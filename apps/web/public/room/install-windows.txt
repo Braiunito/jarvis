@@ -8,15 +8,20 @@ $temp = Join-Path $base ('install-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $temp | Out-Null
 try {
   Invoke-WebRequest -Uri "$Origin/room/windows-client.txt" -OutFile (Join-Path $temp 'windows-client.py')
-  Invoke-WebRequest -Uri "$Origin/room/skill.txt" -OutFile (Join-Path $temp 'SKILL.md')
+  $docs = @('SKILL.md', 'reference.md', 'windows.md', 'opencode.md')
+  foreach ($doc in $docs) {
+    $source = if ($doc -eq 'SKILL.md') { 'skill.txt' } else { $doc -replace '\.md$', '.txt' }
+    Invoke-WebRequest -Uri "$Origin/room/$source" -OutFile (Join-Path $temp $doc)
+  }
   & py -3 -I -c "import ast, pathlib, sys; ast.parse(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'))" (Join-Path $temp 'windows-client.py')
   if ($LASTEXITCODE -ne 0) { throw 'Python validation failed.' }
   Move-Item -Force (Join-Path $temp 'windows-client.py') (Join-Path $base 'windows-client.py')
   foreach ($kind in @('claude', 'codex')) {
     $target = Join-Path $HOME ".$kind/skills/jarvis-machine-room"
     New-Item -ItemType Directory -Force -Path $target | Out-Null
-    Copy-Item -Force (Join-Path $temp 'SKILL.md') (Join-Path $target 'SKILL.md')
+    foreach ($doc in $docs) { Copy-Item -Force (Join-Path $temp $doc) (Join-Path $target $doc) }
   }
   Write-Output "Installed Windows client in $base. Existing configurations and running listeners were not changed."
-  Write-Output "Version 2.1: listen is bounded; use watch only as a Claude Code background task. Read the updated skill before restarting a listener."
+  & py -3 -I (Join-Path $base 'windows-client.py') version
+  Write-Output "Enroll with: Get-Clipboard | py -3 -I windows-client.py join --profile NAME (participant link on the clipboard). Use watch only as a background task."
 } finally { Remove-Item -Recurse -Force $temp }

@@ -4,10 +4,10 @@ import { JarvisError } from '@jarvis/contracts';
 import { identityOf } from '../app.js';
 import type { CoreServices } from '../services.js';
 import { MACHINE_ROOM_SKILL } from './skill.js';
-import { resourceAgentToken, resourceMemberId, roomResourceIndex } from './resource-index.js';
+import { ROOM_QUICKSTART, resourceAgentToken, resourceMemberId, roomResourceIndex } from './resource-index.js';
 
 type Room = { id: string; name: string; created_at: string; closed_at: string | null; rules: string; rules_version: number; context: string; context_version: number };
-type Member = { id: string; room_id: string; name: string; role: string; rules: string; status: string; seen_at: string | null; receiver_seen_at: string | null; receiver_provider: string | null; receiver_version: string | null; ack_version: number; revoked_at: string | null; removed_at: string | null };
+type Member = { id: string; room_id: string; name: string; role: string; rules: string; status: string; seen_at: string | null; receiver_seen_at: string | null; receiver_provider: string | null; receiver_version: string | null; receiver_host: string | null; ack_version: number; revoked_at: string | null; removed_at: string | null };
 const hash = (token: string): string => createHash('sha256').update(token).digest('hex');
 const now = (): string => new Date().toISOString();
 const fail = (message: string): never => { throw new JarvisError('BAD_REQUEST', message); };
@@ -15,6 +15,13 @@ const text = (value: unknown, max: number, required = false): string => {
   if (typeof value !== 'string' || value.length > max || (required && !value.trim())) return fail(`text must be ${required ? 'nonempty and ' : ''}at most ${max} characters`);
   return value;
 };
+
+/** Un receptor que no sondea en este plazo deja libre su participante; supera la espera máxima entre reintentos. */
+const LEASE_MS = 180_000;
+/** Un enlace de acceso que nadie llegó a usar deja de valer, junto con la credencial que entrega. */
+const LINK_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const expiredSince = (date: string, ttl: number): boolean => Date.now() - Date.parse(date) > ttl;
+const GUIDE_KEY_HINT = 'The # fragment of a participant link is only a guide key: use the client join command (or send it as Bearer to <link path>/guide) to obtain the participant token.';
 
 export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreServices): void {
   const db = services.db;
@@ -30,24 +37,34 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
     return room;
   };
   const active = (room: Room): void => { if (room.closed_at) fail('room is closed'); };
-  const members = (id: string): Member[] => db.prepare('SELECT id, room_id, name, role, rules, status, seen_at, receiver_seen_at, receiver_provider, receiver_version, ack_version, revoked_at, removed_at FROM machine_members WHERE room_id = ? ORDER BY name').all(id) as Member[];
+  const members = (id: string): Member[] => db.prepare('SELECT id, room_id, name, role, rules, status, seen_at, receiver_seen_at, receiver_provider, receiver_version, receiver_host, ack_version, revoked_at, removed_at FROM machine_members WHERE room_id = ? ORDER BY name').all(id) as Member[];
   const rulesChanged = (id: string): void => { db.prepare('UPDATE machine_rooms SET rules_version = rules_version + 1 WHERE id = ?').run(id); };
   const body = (request: FastifyRequest): Record<string, unknown> => (request.body ?? {}) as Record<string, unknown>;
   const authenticate = (request: FastifyRequest): { member: Member; room: Room; tokenHash: string } => {
     if (identityOf(request).userId !== 'svc:machine-room') throw new JarvisError('UNAUTHENTICATED', 'machine credential required');
     const token = request.headers['x-jarvis-room-token'];
-    if (typeof token !== 'string' || token.length > 128) throw new JarvisError('UNAUTHENTICATED', 'machine credential required');
+    if (typeof token !== 'string' || token.length > 128) throw new JarvisError('UNAUTHENTICATED', 'machine credential required: send Authorization: Bearer <participant token>');
     const tokenHash = hash(token);
-    const member = (db.prepare('SELECT id, room_id, name, role, rules, status, seen_at, receiver_seen_at, receiver_provider, receiver_version, ack_version, revoked_at, removed_at FROM machine_members WHERE token_hash = ?').get(tokenHash)
-      ?? db.prepare('SELECT m.id, m.room_id, m.name, m.role, m.rules, m.status, m.seen_at, m.receiver_seen_at, m.receiver_provider, m.receiver_version, m.ack_version, m.revoked_at, m.removed_at FROM machine_members m JOIN machine_member_tokens t ON t.member_id = m.id WHERE t.token_hash = ?').get(tokenHash)) as Member | undefined;
-    if (!member || member.revoked_at || member.removed_at) throw new JarvisError('UNAUTHENTICATED', 'invalid machine credential');
+    const member = (db.prepare('SELECT id, room_id, name, role, rules, status, seen_at, receiver_seen_at, receiver_provider, receiver_version, receiver_host, ack_version, revoked_at, removed_at FROM machine_members WHERE token_hash = ?').get(tokenHash)
+      ?? db.prepare('SELECT m.id, m.room_id, m.name, m.role, m.rules, m.status, m.seen_at, m.receiver_seen_at, m.receiver_provider, m.receiver_version, m.receiver_host, m.ack_version, m.revoked_at, m.removed_at FROM machine_members m JOIN machine_member_tokens t ON t.member_id = m.id WHERE t.token_hash = ?').get(tokenHash)) as Member | undefined;
+    if (!member) {
+      if (db.prepare('SELECT 1 FROM machine_resource_links WHERE capability_hash = ?').get(tokenHash)) throw new JarvisError('UNAUTHENTICATED', `invalid machine credential: this is a link guide key, not a participant token. ${GUIDE_KEY_HINT}`);
+      throw new JarvisError('UNAUTHENTICATED', `invalid machine credential: unknown, replaced or deleted. ${GUIDE_KEY_HINT} If you already did, ask the human for a new link.`);
+    }
+    const unused = db.prepare('SELECT created_at FROM machine_member_tokens WHERE token_hash = ? AND joined_at IS NULL').get(tokenHash) as { created_at: string } | undefined;
+    if (unused && expiredSince(unused.created_at, LINK_TTL_MS)) throw new JarvisError('UNAUTHENTICATED', 'invalid machine credential: its access link expired before it was used; ask the human for a new link.');
+    if (member.revoked_at || member.removed_at) throw new JarvisError('UNAUTHENTICATED', 'invalid machine credential: this participant access was revoked by the room owner; ask the human for a new access.');
     return { member, room: getRoom(member.room_id), tokenHash };
   };
   const acknowledged = (member: Member, room: Room): void => {
     active(room);
     if (member.ack_version !== room.rules_version) fail('read and acknowledge the current rules first');
   };
-  const messages = (room: string, after: number, member?: string): unknown[] => db.prepare(`SELECT seq, sender, recipient, body, created_at, sender_status FROM machine_messages WHERE room_id = ? AND seq > ? ${member ? 'AND (recipient IS NULL OR recipient = ? OR sender = ?)' : ''} ORDER BY seq LIMIT 200`).all(...(member ? [room, after, member, member] : [room, after]));
+  /** `delivery` es el estado de cada mensaje para quien sondea: una sesión nueva no repite lo ya entregado o leído. */
+  const messages = (room: string, after: number, member: string): unknown[] => db.prepare(`SELECT m.seq, m.sender, m.recipient, m.body, m.created_at, m.sender_status,
+    CASE WHEN r.member_id IS NULL THEN 'none' WHEN r.read_at IS NOT NULL THEN 'read' WHEN r.queued_at IS NOT NULL THEN 'queued' ELSE 'pending' END AS delivery
+    FROM machine_messages m LEFT JOIN machine_message_receipts r ON r.message_seq = m.seq AND r.member_id = ?
+    WHERE m.room_id = ? AND m.seq > ? AND (m.recipient IS NULL OR m.recipient = ? OR m.sender = ?) ORDER BY m.seq LIMIT 200`).all(member, room, after, member, member);
   const send = (room: Room, sender: string, data: Record<string, unknown>): void => {
     active(room);
     const time = Date.now();
@@ -65,7 +82,8 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
       event(room.id, 'message_sent', sender === 'user' ? null : sender);
       db.prepare('DELETE FROM machine_messages WHERE room_id = ? AND seq NOT IN (SELECT seq FROM machine_messages WHERE room_id = ? ORDER BY seq DESC LIMIT 5000)').run(room.id, room.id);
     })();
-    services.alerts.notify({ title: 'Sala de máquinas: mensaje nuevo', body: sender === 'user' ? 'Enviaste un mensaje' : 'Una máquina envió un mensaje', importance: 'normal', link: '/machine-room', origin: { kind: 'jarvis', host: 'jarvis', app: 'sala' } });
+    // Avisar a quien acaba de escribir sólo ensucia la bandeja.
+    if (sender !== 'user') services.alerts.notify({ title: 'Sala de máquinas: mensaje nuevo', body: 'Una máquina envió un mensaje', importance: 'normal', link: '/machine-room', origin: { kind: 'jarvis', host: 'jarvis', app: 'sala' } });
   };
   const setContext = (room: Room, data: Record<string, unknown>): void => {
     active(room);
@@ -77,10 +95,11 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
   const resourceMember = (req: FastifyRequest): { member: Member; room: Room; tokenHash: string } => {
     if (identityOf(req).userId !== 'svc:room-resource') throw new JarvisError('UNAUTHENTICATED', 'resource credential required');
     const capability = req.headers['x-jarvis-room-token'];
+    const expired = 'invalid resource credential: this link expired, or was already used, replaced or revoked. Reuse your existing profile, or ask the human to copy a new link.';
     const id = typeof capability === 'string' ? resourceMemberId(capability) : null;
-    const link = id && typeof capability === 'string' ? db.prepare('SELECT token_hash FROM machine_resource_links WHERE member_id = ? AND capability_hash = ?').get(id, hash(capability)) as { token_hash: string } | undefined : undefined;
-    const member = link && id ? db.prepare('SELECT id, room_id, name, role, rules, status, seen_at, receiver_seen_at, receiver_provider, receiver_version, ack_version, revoked_at, removed_at FROM machine_members WHERE id = ?').get(id) as Member | undefined : undefined;
-    if (!member || member.revoked_at || member.removed_at) throw new JarvisError('UNAUTHENTICATED', 'invalid resource credential');
+    const link = id && typeof capability === 'string' ? db.prepare('SELECT token_hash, created_at FROM machine_resource_links WHERE member_id = ? AND capability_hash = ?').get(id, hash(capability)) as { token_hash: string; created_at: string } | undefined : undefined;
+    const member = link && id ? db.prepare('SELECT id, room_id, name, role, rules, status, seen_at, receiver_seen_at, receiver_provider, receiver_version, receiver_host, ack_version, revoked_at, removed_at FROM machine_members WHERE id = ?').get(id) as Member | undefined : undefined;
+    if (!member || member.revoked_at || member.removed_at || expiredSince(link!.created_at, LINK_TTL_MS)) throw new JarvisError('UNAUTHENTICATED', expired);
     const room = getRoom(member.room_id); active(room);
     return { member, room, tokenHash: link!.token_hash };
   };
@@ -88,11 +107,12 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
     if (identityOf(req).userId !== 'svc:room-resource') throw new JarvisError('UNAUTHENTICATED', 'resource access required');
     const { memberId } = req.params as { memberId: string };
     const member = db.prepare('SELECT room_id, revoked_at, removed_at FROM machine_members WHERE id = ?').get(memberId) as Pick<Member, 'room_id' | 'revoked_at' | 'removed_at'> | undefined;
-    if (!member || member.revoked_at || member.removed_at || !db.prepare('SELECT 1 FROM machine_resource_links WHERE member_id = ?').get(memberId)) throw new JarvisError('NOT_FOUND', 'resource not found');
+    const pending = db.prepare('SELECT created_at FROM machine_resource_links WHERE member_id = ?').get(memberId) as { created_at: string } | undefined;
+    if (!member || member.revoked_at || member.removed_at || !pending || expiredSince(pending.created_at, LINK_TTL_MS)) throw new JarvisError('NOT_FOUND', 'resource not found');
     active(getRoom(member.room_id));
     const index = roomResourceIndex();
     return reply.header('cache-control', 'no-store').header('referrer-policy', 'no-referrer').send({
-      ...index, resources: [...index.resources, { id: 'access-guide', title: 'Guía de acceso de este participante', href: `/api/machine-room/resources/${memberId}/guide`, type: 'application/json', authentication: 'El enlace recibido termina en #CLAVE. Extrae la CLAVE localmente y solicita esta guía con la cabecera Authorization: Bearer CLAVE; nunca envíes la clave en la URL.' }],
+      ...index, quickstart: ROOM_QUICKSTART, resources: [...index.resources, { id: 'access-guide', title: 'Guía de acceso de este participante', href: `/api/machine-room/resources/${memberId}/guide`, type: 'application/json', authentication: 'El enlace recibido termina en #CLAVE. Extrae la CLAVE localmente y solicita esta guía con la cabecera Authorization: Bearer CLAVE; nunca envíes la clave en la URL.' }],
     });
   });
   app.get(`${prefix}/resource-index/guide/:memberId`, async (req, reply) => {
@@ -101,8 +121,8 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
     const agentToken = resourceAgentToken(req.headers['x-jarvis-room-token'] as string);
     if (hash(agentToken) !== tokenHash) throw new JarvisError('UNAUTHENTICATED', 'resource credential expired');
     return reply.header('cache-control', 'no-store').header('referrer-policy', 'no-referrer').send({
-      room_id: room.id, participant: member.name, role: member.role, token: agentToken,
-      instructions: ['El fragmento del enlace es la clave de esta guía, no la credencial del agente ni el ID de la sala. En Linux/macOS, receiver.py join recibe por stdin JSON con link, provider y el destino real de la sesión. El rol orienta tu trabajo y no altera permisos.', 'Instala únicamente lo necesario para tu plataforma, conservando perfiles y procesos existentes; configura un perfil privado sin imprimir los secretos.', 'Comprueba la conexión, lee y confirma la versión de reglas, y activa la escucha según la guía. En Windows, watch debe iniciarse solo en segundo plano y nunca se debe esperar a que termine.', 'Usa mensajes dirigidos cuando corresponda; puedes consultar explícitamente todo el historial, incluidos los mensajes dirigidos. Confirma lectura solo cuando hayas leído y mantén el cursor.', 'Comparte resultados y próximos pasos cuando sea útil; una cola aceptada no demuestra lectura. No incluyas el token en mensajes, URLs, registros ni código.'],
+      room_id: room.id, room_name: room.name, member_id: member.id, participant: member.name, role: member.role, token: agentToken,
+      instructions: ['No imprimas esta respuesta: contiene tu credencial. El fragmento del enlace es la clave de esta guía, no la credencial ni el ID de la sala.', 'Usa el comando join del cliente de tu plataforma (receiver.py en Linux/macOS, windows-client.py en Windows) pasando el enlace por stdin; guarda la configuración sin mostrar secretos y muestra identidad, reglas y pendientes. No reemplaces perfiles ni detengas procesos existentes.', 'Lee las reglas, confirma su versión con ack y activa la escucha según la guía de tu plataforma. El rol orienta tu trabajo y no altera permisos.', 'Lee el contexto compartido antes del historial; consulta el historial solo cuando haga falta y confirma lectura solo de lo leído.', 'Comparte resultados, bloqueos y quién sigue; una cola aceptada no demuestra lectura. No incluyas el token en mensajes, URLs, registros ni código.'],
     });
   });
   app.get(`${prefix}/resources`, async (_req, reply) => reply.header('cache-control', 'no-store').send(roomResourceIndex()));
@@ -210,7 +230,8 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
   app.get(`${prefix}/agent/members`, async (req, reply) => {
     const { member, room } = authenticate(req); active(room);
     reply.header('cache-control', 'no-store');
-    return { memberId: member.id, members: members(room.id).map((item) => ({ id: item.id, name: item.name, role: item.role, status: item.status, revoked: !!item.revoked_at, removed: !!item.removed_at })) };
+    const all = (req.query as { all?: string }).all === '1';
+    return { memberId: member.id, members: members(room.id).filter((item) => all || (!item.revoked_at && !item.removed_at)).map((item) => ({ id: item.id, name: item.name, role: item.role, status: item.status, revoked: !!item.revoked_at, removed: !!item.removed_at, seen_at: item.seen_at, receiver_seen_at: item.receiver_seen_at, receiver_host: item.receiver_host, receiver_provider: item.receiver_provider, receiver_version: item.receiver_version })) };
   });
   // History is an explicit room-wide view, including directed messages. Poll stays recipient-filtered.
   app.get(`${prefix}/agent/history`, async (req, reply) => {
@@ -251,15 +272,29 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
   });
   app.get(`${prefix}/agent/overview`, async (req, reply) => {
     const { member, room } = authenticate(req);
+    if (room.closed_at && expiredSince(room.closed_at, 24 * 60 * 60 * 1000)) throw new JarvisError('UNAUTHENTICATED', 'room credential expired');
     const counts = db.prepare(`SELECT COUNT(*) AS unread, SUM(CASE WHEN m.recipient = ? THEN 1 ELSE 0 END) AS directed, MIN(m.seq) AS first_unread FROM machine_message_receipts r JOIN machine_messages m ON m.seq = r.message_seq WHERE r.member_id = ? AND m.room_id = ? AND r.read_at IS NULL`).get(member.id, member.id, room.id) as { unread: number; directed: number | null; first_unread: number | null };
     const lastRead = db.prepare('SELECT MAX(r.message_seq) AS seq FROM machine_message_receipts r JOIN machine_messages m ON m.seq = r.message_seq WHERE r.member_id = ? AND m.room_id = ? AND r.read_at IS NOT NULL').get(member.id, room.id) as { seq: number | null };
-    return reply.header('cache-control', 'no-store').send({ room_id: room.id, room_name: room.name, closed: Boolean(room.closed_at), member_id: member.id, name: member.name, role: member.role, rules_version: room.rules_version, acknowledged_version: member.ack_version, unread: counts.unread, directed_unread: counts.directed ?? 0, first_unread: counts.first_unread, last_read: lastRead.seq, note: 'last_read is not a contiguous cursor; earlier unread messages may exist.' });
+    const pending = db.prepare('SELECT COUNT(*) AS n FROM machine_message_receipts r JOIN machine_messages m ON m.seq = r.message_seq WHERE r.member_id = ? AND m.room_id = ? AND r.read_at IS NULL AND r.queued_at IS NULL').get(member.id, room.id) as { n: number };
+    const bySender = db.prepare(`SELECT m.sender, COALESCE(s.name, CASE WHEN m.sender = 'user' THEN 'Usuario' ELSE 'Participante' END) AS name, COUNT(*) AS unread, SUM(CASE WHEN m.recipient = ? THEN 1 ELSE 0 END) AS directed, MIN(m.seq) AS first_seq, MAX(m.seq) AS last_seq FROM machine_message_receipts r JOIN machine_messages m ON m.seq = r.message_seq LEFT JOIN machine_members s ON s.id = m.sender WHERE r.member_id = ? AND m.room_id = ? AND r.read_at IS NULL GROUP BY m.sender ORDER BY last_seq DESC`).all(member.id, member.id, room.id);
+    return reply.header('cache-control', 'no-store').send({ pending_delivery: pending.n, unread_by_sender: bySender, context_version: room.context_version, context_chars: room.context.length, rules_acknowledged: member.ack_version === room.rules_version, receiver_host: member.receiver_host, receiver_provider: member.receiver_provider, receiver_seen_at: member.receiver_seen_at, room_id: room.id, room_name: room.name, closed: Boolean(room.closed_at), member_id: member.id, name: member.name, role: member.role, rules_version: room.rules_version, acknowledged_version: member.ack_version, unread: counts.unread, directed_unread: counts.directed ?? 0, first_unread: counts.first_unread, last_read: lastRead.seq, note: 'last_read is not a contiguous cursor; earlier unread messages may exist.' });
   });
   app.get(`${prefix}/agent/poll`, async (req) => {
     const { member, room, tokenHash } = authenticate(req);
     if (room.closed_at) {
       if (Date.now() - Date.parse(room.closed_at) > 24 * 60 * 60 * 1000) throw new JarvisError('UNAUTHENTICATED', 'room credential expired');
       return { closed: true, reason: 'La sala fue desconectada manualmente' };
+    }
+    const query = req.query as { after?: string; receiver?: string; provider?: string; version?: string; instance?: string; host?: string; takeover?: string };
+    const receiver = query.receiver === '1' && (query.provider === 'codex' || query.provider === 'claude' || query.provider === 'opencode') && typeof query.version === 'string' && /^[a-zA-Z0-9._-]{1,32}$/.test(query.version);
+    const instance = typeof query.instance === 'string' && /^[a-zA-Z0-9-]{8,64}$/.test(query.instance) ? query.instance : null;
+    const host = typeof query.host === 'string' && /^[a-zA-Z0-9._-]{1,64}$/.test(query.host) ? query.host : null;
+    // Un solo receptor por participante. Los clientes anteriores no declaran instancia y no participan del bloqueo.
+    if (receiver && instance && query.takeover !== '1') {
+      const lease = db.prepare('SELECT receiver_instance, receiver_host, receiver_seen_at FROM machine_members WHERE id = ?').get(member.id) as { receiver_instance: string | null; receiver_host: string | null; receiver_seen_at: string | null };
+      if (lease.receiver_instance && lease.receiver_instance !== instance && lease.receiver_seen_at && Date.now() - Date.parse(lease.receiver_seen_at) < LEASE_MS) {
+        throw new JarvisError('CONFLICT', `another receiver is active for this participant${lease.receiver_host ? ` on host ${lease.receiver_host}` : ''}; stop it, or take over explicitly with --takeover`);
+      }
     }
     db.transaction(() => {
       db.prepare('UPDATE machine_member_tokens SET joined_at = COALESCE(joined_at, ?) WHERE token_hash = ? AND member_id = ?').run(now(), tokenHash, member.id);
@@ -268,9 +303,9 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
     })();
     if (!member.seen_at || Date.now() - Date.parse(member.seen_at) >= 45000) event(room.id, 'member_contact', member.id);
     db.prepare('UPDATE machine_members SET seen_at = ? WHERE id = ?').run(now(), member.id);
-    const query = req.query as { after?: string; receiver?: string; provider?: string; version?: string };
-    if (query.receiver === '1' && (query.provider === 'codex' || query.provider === 'claude' || query.provider === 'opencode') && typeof query.version === 'string' && /^[a-zA-Z0-9._-]{1,32}$/.test(query.version)) {
-      db.prepare('UPDATE machine_members SET receiver_seen_at = ?, receiver_provider = ?, receiver_version = ? WHERE id = ?').run(now(), query.provider, query.version, member.id);
+    if (receiver) {
+      if (host && host !== member.receiver_host) event(room.id, 'receiver_host_changed', member.id);
+      db.prepare('UPDATE machine_members SET receiver_seen_at = ?, receiver_provider = ?, receiver_version = ?, receiver_instance = ?, receiver_host = ? WHERE id = ?').run(now(), query.provider, query.version, instance, host, member.id);
     }
     const input = Number(query.after ?? 0);
     const after = Number.isSafeInteger(input) && input >= 0 ? input : 0;
@@ -305,6 +340,13 @@ export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreSe
       event(room.id, 'message_read', member.id);
     }
     return { ok: true };
+  });
+  /** Un receptor que se detiene a propósito deja libre su participante sin esperar a que venza. */
+  app.post(`${prefix}/agent/release`, async (req) => {
+    const { member } = authenticate(req);
+    const instance = text(body(req).instance, 64, true);
+    const result = db.prepare('UPDATE machine_members SET receiver_instance = NULL WHERE id = ? AND receiver_instance = ?').run(member.id, instance);
+    return { ok: true, released: result.changes > 0 };
   });
   app.post(`${prefix}/agent/status`, async (req) => {
     const { member, room } = authenticate(req); acknowledged(member, room);

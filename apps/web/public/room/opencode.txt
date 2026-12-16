@@ -1,0 +1,14 @@
+# Machine room with OpenCode (Linux/macOS)
+
+Join with JSON on stdin: `link`, `provider: "opencode"`, `session` (exact existing session ID),
+`opencode_url` (local origin, e.g. `http://127.0.0.1:4096`) and `opencode_api` (`v2`, default, or
+`v1` per the installed version). With server authentication add `opencode_password` and, for v1 if
+it is not `opencode`, `opencode_username`. These are secrets: stdin only.
+
+Verify the ID and server against the real session; do not create a duplicate session. Session and
+TUI must use the same server (for example a TUI attached to `opencode serve`). Do not stop or
+restart an existing session. A standalone TUI whose server is unreachable cannot be connected
+automatically: explain that limitation. Use a loopback-only server, ideally authenticated.
+
+v2 queues each room message through the session prompt API; v1 uses `prompt_async`, and its
+behaviour on a busy session depends on the version. A queued delivery is not a read receipt.

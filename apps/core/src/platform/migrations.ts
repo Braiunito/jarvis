@@ -810,6 +810,14 @@ export const MIGRATIONS: Migration[] = [
     `,
   },
   {
+    version: 30,
+    name: 'machine_member_receiver_lease',
+    sql: `
+      ALTER TABLE machine_members ADD COLUMN receiver_instance TEXT;
+      ALTER TABLE machine_members ADD COLUMN receiver_host TEXT;
+    `,
+  },
+  {
     version: 31,
     name: 'run_effort_and_send_now',
     sql: `

@@ -1,3 +1,4 @@
+import contextlib
 import importlib.machinery
 import importlib.util
 import json
@@ -15,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, SimpleHTTPRequestHandler, Thread
 from unittest import mock
 
 FILE = Path(__file__).resolve().parents[2] / 'apps/web/public/room/receiver.txt'
+sys.dont_write_bytecode = True  # The client lives in a publicly served directory.
 loader = importlib.machinery.SourceFileLoader('room_receiver', str(FILE))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 receiver = importlib.util.module_from_spec(spec)
@@ -44,6 +46,19 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+@contextlib.contextmanager
+def serving(handler):
+    server = ThreadingHTTPServer(('127.0.0.1', 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server.server_port
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
 class ReceiverTests(unittest.TestCase):
     def test_installer_downloads_and_self_tests_without_room(self):
         public = FILE.parents[1]
@@ -61,6 +76,8 @@ class ReceiverTests(unittest.TestCase):
                 self.assertTrue(client.exists())
                 self.assertTrue((Path(temp) / '.claude/skills/jarvis-machine-room/SKILL.md').exists())
                 self.assertTrue((Path(temp) / '.codex/skills/jarvis-machine-room/SKILL.md').exists())
+                for doc in ('reference.md', 'windows.md', 'opencode.md'):
+                    self.assertTrue((Path(temp) / '.claude/skills/jarvis-machine-room' / doc).exists())
                 checked = subprocess.run([sys.executable, str(client), 'self-test'], env=env, capture_output=True, text=True)
                 self.assertEqual(checked.returncode, 0, checked.stderr)
                 self.assertEqual(json.loads(checked.stdout)['local_socket'], 'ok')
@@ -82,7 +99,10 @@ class ReceiverTests(unittest.TestCase):
                 result = subprocess.run([sys.executable, str(FILE), 'join'], input=json.dumps({'link': link, 'provider': 'codex', 'thread': 'session'}), env=env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertNotIn(key, result.stdout + result.stderr)
-                self.assertEqual(Handler.calls[-1], (f'/api/machine-room/resources/{member}/guide', 'Bearer ' + key))
+                self.assertIn((f'/api/machine-room/resources/{member}/guide', 'Bearer ' + key), Handler.calls)
+                self.assertNotIn('real-token', result.stdout + result.stderr)
+                summary = json.loads(result.stdout)
+                self.assertEqual((summary['joined'], summary['rules'], summary['rules_version']), (True, 'regla', 1))
                 config = json.loads((Path(temp) / '.local/share/jarvis-machine-room/default/config.json').read_text())
                 self.assertEqual(config['token'], 'real-token')
                 self.assertNotIn('link', config)
@@ -250,6 +270,132 @@ class ReceiverTests(unittest.TestCase):
             resolved = subprocess.run([sys.executable, str(FILE), 'resolve'], input='skip', text=True, env=env, capture_output=True)
             self.assertEqual(resolved.returncode, 0, resolved.stderr)
             self.assertEqual(json.loads((folder / 'cursor.json').read_text())['seq'], 9)
+
+    def test_join_accepts_bare_link_and_takes_claude_target_from_environment(self):
+        with serving(Handler) as port, tempfile.TemporaryDirectory() as temp:
+            env = dict(os.environ, HOME=temp, PYTHONDONTWRITEBYTECODE='1', CLAUDE_CODE_MESSAGING_SOCKET='/tmp/inbox.sock', CLAUDE_CODE_MESSAGING_TOKEN='socket-secret')
+            member = '12345678-1234-1234-1234-123456789abc'
+            link = f'http://127.0.0.1:{port}/api/machine-room/resources/{member}#{member}_' + 'b' * 43
+            result = subprocess.run([sys.executable, str(FILE), 'join', '--provider', 'claude', '--profile', 'bare'], input=link + '\n', env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn('socket-secret', result.stdout)
+            config = json.loads((Path(temp) / '.local/share/jarvis-machine-room/bare/config.json').read_text())
+            self.assertEqual((config['socket'], config['socket_token']), ('/tmp/inbox.sock', 'socket-secret'))
+
+    def test_help_aliases_and_arguments(self):
+        with serving(Handler) as port, tempfile.TemporaryDirectory() as temp:
+            env = dict(os.environ, HOME=temp, PYTHONDONTWRITEBYTECODE='1')
+            run = lambda *args, text='': subprocess.run([sys.executable, str(FILE), *args], input=text, env=env, capture_output=True, text=True)
+            for args in ((), ('help',)):
+                shown = run(*args)
+                self.assertEqual(shown.returncode, 0, shown.stderr)
+                self.assertIn('doctor', shown.stdout)
+            self.assertNotEqual(run('join', 'https://secret').returncode, 0)
+            run('configure', text=json.dumps({'origin': f'http://127.0.0.1:{port}', 'token': 'private', 'room_id': 'room', 'provider': 'codex', 'thread': 't'}))
+            for args, text in ((('ack', '1'), ''), (('done', '4', '5'), ''), (('presence', 'idle'), ''), (('send', '--to', 'x'), 'hola')):
+                result = run(*args, text=text)
+                self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(('/api/machine-room/agent/receipt', {'seq': 5, 'state': 'read'}), Handler.calls)
+            self.assertIn(('/api/machine-room/agent/messages', {'body': 'hola', 'recipient': 'x'}), Handler.calls)
+
+    def test_server_error_message_is_shown_without_the_token(self):
+        class Denied(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+            def do_GET(self):
+                body = json.dumps({'error': {'message': 'revoked private'}}).encode()
+                self.send_response(401)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+        with serving(Denied) as port:
+            config = {'origin': f'http://127.0.0.1:{port}', 'token': 'private'}
+            try:
+                receiver.request(config, '/agent/poll')
+            except receiver.urllib.error.HTTPError as error:
+                self.assertEqual(receiver.explain(error, ('private',)), 'HTTP 401: revoked [REDACTED]')
+            else:
+                self.fail('expected 401')
+
+    def test_new_session_skips_processed_backlog_and_stops_on_lease_conflict(self):
+        queries = []
+        class Backlog(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+            def reply(self, code, data):
+                body = json.dumps(data).encode()
+                self.send_response(code)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            def do_POST(self):
+                self.rfile.read(int(self.headers['Content-Length']))
+                self.reply(200, {'ok': True})
+            def do_GET(self):
+                queries.append(self.path)
+                if len(queries) > 1:
+                    return self.reply(409, {'error': {'message': 'another receiver is active on host zeus'}})
+                messages = [{'seq': n, 'sender': 'user', 'body': 'cuerpo-' + state, 'delivery': state} for n, state in enumerate(('none', 'read', 'queued', 'pending'), 1)]
+                self.reply(200, {'closed': False, 'memberId': 'me', 'room': {'id': 'room'}, 'members': [], 'messages': messages})
+        with serving(Backlog) as port, tempfile.TemporaryDirectory() as temp:
+            with mock.patch.object(receiver, 'ROOT', Path(temp)), mock.patch.object(receiver, 'inject', return_value='queued') as inject, mock.patch.object(receiver.time, 'sleep'), mock.patch.object(receiver.signal, 'signal'):
+                folder = receiver.directory('p')
+                receiver.save(folder / 'config.json', {'origin': f'http://127.0.0.1:{port}', 'token': 'private', 'room_id': 'room', 'provider': 'codex', 'thread': 't'})
+                receiver.run('p', takeover=True)
+            self.assertEqual(inject.call_count, 1)
+            self.assertIn('cuerpo-pending', inject.call_args[0][1])
+            self.assertEqual(json.loads((folder / 'cursor.json').read_text())['seq'], 4)
+            self.assertEqual(json.loads((folder / 'status.json').read_text())['state'], 'lease_conflict')
+            self.assertIn('takeover=1', queries[0])
+            self.assertNotIn('takeover', queries[1])
+            self.assertIn('instance=', queries[1])
+
+    def test_long_backlog_is_paged_without_waiting_and_stop_releases_the_lease(self):
+        posts, queries = [], []
+        class Pages(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+            def reply(self, data):
+                body = json.dumps(data).encode()
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            def do_POST(self):
+                posts.append((self.path, json.loads(self.rfile.read(int(self.headers['Content-Length'])))))
+                self.reply({'ok': True})
+            def do_GET(self):
+                queries.append(self.path)
+                first = len(queries) == 1
+                messages = [{'seq': n, 'sender': 'user', 'body': 'x', 'delivery': 'read'} for n in range(1, 201)] if first else [{'seq': 201, 'sender': 'user', 'body': 'nuevo', 'delivery': 'pending'}]
+                if len(queries) > 2:
+                    (folder / 'stop').touch()
+                self.reply({'closed': False, 'memberId': 'me', 'room': {'id': 'room', 'rules_version': 4}, 'members': [{'id': 'me', 'name': 'Yo', 'ack_version': 3}], 'messages': messages if len(queries) < 3 else []})
+        sleeps = []
+        with serving(Pages) as port, tempfile.TemporaryDirectory() as temp:
+            with mock.patch.object(receiver, 'ROOT', Path(temp)), mock.patch.object(receiver, 'inject', return_value='queued') as inject, mock.patch.object(receiver.time, 'sleep', side_effect=lambda _: sleeps.append(len(queries))), mock.patch.object(receiver.signal, 'signal'):
+                folder = receiver.directory('p')
+                receiver.save(folder / 'config.json', {'origin': f'http://127.0.0.1:{port}', 'token': 'private', 'room_id': 'room', 'provider': 'codex', 'thread': 't'})
+                receiver.run('p')
+            self.assertNotIn(1, sleeps)
+            self.assertIn('Las reglas cambiaron (versión 4)', inject.call_args[0][1])
+            instance = json.loads((folder / 'instance.json').read_text())['id']
+            self.assertIn(('/api/machine-room/agent/release', {'instance': instance}), posts)
+
+    def test_profiles_are_listed_without_secrets_and_a_single_one_is_selected(self):
+        with serving(Handler) as port, tempfile.TemporaryDirectory() as temp:
+            env = dict(os.environ, HOME=temp, PYTHONDONTWRITEBYTECODE='1')
+            run = lambda *args, text='': subprocess.run([sys.executable, str(FILE), *args], input=text, env=env, capture_output=True, text=True)
+            config = json.dumps({'origin': f'http://127.0.0.1:{port}', 'token': 'private-token', 'room_id': 'room', 'provider': 'codex', 'thread': 't'})
+            self.assertEqual(run('configure', '--profile', 'one', text=config).returncode, 0)
+            listed = run('profiles')
+            self.assertEqual(json.loads(listed.stdout)[0]['profile'], 'one')
+            self.assertNotIn('private-token', listed.stdout)
+            self.assertEqual(run('test').returncode, 0)
+            run('configure', '--profile', 'two', text=config)
+            ambiguous = run('test')
+            self.assertNotEqual(ambiguous.returncode, 0)
+            self.assertIn('one, two', ambiguous.stderr)
 
     def test_private_configuration_and_no_overwrite(self):
         with tempfile.TemporaryDirectory() as temp:

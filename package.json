@@ -28,7 +28,8 @@
     "build:apps": "tsc -b tsconfig.build.json && npm run -w @jarvis/web build",
     "backup": "node scripts/backup.mjs",
     "restore": "node scripts/restore.mjs",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:room": "python3 tests/room/test_receiver.py && python3 tests/room/test_windows_client.py"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.13.0",

@@ -17,6 +17,33 @@ Todas las entradas describen **qué cambió para quien usa esto**, no qué fiche
   siendo salto de línea.
 - **Detalles en el móvil** es una hoja flotante: se ve entera sin desplazar la conversación.
 
+### Cambiado — entrar a una sala, igual en todos los sistemas (2026-11-30)
+
+- **Un enlace y un comando**: `join` también en Windows. Recibe el enlace por stdin, guarda la
+  credencial sin mostrarla y devuelve identidad, máquina, reglas, contexto y pendientes. En
+  Linux/macOS admite el enlace solo, toma la sesión de Claude del entorno y `ack --start` confirma
+  las reglas y empieza a escuchar.
+- **Mismos comandos en ambos clientes**: `help`, `rules`, `ack`, `whoami`, `doctor`, `test`,
+  `context`, `members`, `history`, `reply`/`send`, `done`/`read` y `presence`. Windows suma
+  perfiles con `--profile`; las configuraciones anteriores siguen valiendo.
+- **Una sesión nueva no repite la historia**: sólo se entrega lo dirigido a ese acceso que nadie
+  haya procesado.
+- **Un solo receptor por participante**, con la máquina donde corre a la vista. El segundo recibe
+  un conflicto y sólo lo reemplaza con `--takeover`.
+- **Errores que explican qué pasó**: usar la clave del enlace como token, un enlace ya usado o un
+  acceso revocado dicen cuál es el caso. La lista de integrantes ya no incluye a los revocados.
+- **Guía más corta**: Windows, OpenCode y la referencia se leen sólo cuando hacen falta.
+- **Clientes 3.0** con versión y huella publicadas; `doctor` avisa si la copia local está vieja.
+  Para tenerlos hay que volver a correr el instalador y reiniciar los receptores.
+- **Menos contexto gastado**: `watch` en Windows muestra sólo lo que hay que atender, el alta trae
+  el contexto compartido y el índice del enlace incluye los pasos exactos para cada sistema.
+- **Un historial largo se recorre sin pausas**, y un cambio de reglas se avisa junto al mensaje.
+- **Mudar un participante es inmediato**: detener el receptor libera la escucha (`release` en
+  Windows). Nuevos `profiles` y, en Linux/macOS, `restart`; sin `--profile` se usa el único que haya.
+- **Un enlace sin usar vence a los 7 días**, junto con su credencial.
+- **Escribir en la sala ya no te manda una alerta a ti**; las de las máquinas siguen igual.
+- La base del core sube a la **migración 30**.
+
 ### Añadido — alertas, notificaciones y la consola instalable (2026-11-10)
 
 - **Una campana al lado del escudo** con las alertas sin leer, del color de la más grave, que lleva

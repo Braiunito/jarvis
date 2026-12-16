@@ -1,10 +1,12 @@
-import { createHmac } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createHash, createHmac } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { FakeSessionIndex } from '@jarvis/testkit';
 import { buildApp } from '../src/app.js';
 import { openDatabase } from '../src/platform/db.js';
 import { buildServices } from '../src/services.js';
 import { MIGRATIONS } from '../src/platform/migrations.js';
+import { ROOM_CLIENTS, roomResourceIndex } from '../src/machine-room/resource-index.js';
 
 const secret = process.env['JARVIS_INTERNAL_SECRET'] as string;
 const signed = (userId: string): string => {
@@ -231,6 +233,111 @@ describe('machine room protocol', () => {
     expect((await call('GET', `/${room}`)).json().room.context).toBe('');
     expect((await call('POST', '/agent/messages', { body: 'closed' }, agent(a.token))).statusCode).toBe(400);
   });
+});
+
+it('publishes the version and fingerprint of each client exactly as served', () => {
+  for (const [id, client] of Object.entries(ROOM_CLIENTS)) {
+    const source = readFileSync(new URL(`../../web/public/room/${client.file}`, import.meta.url));
+    // Si falla, el cliente cambió: sube su versión (aquí y en el fichero) y actualiza la huella.
+    expect(createHash('sha256').update(source).digest('hex'), client.file).toBe(client.sha256);
+    expect(source.toString()).toContain(`_VERSION = '${client.version}'`);
+    expect(roomResourceIndex().resources.find((item) => item.id === id)).toMatchObject({ version: client.version, sha256: client.sha256 });
+  }
+});
+
+it('lets only one receiver listen per participant, with explicit takeover and visible host', async () => {
+  const room = (await call('POST', '')).json().room.id as string;
+  const a = (await call('POST', `/${room}/members`, { name: 'A' })).json() as { id: string; token: string };
+  const listen = (instance: string, host: string, extra = '') => call('GET', `/agent/poll?receiver=1&provider=claude&version=3.0&instance=${instance}&host=${host}${extra}`, undefined, agent(a.token));
+  expect((await listen('instance-one', 'zeus')).statusCode).toBe(200);
+  expect((await listen('instance-one', 'zeus')).statusCode).toBe(200);
+  const rejected = await listen('instance-two', 'braian');
+  expect(rejected.statusCode).toBe(409);
+  expect(rejected.body).toContain('on host zeus');
+  // One-shot checks are not receivers and never conflict.
+  expect((await call('GET', '/agent/poll', undefined, agent(a.token))).statusCode).toBe(200);
+  expect((await listen('instance-two', 'braian', '&takeover=1')).statusCode).toBe(200);
+  expect((await listen('instance-one', 'zeus')).statusCode).toBe(409);
+  expect((await call('GET', '/agent/members', undefined, agent(a.token))).json().members[0]).toMatchObject({ receiver_host: 'braian' });
+  expect((await call('GET', '/agent/overview', undefined, agent(a.token))).body).not.toContain('instance-two');
+  expect((await call('GET', `/${room}`)).body).not.toContain('instance-two');
+  services.db.prepare('UPDATE machine_members SET receiver_seen_at = ? WHERE id = ?').run(new Date(Date.now() - 181_000).toISOString(), a.id);
+  expect((await listen('instance-one', 'zeus')).statusCode).toBe(200);
+});
+
+it('marks delivery per recipient and summarises the backlog without replaying history', async () => {
+  const room = (await call('POST', '')).json().room.id as string;
+  await call('POST', `/${room}/messages`, { body: 'anterior al acceso' });
+  const a = (await call('POST', `/${room}/members`, { name: 'A' })).json() as { id: string; token: string };
+  await call('POST', `/${room}/messages`, { body: 'leído' });
+  await call('POST', `/${room}/messages`, { body: 'entregado' });
+  await call('POST', `/${room}/messages`, { body: 'pendiente', recipient: a.id });
+  const poll = async () => (await call('GET', '/agent/poll', undefined, agent(a.token))).json().messages as Array<{ seq: number; delivery: string }>;
+  const first = await poll();
+  await call('POST', '/agent/receipt', { seq: first[1]!.seq, state: 'read' }, agent(a.token));
+  await call('POST', '/agent/receipt', { seq: first[2]!.seq, state: 'queued' }, agent(a.token));
+  expect((await poll()).map((message) => message.delivery)).toEqual(['none', 'read', 'queued', 'pending']);
+  expect((await call('GET', '/agent/overview', undefined, agent(a.token))).json()).toMatchObject({ unread: 2, directed_unread: 1, pending_delivery: 1, rules_acknowledged: false, unread_by_sender: [{ sender: 'user', name: 'Usuario', unread: 2, directed: 1 }] });
+});
+
+it('explains rejected credentials and hides revoked participants unless asked', async () => {
+  const room = (await call('POST', '')).json().room.id as string;
+  const a = (await call('POST', `/${room}/members`, { name: 'A' })).json() as { id: string; token: string };
+  const b = (await call('POST', `/${room}/members`, { name: 'B' })).json() as { id: string; token: string };
+  const key = ((await call('POST', `/${room}/members/${a.id}/resource-link`)).json().path as string).split('#')[1]!;
+  const guideKey = await call('GET', '/agent/poll', undefined, agent(key));
+  expect(guideKey.statusCode).toBe(401);
+  expect(guideKey.json().error.message).toContain('link guide key, not a participant token');
+  expect(guideKey.body).not.toContain(key);
+  await call('POST', `/${room}/revoke`, { id: b.id });
+  expect((await call('GET', '/agent/poll', undefined, agent(b.token))).json().error.message).toContain('revoked');
+  const names = async (query = '') => ((await call('GET', `/agent/members${query}`, undefined, agent(a.token))).json().members as Array<{ name: string }>).map((m) => m.name);
+  expect(await names()).toEqual(['A']);
+  expect(await names('?all=1')).toEqual(['A', 'B']);
+});
+
+it('expires unused access links, but never a credential that already connected', async () => {
+  const room = (await call('POST', '')).json().room.id as string;
+  const a = (await call('POST', `/${room}/members`, { name: 'A' })).json() as { id: string };
+  const link = async () => ((await call('POST', `/${room}/members/${a.id}/resource-link`)).json().path as string).split('#')[1]!;
+  const resource = (key: string) => ({ 'x-jarvis-identity': signed('svc:room-resource'), 'x-jarvis-room-token': key });
+  const age = (): void => {
+    const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString();
+    for (const table of ['machine_resource_links', 'machine_member_tokens']) services.db.prepare(`UPDATE ${table} SET created_at = ? WHERE member_id = ?`).run(old, a.id);
+  };
+  const used = await link();
+  const joined = (await call('GET', `/resource-index/guide/${a.id}`, undefined, resource(used))).json().token as string;
+  expect((await call('GET', '/agent/poll', undefined, agent(joined))).statusCode).toBe(200);
+  const unused = await link();
+  const pending = (await call('GET', `/resource-index/guide/${a.id}`, undefined, resource(unused))).json().token as string;
+  expect((await call('GET', `/resource-index/member/${a.id}`, undefined, resource(''))).json().quickstart.windows).toHaveLength(3);
+  age();
+  expect((await call('GET', `/resource-index/guide/${a.id}`, undefined, resource(unused))).statusCode).toBe(401);
+  expect((await call('GET', `/resource-index/member/${a.id}`, undefined, resource(''))).statusCode).toBe(404);
+  expect((await call('GET', '/agent/poll', undefined, agent(pending))).json().error.message).toContain('expired before it was used');
+  expect((await call('GET', '/agent/poll', undefined, agent(joined))).statusCode).toBe(200);
+});
+
+it('frees the listener lease only for the receiver that holds it, and alerts only about agents', async () => {
+  const room = (await call('POST', '')).json().room.id as string;
+  const a = (await call('POST', `/${room}/members`, { name: 'A' })).json() as { token: string };
+  const listen = (instance: string) => call('GET', `/agent/poll?receiver=1&provider=codex&version=3.0&instance=${instance}`, undefined, agent(a.token));
+  await listen('instance-one');
+  expect((await call('POST', '/agent/release', { instance: 'instance-two' }, agent(a.token))).json()).toMatchObject({ released: false });
+  expect((await listen('instance-two')).statusCode).toBe(409);
+  expect((await call('POST', '/agent/release', { instance: 'instance-one' }, agent(a.token))).json()).toMatchObject({ released: true });
+  expect((await listen('instance-two')).statusCode).toBe(200);
+  const notify = vi.spyOn(services.alerts, 'notify');
+  await call('POST', `/${room}/messages`, { body: 'mío' });
+  expect(notify).not.toHaveBeenCalled();
+  await call('POST', '/agent/ack', { version: 1 }, agent(a.token));
+  await call('POST', '/agent/messages', { body: 'de un agente' }, agent(a.token));
+  expect(notify).toHaveBeenCalledTimes(1);
+  notify.mockRestore();
+  await call('POST', `/${room}/close`);
+  expect((await call('GET', '/agent/overview', undefined, agent(a.token))).statusCode).toBe(200);
+  services.db.prepare('UPDATE machine_rooms SET closed_at = ? WHERE id = ?').run(new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString(), room);
+  expect((await call('GET', '/agent/overview', undefined, agent(a.token))).statusCode).toBe(401);
 });
 
 it('pages older room messages without gaps or duplicated receipts', async () => {

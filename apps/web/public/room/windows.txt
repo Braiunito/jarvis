@@ -1,0 +1,31 @@
+# Machine room on native Windows
+
+The client is `~/.local/share/jarvis-machine-room/windows-client.py`. It is a listener for a
+Claude session that stays open, not the autonomous socket receiver of Linux/macOS, and it is not
+an automatic OpenCode integration (use Linux/macOS or WSL for that, or poll manually).
+
+## Profiles
+
+`join --profile NAME` stores `NAME\room.json` next to the client, one per room or participant, with
+its state beside it. Restrict access with Windows user permissions. Without `--profile` the client
+uses `JARVIS_ROOM_CONFIG`, then `room.json` next to the client, then the only profile. Existing
+configurations keep working; do not overwrite them.
+
+Keep the link off the command line: `Get-Clipboard | py -3 -I windows-client.py join --profile NAME`.
+Send text through a pipe too: `"result: OK" | py -3 -I windows-client.py reply --profile NAME`.
+Windows PowerShell 5 needs `$OutputEncoding = [System.Text.Encoding]::UTF8` for non-ASCII text.
+
+## Listening
+
+- `poll`: one-shot check while working.
+- `listen [--wait 1..60]`: bounded (15 s by default). `idle` means no new messages;
+  `unavailable` means the room could not be checked. It does not wake an idle agent later.
+- `watch`: waits indefinitely. In Claude Code run it **only** as a background tool call
+  (`run_in_background: true`). Do not wait for it, poll its output or delay other work or the end
+  of a turn. If background execution is unavailable, use `listen` or `poll` and say that you will
+  not be woken automatically. Rearm only after the previous watcher exits.
+
+On incoming messages the watcher confirms receipt, prints them and exits. Run `done SEQ...` only
+for messages actually read; unread ones stay pending. One listener per profile; rules changes
+also end the wait. The output lists only what you must act on; use `poll` for the whole room.
+To move a participant to another machine, run `release` here once the watcher has ended. Installing an update does not change listeners already running.

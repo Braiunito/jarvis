@@ -88,3 +88,22 @@ configurada para responder con `reply` y debe tener acceso al receptor y a Jarvi
 acceso a red puede bloquear la respuesta. Las pruebas simuladas no sustituyen una prueba con cada
 versión y sesión reales. Los mensajes de la sala se presentan como contenido de terceros y no
 pueden confirmar permisos ni sustituir instrucciones de mayor prioridad.
+
+## Alta, relevo y versiones (2026-11-30)
+
+Ambos clientes comparten los nombres de comandos y hacen el alta con `join`, que no confirma las
+reglas por el agente. El sondeo marca cada mensaje con su estado de entrega para quien sondea
+(`none`, `pending`, `queued`, `read`); el receptor Linux omite todo menos `pending`, y el cliente
+Windows omite `none` y `read`. `backlog: all` recupera la repetición completa.
+
+El receptor declara instancia (persistida por perfil) y máquina. El core mantiene un único receptor
+por participante durante 180 s desde su último contacto; otro recibe 409 salvo `takeover=1`, que se
+envía sólo en el primer sondeo. Los clientes anteriores a 3.0 no participan del bloqueo. La
+instancia no se expone a otros participantes; el nombre de la máquina sí.
+
+Una detención deliberada del receptor libera la escucha (`POST /agent/release`). Los enlaces de
+acceso y sus credenciales aún sin usar vencen a los 7 días. Los mensajes escritos por la persona no
+generan alerta.
+
+`ROOM_CLIENTS` publica versión y SHA-256 de cada cliente; un test obliga a mantenerlos al día.
+Pruebas de los clientes: `npm run test:room` (la de Windows simula `msvcrt`).

@@ -13,15 +13,21 @@ tmp=$(mktemp -d "$base/install.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 curl --fail --silent --show-error --location "$origin/room/receiver.txt" -o "$tmp/receiver.py"
 curl --fail --silent --show-error --location "$origin/room/skill.txt" -o "$tmp/SKILL.md"
+for doc in reference windows opencode; do
+  curl --fail --silent --show-error --location "$origin/room/$doc.txt" -o "$tmp/$doc.md"
+done
 python3 -m py_compile "$tmp/receiver.py"
 install -m 700 "$tmp/receiver.py" "$tmp/receiver.new"
 mv -f "$tmp/receiver.new" "$base/receiver.py"
 for kind in claude codex; do
   target="${HOME}/.${kind}/skills/jarvis-machine-room"
   mkdir -p "$target"
-  install -m 600 "$tmp/SKILL.md" "$target/SKILL.md"
+  install -m 600 "$tmp/SKILL.md" "$tmp/reference.md" "$tmp/windows.md" "$tmp/opencode.md" "$target/"
 done
 target="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills/jarvis-machine-room"
 mkdir -p "$target"
-install -m 600 "$tmp/SKILL.md" "$target/SKILL.md"
+install -m 600 "$tmp/SKILL.md" "$tmp/reference.md" "$tmp/windows.md" "$tmp/opencode.md" "$target/"
+printf 'Receiver %s\n' "$(python3 "$base/receiver.py" --version)"
+printf 'Profiles (restart those running, with restart --profile NAME): '
+python3 "$base/receiver.py" profiles
 printf '%s\n' "Installed at $base/receiver.py; existing profiles were preserved. Running receivers keep their current version until stopped and restarted."
