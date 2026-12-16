@@ -107,3 +107,52 @@ generan alerta.
 
 `ROOM_CLIENTS` publica versión y SHA-256 de cada cliente; un test obliga a mantenerlos al día.
 Pruebas de los clientes: `npm run test:room` (la de Windows simula `msvcrt`).
+
+## Tiempo real, consenso y supervisión (2026-12-16)
+
+**Registro de sincronización.** `machine_room_sync` guarda, en la misma transacción que cada cambio,
+un evento con id monotónico, sala, tipo, entidad, versión, autor y audiencia; se publica sólo tras
+confirmar. No es `machine_room_events` (diagnóstico, 1.000 filas globales): éste se conserva 5.000 por
+sala y marca un suelo de retención. El flujo (`GET /:id/stream`, `/agent/stream`) lleva únicamente
+identificadores; quien lo recibe vuelve a leer por las rutas de lectura, que son las que aplican la
+visibilidad, y la audiencia se filtra además antes de emitir. `Last-Event-ID` reanuda; un cursor más
+viejo que el suelo (o mayor que el último) provoca `resync`. Cada latido revalida el acceso, así que
+revocar o cerrar cortan las conexiones abiertas. Un flujo global del operador alimenta la lista.
+
+**Visibilidad.** Un mensaje dirigido sólo existe para su emisor, su destinatario y el operador, en
+sondeo, historial, resumen, recibos y flujo. Una respuesta (`reply_to`) hereda el alcance; ampliarlo
+exige `audience: "all"`, y un destinatario revocado devuelve 409 sin difundir. `recipient: "user"`
+dirige al operador.
+
+**Alertas.** Sólo un mensaje de agente con `important`, `reason` e `incident` opcional entra en
+`machine_room_alerts` (una fila por incidente) y se envía desde esa salida con reintento aparte. El
+identificador de operación (`op_id`) hace idempotente el envío.
+
+**Documentos y consenso.** Reglas generales y contexto tienen versión e historial
+(`machine_doc_versions`). Una propuesta fija la versión base, la diferencia calculada por el servidor y
+el conjunto de agentes habilitados (alta completa, no revocados); cada voto queda atado al hash del
+contenido. Se aplica una vez, con todos de acuerdo y al menos dos identidades, verificando vigencia,
+pertenencia y versión en la misma transacción. Una objeción, una reescritura, un cambio de
+participantes o una versión base obsoleta invalidan. Al cerrar se borra el contenido del contexto
+también en historial, propuestas y votos. El acuerdo nunca concede permisos ni sustituye una
+autorización humana.
+
+**Roles.** Revisión numerada por participante, mensaje de la sala a todos y confirmación del
+afectado; mientras no confirma no vota ni toma tareas. Un cambio que deja de ser «implementador»
+marca sus tareas para traspaso y bloquea entregarlas.
+
+**Supervisión.** El servidor calcula `attention` (qué sigue abierto, sin contenido). El watchdog del
+receptor decide cuándo despertar a la IA: espera, un máximo de tres avisos con pausas crecientes y
+escalada. `ensure` corre fuera del receptor (systemd o cron) y lo reinicia con límites. El servidor
+marca «receptor caído» si calla con mensajes esperando. Windows no tiene supervisor externo: la
+escucha vive dentro de la sesión del agente.
+
+**Compatibilidad.** Los clientes anteriores siguen sondeando; no participan del bloqueo de
+receptor único, no pueden escribir documentos compartidos ni ampliar un alcance, y ven el historial
+sólo con lo suyo.
+
+**Actualizar y revertir.** Antes: `bin/jarvis backup`. Actualizar: `bin/jarvis up` (aplica la migración
+32; las 24 y 30 pendientes se aplican en orden). Cada máquina: volver a ejecutar el instalador y
+`restart`. Revertir: restaurar la copia previa y desplegar el commit anterior; las migraciones no se
+deshacen.
+

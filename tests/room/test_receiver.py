@@ -138,9 +138,9 @@ class ReceiverTests(unittest.TestCase):
                 subprocess.run([sys.executable, str(FILE), 'ack'], input='1', text=True, env=env, check=True, capture_output=True)
                 subprocess.run([sys.executable, str(FILE), 'reply'], input='respuesta', text=True, env=env, check=True, capture_output=True)
                 self.assertIn(('/api/machine-room/agent/ack', {'version': 1}), Handler.calls)
-                self.assertIn(('/api/machine-room/agent/messages', {'body': 'respuesta', 'recipient': None}), Handler.calls)
+                self.assertTrue(any(c[0] == '/api/machine-room/agent/messages' and c[1]['body'] == 'respuesta' and 'recipient' not in c[1] and len(c[1]['op_id']) >= 8 for c in Handler.calls if isinstance(c[1], dict)))
                 subprocess.run([sys.executable, str(FILE), 'reply', '--to', 'member-b'], input='dirigido', text=True, env=env, check=True, capture_output=True)
-                self.assertIn(('/api/machine-room/agent/messages', {'body': 'dirigido', 'recipient': 'member-b'}), Handler.calls)
+                self.assertTrue(any(c[0] == '/api/machine-room/agent/messages' and c[1].get('recipient') == 'member-b' and c[1]['body'] == 'dirigido' for c in Handler.calls if isinstance(c[1], dict)))
                 subprocess.run([sys.executable, str(FILE), 'history', '--limit', '5', '--body-chars', '0', '--search', 'test'], env=env, check=True, capture_output=True, text=True)
                 self.assertTrue(any('/agent/history?' in call[0] and 'limit=5' in call[0] and 'body_chars=0' in call[0] and 'q=test' in call[0] for call in Handler.calls))
         finally:
@@ -227,7 +227,7 @@ class ReceiverTests(unittest.TestCase):
                 codex.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$RECEIVER_TEST_LOG"\n')
                 codex.chmod(0o700)
                 env = dict(os.environ, HOME=temp, PATH=str(fakebin) + os.pathsep + os.environ['PATH'], RECEIVER_TEST_LOG=str(log), PYTHONDONTWRITEBYTECODE='1')
-                config = json.dumps({'origin': f'http://127.0.0.1:{server.server_port}', 'token': 'private', 'room_id': 'room', 'provider': 'codex', 'thread': 'thread', 'interval': 3})
+                config = json.dumps({'origin': f'http://127.0.0.1:{server.server_port}', 'token': 'private', 'room_id': 'room', 'provider': 'codex', 'thread': 'thread', 'interval': 3, 'stream': False})
                 subprocess.run([sys.executable, str(FILE), 'configure'], input=config, text=True, env=env, check=True, capture_output=True)
                 proc = subprocess.Popen([sys.executable, str(FILE), 'run'], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 try:
@@ -296,7 +296,7 @@ class ReceiverTests(unittest.TestCase):
                 result = run(*args, text=text)
                 self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(('/api/machine-room/agent/receipt', {'seq': 5, 'state': 'read'}), Handler.calls)
-            self.assertIn(('/api/machine-room/agent/messages', {'body': 'hola', 'recipient': 'x'}), Handler.calls)
+            self.assertTrue(any(c[0] == '/api/machine-room/agent/messages' and c[1].get('recipient') == 'x' for c in Handler.calls if isinstance(c[1], dict)))
 
     def test_server_error_message_is_shown_without_the_token(self):
         class Denied(BaseHTTPRequestHandler):
@@ -340,7 +340,7 @@ class ReceiverTests(unittest.TestCase):
         with serving(Backlog) as port, tempfile.TemporaryDirectory() as temp:
             with mock.patch.object(receiver, 'ROOT', Path(temp)), mock.patch.object(receiver, 'inject', return_value='queued') as inject, mock.patch.object(receiver.time, 'sleep'), mock.patch.object(receiver.signal, 'signal'):
                 folder = receiver.directory('p')
-                receiver.save(folder / 'config.json', {'origin': f'http://127.0.0.1:{port}', 'token': 'private', 'room_id': 'room', 'provider': 'codex', 'thread': 't'})
+                receiver.save(folder / 'config.json', {'origin': f'http://127.0.0.1:{port}', 'token': 'private', 'room_id': 'room', 'provider': 'codex', 'thread': 't', 'stream': False})
                 receiver.run('p', takeover=True)
             self.assertEqual(inject.call_count, 1)
             self.assertIn('cuerpo-pending', inject.call_args[0][1])
@@ -375,7 +375,7 @@ class ReceiverTests(unittest.TestCase):
         with serving(Pages) as port, tempfile.TemporaryDirectory() as temp:
             with mock.patch.object(receiver, 'ROOT', Path(temp)), mock.patch.object(receiver, 'inject', return_value='queued') as inject, mock.patch.object(receiver.time, 'sleep', side_effect=lambda _: sleeps.append(len(queries))), mock.patch.object(receiver.signal, 'signal'):
                 folder = receiver.directory('p')
-                receiver.save(folder / 'config.json', {'origin': f'http://127.0.0.1:{port}', 'token': 'private', 'room_id': 'room', 'provider': 'codex', 'thread': 't'})
+                receiver.save(folder / 'config.json', {'origin': f'http://127.0.0.1:{port}', 'token': 'private', 'room_id': 'room', 'provider': 'codex', 'thread': 't', 'stream': False})
                 receiver.run('p')
             self.assertNotIn(1, sleeps)
             self.assertIn('Las reglas cambiaron (versión 4)', inject.call_args[0][1])

@@ -2746,3 +2746,77 @@ button.event-card:hover { background: var(--bg-elevated); border-color: var(--bo
 @media (max-width: 650px) {
   .session-card .session-side { flex-direction: column; align-items: flex-end; gap: 4px; }
 }
+
+/* ── Sala de máquinas: lista agrupada, en vivo, respuestas, roles, documentos y acuerdos ───────── */
+.machine-search { margin-bottom: 10px; }
+.machine-search .input { width: 100%; max-width: 420px; }
+.machine-group { display: grid; gap: 10px; margin-bottom: 18px; }
+.machine-group-closed .machine-room-card { border-style: dashed; }
+.machine-room-meta { margin: 0; color: var(--text-muted); font-size: 12px; }
+.machine-badge { display: inline-block; padding: 1px 8px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--bg-sunken); color: var(--text); font-size: 11px; font-weight: 600; vertical-align: middle; }
+.machine-badge-important { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 18%, var(--bg-card)); color: var(--text-strong); }
+.machine-live { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-muted); }
+.machine-live-live [aria-hidden] { color: var(--ok); }
+.machine-live-connecting [aria-hidden], .machine-live-polling [aria-hidden] { color: var(--warn); }
+.machine-live-stale { color: var(--text-strong); font-weight: 600; }
+.machine-live-stale [aria-hidden] { color: var(--danger); }
+.machine-tabs { display: none; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.machine-tabs .btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.machine-tabs .machine-side-toggle { margin-left: auto; display: none; }
+@media (min-width: 901px) {
+  .machine-tabs { display: flex; }
+  .machine-tabs .btn:not(.machine-side-toggle) { display: none; }
+  .machine-tabs .machine-side-toggle { display: inline-flex; }
+  .machine-layout.machine-side-hidden { grid-template-columns: minmax(0, 1fr); }
+  .machine-layout.machine-side-hidden .machine-side { display: none; }
+}
+/* En pantallas pequeñas se ve una sección a la vez; las demás siguen montadas, así que no pierden posición ni borrador. */
+@media (max-width: 900px) {
+  .machine-tabs { display: flex; position: sticky; top: 0; z-index: 3; padding: 6px 0; background: var(--bg); }
+  .machine-layout[data-active-panel="chat"] .machine-side,
+  .machine-layout:not([data-active-panel="chat"]) .machine-chat,
+  .machine-layout[data-active-panel="people"] .machine-side > :not([data-panel="people"]),
+  .machine-layout[data-active-panel="docs"] .machine-side > :not([data-panel="rules"]):not([data-panel="context"]),
+  .machine-layout[data-active-panel="agreements"] .machine-side > :not([data-panel="agreements"]):not([data-panel="tasks"]),
+  .machine-layout[data-active-panel="docs"] .machine-side > [data-panel="people"],
+  .machine-layout[data-active-panel="agreements"] .machine-side > [data-panel="people"] {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; visibility: hidden; pointer-events: none; clip-path: inset(50%);
+  }
+  .machine-side { grid-template-columns: minmax(0, 1fr); }
+}
+.machine-system { max-width: 100%; align-self: center; }
+.machine-system .chat-bubble { background: var(--bg-card); border: 1px dashed var(--border-strong); }
+.machine-important .chat-bubble, .machine-important .chat-user { box-shadow: inset 3px 0 0 var(--warn); }
+.machine-highlight .chat-bubble, .machine-highlight .chat-user { outline: 2px solid var(--accent); outline-offset: 2px; }
+.machine-quote { display: block; max-width: 100%; margin: 0 0 4px; padding: 3px 8px; border: 0; border-left: 3px solid var(--border-strong); background: var(--bg-sunken); color: var(--text-muted); font: inherit; font-size: 12px; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.machine-reply { margin-left: 8px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; }
+.machine-mention { padding: 0 3px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 22%, transparent); color: inherit; font-weight: 600; }
+.machine-older { align-self: center; }
+.machine-replying { display: grid; gap: 4px; padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--bg-sunken); font-size: 12px; }
+.machine-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+.machine-details { display: grid; gap: 4px; margin-top: 6px; }
+.machine-details small { color: var(--text-muted); }
+.machine-down { display: grid; gap: 6px; }
+.machine-diagnosis { margin: 4px 0 0; padding-left: 18px; font-size: 12px; }
+.machine-attention { margin: 0; padding-left: 16px; font-size: 12px; color: var(--text); }
+.machine-role-form { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.machine-role-form label { display: grid; gap: 3px; font-size: 12px; }
+.machine-doc { display: grid; gap: 8px; }
+.machine-doc-outdated { display: grid; gap: 6px; }
+.machine-scope { display: grid; gap: 4px; margin: 0; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.machine-scope legend { padding: 0 4px; font-size: 12px; color: var(--text-muted); }
+.machine-diff pre, .machine-diff-raw { max-height: 240px; overflow: auto; margin: 0; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-sunken); font-size: 12px; white-space: pre-wrap; }
+.machine-diff figcaption { margin-bottom: 4px; color: var(--text-muted); font-size: 12px; }
+.machine-diff-add { background: color-mix(in srgb, var(--ok) 20%, transparent); }
+.machine-diff-remove { background: color-mix(in srgb, var(--danger) 20%, transparent); }
+.machine-versions { margin: 6px 0 0; padding-left: 18px; font-size: 12px; }
+.machine-agreements, .machine-tasks { display: grid; gap: 8px; }
+.machine-proposal { display: grid; gap: 4px; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.machine-proposal-in_review { border-color: var(--warn); }
+.machine-votes { margin: 0; padding-left: 16px; font-size: 12px; }
+.machine-vote-pending { color: var(--text-muted); }
+.machine-tasks ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.machine-task { padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.machine-task-blocked { margin: 2px 0; padding-left: 6px; border-left: 3px solid var(--warn); font-size: 12px; }
+
+.machine-hint a { text-decoration: underline; }

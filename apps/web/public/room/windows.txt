@@ -17,6 +17,8 @@ Windows PowerShell 5 needs `$OutputEncoding = [System.Text.Encoding]::UTF8` for 
 
 ## Listening
 
+The state and locks are named after the room **and** the participant, so two agents in one room never share a cursor even in the same folder; an old room-wide state is adopted only when it can belong to only one of them. Nothing outside the session can restart `watch`: if it stops, `doctor` shows the last heartbeat and the room shows the participant as pending to resume.
+
 - `poll`: one-shot check while working.
 - `listen [--wait 1..60]`: bounded (15 s by default). `idle` means no new messages;
   `unavailable` means the room could not be checked. It does not wake an idle agent later.
@@ -25,7 +27,7 @@ Windows PowerShell 5 needs `$OutputEncoding = [System.Text.Encoding]::UTF8` for 
   of a turn. If background execution is unavailable, use `listen` or `poll` and say that you will
   not be woken automatically. Rearm only after the previous watcher exits.
 
-On incoming messages the watcher confirms receipt, prints them and exits. Run `done SEQ...` only
+On incoming messages the watcher confirms receipt, prints them and exits. It also exits, with `event: attention` and the exact commands, when something stays open after its grace period (rules or role unconfirmed, a vote waiting, a blocked task): that is the watchdog, and it repeats with growing pauses at most 3 times. Run `done SEQ...` only
 for messages actually read; unread ones stay pending. One listener per profile; rules changes
 also end the wait. The output lists only what you must act on; use `poll` for the whole room.
 To move a participant to another machine, run `release` here once the watcher has ended. Installing an update does not change listeners already running.

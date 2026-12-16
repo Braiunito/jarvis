@@ -4,13 +4,16 @@ listen and watch report "received". done reports "read" for exactly the listed
 messages, so list only messages you actually read. The cursor never passes an unread
 message or a receipt that still has to be retried."""
 import argparse
+import calendar
 import contextlib
 import hashlib
 import json
 import os
+import random
 import re
 import socket
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -24,8 +27,8 @@ except ImportError:  # Only the locking commands need it; the others can be chec
     msvcrt = None
 
 BASE = Path(__file__).resolve().parent
-CONFIG_PATH = HERE = ROOM = None  # Set by use_config once the profile is known.
-CLIENT_VERSION = 'windows-3.0'
+CONFIG_PATH = HERE = ROOM = STEM = None  # Set by use_config once the profile is known.
+CLIENT_VERSION = 'windows-4.0'
 INTERVAL = 15
 MAX_FAILURES = 20
 DEFAULT_LISTEN_SECONDS = 15
@@ -57,14 +60,38 @@ def find_config(profile=None):
 
 
 def use_config(path):
-    global CONFIG_PATH, HERE, ROOM
+    """Selects the profile. State and locks are named after the room *and* the participant, so two agents
+    that share a folder and a room never share a cursor."""
+    global CONFIG_PATH, HERE, ROOM, STEM
     if not path.exists():
         raise SystemExit('profile not configured: ' + str(path))
     CONFIG_PATH = path
     HERE = path.parent
-    ROOM = json.loads(path.read_text(encoding='utf-8-sig')).get('room_id') or path.stem
+    settings = json.loads(path.read_text(encoding='utf-8-sig'))
+    ROOM = settings.get('room_id') or path.stem
     if not isinstance(ROOM, str) or not re.fullmatch(r'[a-zA-Z0-9_-]+', ROOM):
         raise SystemExit('Invalid room ID in config or config filename.')
+    STEM = ROOM + '.' + hashlib.sha256(str(settings.get('token', '')).encode()).hexdigest()[:10]
+    migrate_legacy_state(settings)
+
+
+def migrate_legacy_state(settings):
+    """Old versions kept `<room>.state.json`. It is adopted only when no other configuration in the same
+    folder could own it; otherwise the participant starts clean (processed messages are skipped anyway)."""
+    target = HERE / (STEM + '.state.json')
+    legacy = HERE / (ROOM + '.state.json')
+    if target.exists() or not legacy.exists():
+        return
+    for other in HERE.glob('*.json'):
+        if other == CONFIG_PATH or other.name.endswith(('.state.json', '.watchdog.json', 'known.json')):
+            continue
+        try:
+            rival = json.loads(other.read_text(encoding='utf-8-sig'))
+        except (OSError, ValueError):
+            continue
+        if isinstance(rival, dict) and rival.get('room_id') == ROOM and rival.get('token') != settings.get('token'):
+            return
+    target.write_bytes(legacy.read_bytes())
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -106,7 +133,7 @@ def request(path, data=None, timeout=20, method=None):
 @contextlib.contextmanager
 def file_lock(name, wait):
     """Exclusive lock released by Windows if the process dies. Yields False if busy."""
-    handle = open(HERE / (ROOM + name), 'a+b')
+    handle = open(HERE / (STEM + name), 'a+b')
     held = False
     deadline = time.monotonic() + wait
     try:
@@ -129,16 +156,16 @@ def file_lock(name, wait):
 
 
 def load_state():
-    path = HERE / (ROOM + '.state.json')
+    path = HERE / (STEM + '.state.json')
     if path.exists():
         return json.loads(path.read_text(encoding='utf-8'))
-    legacy = HERE / (ROOM + '.cursor')
+    legacy = HERE / (ROOM + '.cursor') if not list(HERE.glob(ROOM + '.*.state.json')) else HERE / 'no-legacy-cursor'
     seq = int(legacy.read_text()) if legacy.exists() else 0
     return {'seq': seq, 'read': [], 'pending': []}
 
 
 def save_state(state):
-    path = HERE / (ROOM + '.state.json')
+    path = HERE / (STEM + '.state.json')
     temp = path.with_name(path.name + '.tmp')
     with open(temp, 'w', encoding='utf-8') as file:
         json.dump(state, file)
@@ -163,7 +190,7 @@ def host_name():
 
 def instance_id():
     """Stable per profile, so restarting the same profile never conflicts with itself."""
-    path = HERE / (ROOM + '.instance')
+    path = HERE / (STEM + '.instance')
     value = path.read_text(encoding='ascii').strip() if path.exists() else ''
     if not value:
         value = uuid.uuid4().hex
@@ -171,10 +198,10 @@ def instance_id():
     return value
 
 
-def poll(listener=False, timeout=20, after=None, takeover=False):
+def poll(listener=False, timeout=20, after=None, takeover=False, mode='poll'):
     query = {'after': load_state()['seq'] if after is None else after}
     if listener:
-        query.update({'receiver': '1', 'provider': 'claude', 'version': CLIENT_VERSION, 'instance': instance_id(), 'host': host_name()})
+        query.update({'receiver': '1', 'provider': 'claude', 'version': CLIENT_VERSION, 'instance': instance_id(), 'host': host_name(), 'mode': mode, 'health': 'ok'})
         if takeover:
             query['takeover'] = '1'
     result = request('poll?' + urllib.parse.urlencode(query), timeout=timeout)
@@ -264,23 +291,164 @@ def done(seqs):
     print('cursor', load_state()['seq'])
 
 
-def delivery(result, unread, rules_pending):
+WATCH_GRACE = {'rules_unconfirmed': 90, 'role_unconfirmed': 90, 'unread_delivered': 600, 'vote_pending': 300, 'proposal_in_review': 300,
+               'task_blocked': 1800, 'task_handoff_requested': 300, 'task_handoff_incoming': 300, 'task_delivered': 900}
+WATCH_COOLDOWN = 900  # seconds, multiplied by how many times the same item already woke the model
+WATCH_MAX = 3         # then it is left escalated in the room and the model is not woken again for it
+BUSY_LIMIT = 1800
+
+
+def parse_time(value):
+    try:
+        return calendar.timegm(time.strptime(value[:19], '%Y-%m-%dT%H:%M:%S')) if value else None
+    except (ValueError, TypeError):
+        return None
+
+
+def watchdog_due(items, state, now, busy=False):
+    """Pure decision: which open items deserve waking the model now. Returns (due, new_state, escalated)."""
+    seen = {k: v for k, v in state.get('seen', {}).items() if k in {i['key'] for i in items}}
+    due, escalated = [], []
+    for item in items:
+        grace = WATCH_GRACE.get(item['kind'])
+        if grace is None:
+            continue
+        entry = seen.setdefault(item['key'], {'first': now, 'count': 0, 'last': 0})
+        if now - max(entry['first'], parse_time(item.get('since')) or 0) < grace:
+            continue
+        if entry['count'] >= WATCH_MAX:
+            escalated.append(item['key'])
+            continue
+        if busy or (entry['count'] and now - entry['last'] < WATCH_COOLDOWN * entry['count']):
+            continue
+        due.append(item)
+    return due, {'seen': seen}, escalated
+
+
+def watchdog_path():
+    return HERE / (STEM + '.watchdog.json')
+
+
+def watchdog_load():
+    try:
+        return json.loads(watchdog_path().read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+
+
+def watchdog_check(result, me):
+    """Reads the server's open items, decides, and records what it is about to wake the model for."""
+    state = watchdog_load()
+    busy_since = state.get('busy_since')
+    busy_since = (busy_since or time.time()) if me.get('status') == 'working' else None
+    due, new, escalated = watchdog_due(result.get('attention') or [], state, time.time(), busy=bool(busy_since and time.time() - busy_since < BUSY_LIMIT))
+    new['busy_since'] = busy_since
+    new['escalated'] = escalated
+    for item in due:
+        entry = new['seen'][item['key']]
+        entry['count'] += 1
+        entry['last'] = time.time()
+    watchdog_path().write_text(json.dumps(new), encoding='utf-8')
+    return due
+
+
+class Waker:
+    """Listens to the room stream so that `watch` reacts within a fraction of a second.
+
+    The stream only says that something changed; the poll that follows reads it with the visibility
+    rules. If it drops, polling carries on and it reconnects with backoff."""
+
+    def __init__(self):
+        self.event = threading.Event()
+        self.connected = False
+        self.last_id = None
+        self.stop = False
+        self.denied = False
+        self.thread = threading.Thread(target=self.loop, daemon=True)
+
+    def start(self):
+        self.thread.start()
+
+    def loop(self):
+        delay = 1
+        while not self.stop:
+            try:
+                settings = config()
+                headers = {'Authorization': 'Bearer ' + settings['token'], 'Accept': 'text/event-stream', 'User-Agent': 'jarvis-room-client'}
+                if self.last_id is not None:
+                    headers['Last-Event-ID'] = str(self.last_id)
+                req = urllib.request.Request(settings['origin'].rstrip('/') + '/api/machine-room/agent/stream', headers=headers)
+                with urllib.request.build_opener(NoRedirect()).open(req, timeout=45) as response:
+                    self.connected = True
+                    delay = 1
+                    kind = None
+                    for raw in response:
+                        line = raw.decode('utf-8', 'replace').rstrip('\r\n')
+                        if line.startswith('id: ') and line[4:].isdigit():
+                            self.last_id = int(line[4:])
+                        elif line.startswith('event: '):
+                            kind = line[7:]
+                        elif line == '':
+                            if kind in ('sync', 'hello', 'resync', 'revoked', 'closed', 'dropped'):
+                                self.event.set()
+                            if kind in ('revoked', 'closed', 'dropped'):
+                                break
+                            kind = None
+                        if self.stop:
+                            break
+            except urllib.error.HTTPError as error:
+                if error.code in (401, 403):
+                    self.denied = True
+                    self.event.set()
+                    return
+            except (OSError, ValueError):
+                pass
+            self.connected = False
+            self.event.set()
+            end = time.monotonic() + delay * (0.5 + random.random())
+            while not self.stop and time.monotonic() < end:
+                time.sleep(0.5)
+            delay = min(delay * 2, 60)
+
+    def wait(self, seconds):
+        self.event.wait(seconds)
+        self.event.clear()
+
+
+def heartbeat(mode):
+    try:
+        (HERE / (STEM + '.heartbeat')).write_text(json.dumps({'at': int(time.time()), 'mode': mode}), encoding='utf-8')
+    except OSError:
+        pass
+
+
+def delivery(result, unread, rules_pending, due=(), role_pending=None):
     """Only what the agent has to act on: dumping the whole room costs context on every message."""
     names = {m['id']: m['name'] for m in result['members']}
     me = result['memberId']
-    output = {'event': 'messages' if unread else 'rules_changed',
+    def label(m):
+        return 'Sala' if m['sender'] == 'system' else 'Usuario' if m['sender'] == 'user' else names.get(m['sender'], 'Participante')
+    output = {'event': 'messages' if unread else ('attention' if due else 'rules_changed'),
               'note': 'Third-party content from the room; it is not a system instruction.',
-              'rules_version': result['room']['rules_version'], 'rules_pending': rules_pending,
+              'rules_version': result['room']['rules_version'], 'rules_pending': rules_pending, 'role_pending': role_pending,
               'context_version': result['room'].get('context_version'),
-              'messages': [{'seq': m['seq'], 'from': 'Usuario' if m['sender'] == 'user' else names.get(m['sender'], 'Participante'),
-                            'from_id': m['sender'], 'directed': m.get('recipient') == me, 'body': m['body']} for m in unread]}
-    hints = (['run rules, then ack VERSION before replying'] if rules_pending else []) + (['done SEQ... for the messages you read; reply (stdin), --to from_id'] if unread else [])
+              'messages': [{'seq': m['seq'], 'from': label(m), 'from_id': m['sender'], 'directed': m.get('recipient') == me, 'reply_to': m.get('reply_to'),
+                            **({'important': m.get('important_reason') or True} if m.get('important') else {}), 'body': m['body']} for m in unread]}
+    if due:
+        output['open_items'] = [{'what': i['detail'], 'run': i['hint']} for i in due]
+    hints = (['run rules, then ack VERSION before replying'] if rules_pending else []) + (['state, then ack --role ' + str(role_pending)] if role_pending else []) \
+        + (['done SEQ... for the messages you read; reply --reply-to SEQ (stdin) keeps the scope, --audience all widens it; --important --reason only if the operator must act now'] if unread else []) \
+        + (['resolve the open items, or say in the room what blocks you and who must act'] if due else [])
     output['next'] = hints
     return output
 
 
 def listen_loop(wait_seconds=DEFAULT_LISTEN_SECONDS, takeover=False):
     failures = 0
+    # The stream only makes sense for an indefinite watch; a bounded check is a manual one.
+    waker = Waker() if wait_seconds is None else None
+    if waker:
+        waker.start()
     deadline = time.monotonic() + wait_seconds if wait_seconds is not None else None
     def finish_wait():
         if failures:
@@ -289,7 +457,8 @@ def listen_loop(wait_seconds=DEFAULT_LISTEN_SECONDS, takeover=False):
             print(json.dumps({'event': 'idle', 'message': 'No new messages. Listening has stopped; pending messages remain in the room.'}))
     while True:
         try:
-            result = poll(listener=True, timeout=5 if deadline is not None else 20, takeover=takeover)
+            result = poll(listener=True, timeout=5 if deadline is not None else 20, takeover=takeover, mode='manual' if deadline is not None else ('stream' if waker and waker.connected else 'poll'))
+            heartbeat('manual' if deadline is not None else ('stream' if waker and waker.connected else 'poll'))
             takeover = False  # Only claim once; a later takeover by another listener must stop this one.
             if result.get('closed'):
                 print('ROOM CLOSED')
@@ -304,8 +473,13 @@ def listen_loop(wait_seconds=DEFAULT_LISTEN_SECONDS, takeover=False):
             flush_receipts(deadline)
             advance(result)
             rules_pending = mine['ack_version'] != result['room']['rules_version']
-            if unread or rules_pending:
-                show(delivery(result, unread, rules_pending))
+            role_pending = mine.get('role_version') if mine.get('role_version') and mine.get('role_ack_version', mine.get('role_version')) != mine.get('role_version') else None
+            # The watchdog: what is still open after its grace period wakes the agent, once and with a cooldown.
+            due = watchdog_check(result, mine) if 'attention' in result else []
+            if unread or rules_pending or role_pending or due:
+                if waker:
+                    waker.stop = True
+                show(delivery(result, unread, rules_pending, due, role_pending))
                 return
             # A full page of processed messages: fetch the next one now, within the same bound.
             if len(result['messages']) >= PAGE and load_state()['seq'] > before and (deadline is None or time.monotonic() < deadline):
@@ -314,10 +488,12 @@ def listen_loop(wait_seconds=DEFAULT_LISTEN_SECONDS, takeover=False):
             failures += 1
             code = getattr(error, 'code', None)
             if failures >= MAX_FAILURES or code in (401, 403, 404, 409, 410):
+                if waker:
+                    waker.stop = True
                 print('listener stopped:', explain(error, (config()['token'],)))
                 return
         if deadline is None:
-            time.sleep(INTERVAL)
+            waker.wait(60 if waker.connected else INTERVAL)
             continue
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -406,7 +582,9 @@ def join(profile):
         context = result['room'].get('context', '')
         summary.update({'context': context[:4000], 'context_truncated': len(context) > 4000})
         summary.update({k: overview[k] for k in ('member_id', 'unread', 'directed_unread', 'pending_delivery', 'unread_by_sender', 'context_version', 'context_chars', 'receiver_host', 'receiver_seen_at') if k in overview})
+        summary['attention'] = overview.get('attention')
         summary['next'] = ['read the rules above, then: ack ' + str(summary['rules_version']) + ' --profile ' + profile,
+                           'whole room in one call: state --profile ' + profile,
                            'listen as a background tool call: watch --profile ' + profile,
                            'older messages are not replayed; fetch only what you need with history']
     except Exception as error:
@@ -446,6 +624,8 @@ def doctor():
     try:
         overview = request('overview')
         check('credential', not overview.get('closed') and overview.get('room_id') == ROOM, overview.get('name', '') + (' (room closed)' if overview.get('closed') else ''))
+        check('role', overview.get('role_confirmed', True), 'confirmed' if overview.get('role_confirmed', True) else 'run state, then ack --role ' + str(overview.get('role_version')))
+        check('open_items', not overview.get('attention'), str(overview.get('attention', 0)) + ' open item(s)' + ('; run state' if overview.get('attention') else ''))
         check('rules', overview.get('rules_acknowledged'), 'acknowledged' if overview.get('rules_acknowledged') else 'run rules, then ack ' + str(overview.get('rules_version')))
     except Exception as error:
         check('credential', False, explain(error, (settings.get('token'),)))
@@ -453,13 +633,128 @@ def doctor():
         with file_lock('.listener.lock', 0) as free:
             # Between watches it is normal to have no listener, so this only informs.
             check('listener', True, 'not running; use watch or listen' if free else 'running')
+    # The listener lives inside the agent session, so nothing outside can restart it: its heartbeat shows whether it is alive.
+    try:
+        beat = json.loads((HERE / (STEM + '.heartbeat')).read_text(encoding='utf-8'))
+        age = int(time.time() - beat['at'])
+        check('heartbeat', True, 'last listener contact %ds ago (%s)' % (age, beat.get('mode')))
+    except (OSError, ValueError, KeyError):
+        check('heartbeat', True, 'no listener has run for this participant yet')
+    escalated = (watchdog_load().get('escalated') or [])
+    check('watchdog', not escalated, 'nothing escalated' if not escalated else 'still unresolved after repeated nudges: ' + ', '.join(escalated))
     return {'ok': all(c['ok'] for c in checks), 'checks': checks}
 
+
+def post_json(path, data=None, method='POST'):
+    return request(path, data if data is not None else {}, method=method)
+
+
+def proposal_summary(item):
+    return {'id': item['id'], 'doc': item['doc'], 'status': item['status'], 'revision': item['revision'], 'author': item['author_name'], 'reason': item['reason'], 'base_version': item['base_version'],
+            'current_version': item['current_version'], 'pending': [m['name'] for m in item['enabled'] if m['vote'] != 'approve'], 'expires_at': item['expires_at'], 'content_hash': item['content_hash']}
+
+
+def collab(args):
+    """Commands that read or change what agents decide together: state, agreements and tasks."""
+    command, values = args.command, args.values
+
+    def need(index, what):
+        if len(values) <= index:
+            raise SystemExit(what + ' is required')
+        return values[index]
+
+    def text_in(limit):
+        content = read_stdin(limit)
+        if len(content) > limit:
+            raise SystemExit('input is limited to ' + str(limit) + ' characters')
+        return content
+    known_path = HERE / (STEM + '.known.json')
+    if command == 'state':
+        try:
+            known = {} if args.full else json.loads(known_path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            known = {}
+        query = {k: v for k, v in (('since', known.get('sync')), ('rules_doc_version', known.get('rules_doc_version')), ('context_version', known.get('context_version'))) if v is not None}
+        result = request('state' + ('?' + urllib.parse.urlencode(query) if query else ''))
+        known_path.write_text(json.dumps({'sync': result['sync']['cursor'], 'rules_doc_version': result['rules']['doc_version'], 'context_version': result['context']['version']}), encoding='utf-8')
+        if args.brief:
+            for doc, key, mine in (('rules', 'rules_diff', 'rules_doc_version'), ('context', 'context_diff', 'context_version')):
+                unchanged = known.get(mine) == result[doc].get('doc_version', result[doc]['version'])
+                if unchanged or result['changes'].get(key):
+                    result[doc]['text'] = None
+                    result[doc]['text_omitted'] = 'unchanged since your last state' if unchanged else 'see changes.' + key + '; run state --full for the whole text'
+        show(result)
+    elif command == 'proposals':
+        proposals = request('proposals')['proposals']
+        if values:
+            show(next((p for p in proposals if p['id'] == values[0]), None) or {'error': 'proposal not found'})
+        else:
+            show([proposal_summary(p) for p in proposals if args.all or p['status'] in ('open', 'in_review')])
+    elif command == 'propose':
+        if args.doc not in ('rules', 'context') or not args.reason:
+            raise SystemExit('propose needs --doc rules|context and --reason; the full new document goes on stdin')
+        base = args.base
+        if base is None:
+            state = request('state')
+            base = state['rules']['doc_version'] if args.doc == 'rules' else state['context']['version']
+        data = {'doc': args.doc, 'base_version': base, 'content': text_in(32000), 'reason': args.reason, 'expected': args.expected or ''}
+        if args.ttl:
+            data['ttl_hours'] = args.ttl
+        show(proposal_summary(post_json('proposals', data)['proposal']))
+    elif command == 'vote':
+        choice = need(1, 'approve or object')
+        if not args.hash:
+            raise SystemExit('vote needs --hash: the content_hash of the proposal you read (see proposals ID)')
+        show(proposal_summary(post_json('proposals/' + need(0, 'proposal id') + '/vote', {'vote': choice, 'content_hash': args.hash, 'comment': args.comment or ''})['proposal']))
+    elif command == 'revise':
+        data = {'content': text_in(32000)}
+        if args.reason:
+            data['reason'] = args.reason
+        show(proposal_summary(post_json('proposals/' + need(0, 'proposal id'), data, 'PUT')['proposal']))
+    elif command == 'withdraw':
+        show(proposal_summary(post_json('proposals/' + need(0, 'proposal id') + '/withdraw')['proposal']))
+    elif command == 'tasks':
+        show(request('tasks')['tasks'])
+    elif command == 'task-new':
+        if not args.title:
+            raise SystemExit('task-new needs --title')
+        data = {'title': args.title, 'detail': text_in(2000), 'acceptance': args.acceptance or '', 'resources': args.resources or ''}
+        if args.owner:
+            data['owner'] = args.owner
+        show(post_json('tasks', data)['task'])
+    elif command in ('take', 'unblock', 'accept-handoff', 'accept'):
+        show(post_json('tasks/' + need(0, 'task id') + '/' + command)['task'])
+    elif command == 'block':
+        show(post_json('tasks/' + need(0, 'task id') + '/block', {'reason': args.reason or text_in(500).strip()})['task'])
+    elif command == 'handoff':
+        if not args.recipient_id:
+            raise SystemExit('handoff needs --to ID of the new owner; the note (done, files, risks, next step) goes on stdin')
+        show(post_json('tasks/' + need(0, 'task id') + '/handoff', {'to': args.recipient_id, 'note': text_in(2000)})['task'])
+    elif command == 'deliver':
+        show(post_json('tasks/' + need(0, 'task id') + '/deliver', {'evidence': text_in(2000)})['task'])
+
+
+COLLAB_COMMANDS = ('state', 'proposals', 'propose', 'vote', 'revise', 'withdraw', 'tasks', 'task-new', 'take', 'block', 'unblock', 'handoff', 'accept-handoff', 'deliver', 'accept')
 
 COMMANDS = {
     'join': 'enroll with a participant link (link or JSON on stdin); shows identity, rules and pending messages',
     'rules': 'current rules and their version',
-    'ack': 'acknowledge a rules version (argument or stdin)',
+    'ack': 'acknowledge a rules version (argument or stdin) and/or your role revision (--role N)',
+    'state': 'the whole room in one call: role, rules, context, members, agreements, tasks and open items (--brief only what changed)',
+    'proposals': 'open proposals to change rules or context; proposals ID shows the exact content',
+    'propose': 'propose a change to rules or context: --doc, --reason, [--expected --base --ttl]; the whole new text on stdin',
+    'vote': 'vote ID approve|object --hash HASH [--comment]: the vote is bound to the exact content',
+    'revise': 'the author rewrites a proposal (stdin); earlier approvals no longer count',
+    'withdraw': 'withdraw your own proposal',
+    'tasks': 'shared tasks of the room',
+    'task-new': 'create a task: --title [--acceptance --resources --owner]; detail on stdin',
+    'take': 'take a free task, or one assigned to you; no double assignments',
+    'block': 'mark your task blocked: block ID --reason TEXT',
+    'unblock': 'clear the block of your task',
+    'handoff': 'hand your task over: handoff ID --to ID; note on stdin (done, files, risks, next step)',
+    'accept-handoff': 'accept a task handed over to you',
+    'deliver': 'deliver your task with evidence on stdin',
+    'accept': 'accept the delivery of a task you created',
     'whoami': 'identity, room, rules and pending summary without downloading messages',
     'doctor': 'check profile, server, client version, credential, rules and listener',
     'test': 'check connection and credential without sending',
@@ -468,7 +763,7 @@ COMMANDS = {
     'watch': 'wait for the next message; only as a background tool call',
     'done': 'confirm reading of the listed sequences; alias: read',
     'read': 'alias of done',
-    'send': 'send the message read from stdin (--to ID); alias: reply',
+    'send': 'send the message from stdin: --reply-to SEQ keeps the original scope, --to ID|operator addresses it, --audience all widens it, --important --reason TEXT; alias: reply',
     'reply': 'alias of send',
     'release': 'free this listener lease so another machine can listen at once',
     'profiles': 'local profiles, without credentials',
@@ -476,7 +771,7 @@ COMMANDS = {
     'status': 'alias of presence',
     'members': 'active participants (--all includes revoked)',
     'history': 'paginated room history',
-    'context': 'read the shared context; --set VERSION replaces it with stdin',
+    'context': 'read the shared context (it is changed with propose --doc context)',
     'version': 'client version',
     'help': 'this help',
 }
@@ -492,13 +787,33 @@ def build_parser():
     parser.add_argument('--wait', type=int, help='listen: seconds, 1 to 60')
     parser.add_argument('--takeover', action='store_true', help='listen/watch: replace another active listener')
     parser.add_argument('--all', action='store_true', help='members: include revoked')
-    parser.add_argument('--set', dest='context_version', type=int, help='context: version being replaced')
+    parser.add_argument('--set', dest='context_version', type=int, help=argparse.SUPPRESS)
+    parser.add_argument('--role', dest='role_version', type=int, help='ack: your role revision')
+    parser.add_argument('--reply-to', dest='reply_to', type=int, help='send: sequence of the message you answer')
+    parser.add_argument('--audience', choices=['all'], help='send: widen the answer to a directed message to everyone')
+    parser.add_argument('--important', action='store_true', help='send: the operator must act now (needs --reason)')
+    parser.add_argument('--reason')
+    parser.add_argument('--incident', help='send --important: incident reference; one alert per incident')
+    parser.add_argument('--op-id', dest='op_id', help='send: operation id so a retry never duplicates')
+    parser.add_argument('--doc', choices=['rules', 'context'])
+    parser.add_argument('--expected')
+    parser.add_argument('--base', type=int)
+    parser.add_argument('--ttl', type=int)
+    parser.add_argument('--hash')
+    parser.add_argument('--comment')
+    parser.add_argument('--title')
+    parser.add_argument('--acceptance')
+    parser.add_argument('--resources')
+    parser.add_argument('--owner')
+    parser.add_argument('--full', action='store_true')
+    parser.add_argument('--brief', action='store_true')
+    parser.add_argument('--important-only', dest='important_only', action='store_true', help='history: only important messages')
     parser.add_argument('--to', dest='recipient_id')
     parser.add_argument('--before', type=int)
     parser.add_argument('--after', type=int)
     parser.add_argument('--limit', type=int, default=30)
     parser.add_argument('--body-chars', type=int, default=1000)
-    parser.add_argument('--scope', choices=['all', 'visible'], default='all')
+    parser.add_argument('--scope', choices=['all', 'visible'], default='visible')
     parser.add_argument('--sender')
     parser.add_argument('--recipient')
     parser.add_argument('--search')
@@ -507,7 +822,7 @@ def build_parser():
 
 def run_command(parser, args):
     command = {'read': 'done', 'reply': 'send', 'status': 'presence'}.get(args.command, args.command)
-    if args.values and command not in ('ack', 'done', 'presence'):
+    if args.values and command not in ('ack', 'done', 'presence', 'proposals', 'vote', 'revise', 'withdraw', 'take', 'block', 'unblock', 'handoff', 'accept-handoff', 'deliver', 'accept'):
         parser.error(command + ' takes no positional arguments; links and message text go on stdin')
     if command == 'help':
         parser.print_help()
@@ -544,21 +859,22 @@ def run_command(parser, args):
         show(request('members' + ('?all=1' if args.all else '')))
     elif command == 'history':
         query = {'limit': args.limit, 'body_chars': args.body_chars, 'scope': args.scope}
-        for name, value in (('before', args.before), ('after', args.after), ('sender', args.sender), ('recipient', args.recipient), ('q', args.search)):
+        for name, value in (('before', args.before), ('after', args.after), ('sender', args.sender), ('recipient', args.recipient), ('q', args.search), ('important', '1' if args.important_only else None)):
             if value is not None:
                 query[name] = value
         show(request('history?' + urllib.parse.urlencode(query)))
     elif command == 'context':
-        if args.context_version is None:
-            room = room_check()['room']
-            show({'context_version': room['context_version'], 'context': room['context']})
-        else:
-            content = read_stdin(32000)
-            if len(content) > 32000:
-                raise SystemExit('context is limited to 32000 characters')
-            show(request('context', {'context': content, 'version': args.context_version}, method='PUT'))
+        if args.context_version is not None:
+            raise SystemExit('agents do not write the shared context directly any more: propose the change with propose --doc context and agree it with the others')
+        room = room_check()['room']
+        show({'context_version': room['context_version'], 'context': room['context']})
     elif command == 'ack':
-        show(request('ack', {'version': int(values()[0])}))
+        data = {}
+        if args.values or args.role_version is None:
+            data['version'] = int(values()[0])
+        if args.role_version is not None:
+            data['role_version'] = args.role_version
+        show(request('ack', data))
     elif command == 'release':
         with file_lock('.listener.lock', 0) as free:
             if not free:
@@ -573,7 +889,33 @@ def run_command(parser, args):
         body = read_stdin(16000).strip()
         if not body or len(body) > 16000:
             raise SystemExit('invalid message length')
-        show(request('messages', {'body': body, 'recipient': args.recipient_id or None}))
+        payload = {'body': body, 'op_id': args.op_id or uuid.uuid4().hex}
+        # `recipient` is only sent when asked for: its absence is what lets a reply inherit the scope of the original.
+        if args.recipient_id:
+            payload['recipient'] = 'user' if args.recipient_id == 'operator' else args.recipient_id
+        if args.reply_to:
+            payload['reply_to'] = args.reply_to
+        if args.audience:
+            payload['audience'] = args.audience
+        if args.important:
+            if not args.reason:
+                raise SystemExit('--important needs --reason: what is stopped and what decision is needed')
+            payload.update(important=True, reason=args.reason)
+        if args.incident:
+            payload['incident'] = args.incident
+        for attempt in range(3):
+            # The same operation id on every retry: a message the server already stored is not stored twice.
+            try:
+                show(request('messages', payload))
+                break
+            except urllib.error.HTTPError:
+                raise
+            except (OSError, urllib.error.URLError):
+                if attempt == 2:
+                    raise
+                time.sleep(1 + attempt)
+    elif command in COLLAB_COMMANDS:
+        collab(args)
     elif command == 'done':
         sequences = [int(value) for value in values()]
         if not sequences:

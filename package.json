@@ -29,7 +29,7 @@
     "backup": "node scripts/backup.mjs",
     "restore": "node scripts/restore.mjs",
     "test:e2e": "playwright test",
-    "test:room": "python3 tests/room/test_receiver.py && python3 tests/room/test_windows_client.py"
+    "test:room": "python3 tests/room/test_receiver.py && python3 tests/room/test_supervision.py && python3 tests/room/test_windows_client.py && python3 tests/room/test_windows_collab.py"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.13.0",

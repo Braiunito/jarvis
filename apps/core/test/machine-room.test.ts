@@ -6,7 +6,7 @@ import { buildApp } from '../src/app.js';
 import { openDatabase } from '../src/platform/db.js';
 import { buildServices } from '../src/services.js';
 import { MIGRATIONS } from '../src/platform/migrations.js';
-import { ROOM_CLIENTS, roomResourceIndex } from '../src/machine-room/resource-index.js';
+import { ROOM_CLIENTS, ROOM_COMPATIBILITY, roomResourceIndex } from '../src/machine-room/resource-index.js';
 
 const secret = process.env['JARVIS_INTERNAL_SECRET'] as string;
 const signed = (userId: string): string => {
@@ -169,7 +169,7 @@ describe('machine room protocol', () => {
     expect((await call('GET', '/agent/overview', undefined, agent(a.token))).json()).toMatchObject({ unread: 0, last_read: seq });
     expect((await call('GET', `/${room}`)).json().events.map((e: { kind: string }) => e.kind)).toContain('message_read');
   });
-  it('allows explicit room-wide history while normal polling stays directed and history leaves receipts untouched', async () => {
+  it('keeps directed messages private to their participants in history, while the operator sees everything', async () => {
     const room = (await call('POST', '')).json().room.id as string;
     const otherRoom = (await call('POST', '')).json().room.id as string;
     const a = (await call('POST', `/${room}/members`, { name: 'A' })).json() as { id: string; token: string };
@@ -182,24 +182,27 @@ describe('machine room protocol', () => {
     await call('POST', `/${otherRoom}/messages`, { body: 'sala ajena' });
     const poll = (await call('GET', '/agent/poll?after=0', undefined, agent(c.token))).json();
     expect(poll.messages.map((m: { body: string }) => m.body)).toEqual(['Para todos']);
-    const response = await call('GET', '/agent/history?limit=1&body_chars=4', undefined, agent(c.token));
-    expect(response.headers['cache-control']).toBe('no-store');
-    const first = response.json();
-    expect(first.has_more).toBe(true);
-    expect(first.messages[0]).toMatchObject({ body: 'Para', body_truncated: true, recipient: null });
-    const second = (await call('GET', `/agent/history?limit=1&before=${first.next_before}`, undefined, agent(c.token))).json();
-    expect(second.messages[0]).toMatchObject({ body: 'Mensaje dirigido a B', recipient: b.id });
-    expect((await call('GET', `/agent/history?scope=visible&recipient=${b.id}`, undefined, agent(c.token))).json().messages).toHaveLength(0);
-    expect((await call('GET', `/agent/history?sender=${a.id}&q=dirigido&body_chars=0`, undefined, agent(c.token))).json().messages[0]).toMatchObject({ body: '', body_truncated: true });
-    const after = (await call('GET', `/agent/history?after=${second.messages[0].seq}&limit=1`, undefined, agent(c.token))).json();
-    expect(after.messages[0].body).toBe('Para todos');
-    expect(after.next_after).toBe(first.messages[0].seq);
+    // C no ve el dirigido ni siquiera pidiendo todo el historial a la manera antigua.
+    for (const scope of ['', '&scope=all', '&scope=visible']) {
+      const seen = (await call('GET', `/agent/history?limit=50${scope}`, undefined, agent(c.token))).json();
+      expect(seen.messages.map((m: { body: string }) => m.body), scope).toEqual(['Para todos']);
+      expect(seen.scope).toBe('visible');
+    }
+    expect((await call('GET', `/agent/history?q=dirigido`, undefined, agent(c.token))).json().messages).toHaveLength(0);
+    expect((await call('GET', `/agent/history?recipient=${b.id}`, undefined, agent(c.token))).json().messages).toHaveLength(0);
+    expect((await call('GET', `/agent/history?sender=${a.id}`, undefined, agent(c.token))).json().messages.map((m: { body: string }) => m.body)).toEqual(['Para todos']);
+    // B y el operador sí.
+    const forB = (await call('GET', '/agent/history?limit=1&body_chars=4', undefined, agent(b.token))).json();
+    expect(forB.has_more).toBe(true);
+    expect(forB.messages[0]).toMatchObject({ body: 'Para', body_truncated: true, recipient: null });
+    const older = (await call('GET', `/agent/history?limit=1&before=${forB.next_before}`, undefined, agent(b.token))).json();
+    expect(older.messages[0]).toMatchObject({ body: 'Mensaje dirigido a B', recipient: b.id });
+    expect((await call('GET', `/${room}`)).json().messages.map((m: { body: string }) => m.body)).toEqual(['Mensaje dirigido a B', 'Para todos']);
     expect((await call('GET', '/agent/history?before=2&after=1', undefined, agent(c.token))).statusCode).toBe(400);
     expect((await call('GET', '/agent/history?limit=101', undefined, agent(c.token))).statusCode).toBe(400);
     expect((await call('GET', '/agent/history', undefined, agent('wrong'))).statusCode).toBe(401);
     expect((await call('GET', '/agent/history', undefined, agent(outsider.token))).json().messages.map((m: { body: string }) => m.body)).toEqual(['sala ajena']);
-    const detail = (await call('GET', `/${room}`)).json();
-    expect(detail.receipts.every((receipt: { read_at: string | null }) => receipt.read_at === null)).toBe(true);
+    expect((await call('GET', `/${room}`)).json().receipts.every((receipt: { read_at: string | null }) => receipt.read_at === null)).toBe(true);
     await call('POST', `/${room}/revoke`, { id: c.id });
     expect((await call('GET', '/agent/history', undefined, agent(c.token))).statusCode).toBe(401);
   });
@@ -223,8 +226,11 @@ describe('machine room protocol', () => {
     expect((await call('POST', '/agent/messages', { body: 'private', recipient: b.id }, agent(a.token))).statusCode).toBe(200);
     expect((await call('GET', '/agent/poll', undefined, agent(b.token))).json().messages).toHaveLength(1);
     expect((await call('GET', '/agent/poll', undefined, agent(c.token))).json().messages).toHaveLength(0);
-    expect((await call('PUT', '/agent/context', { context: 'one', version: 0 }, agent(a.token))).statusCode).toBe(200);
-    expect((await call('PUT', '/agent/context', { context: 'two', version: 0 }, agent(b.token))).statusCode).toBe(409);
+    // Ningún agente escribe el contexto compartido por su cuenta: se propone y se acuerda.
+    const unilateral = await call('PUT', '/agent/context', { context: 'one', version: 0 }, agent(a.token));
+    expect(unilateral.statusCode).toBe(403);
+    expect(unilateral.json().error.message).toContain('proposals');
+    expect((await call('GET', `/${room}`)).json().room.context).toBe('');
     expect((await call('PUT', '/agent/rules', { rules: 'test on B' }, agent(b.token))).statusCode).toBe(200);
     expect((await call('POST', '/agent/messages', { body: 'stale' }, agent(a.token))).statusCode).toBe(400);
     expect((await call('POST', `/${room}/close`)).statusCode).toBe(200);
@@ -243,6 +249,23 @@ it('publishes the version and fingerprint of each client exactly as served', () 
     expect(source.toString()).toContain(`_VERSION = '${client.version}'`);
     expect(roomResourceIndex().resources.find((item) => item.id === id)).toMatchObject({ version: client.version, sha256: client.sha256 });
   }
+});
+
+it('only promises what the installed client really offers', () => {
+  expect(roomResourceIndex().compatibility).toEqual(ROOM_COMPATIBILITY);
+  for (const row of ROOM_COMPATIBILITY) {
+    const client = ROOM_CLIENTS[row.client as keyof typeof ROOM_CLIENTS];
+    const source = readFileSync(new URL(`../../web/public/room/${client.file}`, import.meta.url), 'utf8');
+    for (const command of row.commands) expect(source, `${row.system}/${row.provider}: ${command}`).toContain(`\n    '${command}': `);
+    if (row.watchdog) expect(source).toContain('def watchdog_due');
+    if (row.supervisor.length) expect(source).toContain('def supervise');
+    for (const way of row.listening) if (way.startsWith('stream')) expect(source).toContain('class Waker');
+  }
+  // La guía pública no anuncia comandos que ningún cliente tenga.
+  const guide = readFileSync(new URL('../../web/public/room/skill.txt', import.meta.url), 'utf8');
+  const windows = readFileSync(new URL('../../web/public/room/windows-client.txt', import.meta.url), 'utf8');
+  const linux = readFileSync(new URL('../../web/public/room/receiver.txt', import.meta.url), 'utf8');
+  for (const [, command] of guide.matchAll(/^\| `([a-z-]+)[ `,]/gm)) expect(linux + windows, command).toContain(`'${command}': `);
 });
 
 it('lets only one receiver listen per participant, with explicit takeover and visible host', async () => {
@@ -318,7 +341,7 @@ it('expires unused access links, but never a credential that already connected',
   expect((await call('GET', '/agent/poll', undefined, agent(joined))).statusCode).toBe(200);
 });
 
-it('frees the listener lease only for the receiver that holds it, and alerts only about agents', async () => {
+it('frees the listener lease only for the receiver that holds it, and stays silent for ordinary messages', async () => {
   const room = (await call('POST', '')).json().room.id as string;
   const a = (await call('POST', `/${room}/members`, { name: 'A' })).json() as { token: string };
   const listen = (instance: string) => call('GET', `/agent/poll?receiver=1&provider=codex&version=3.0&instance=${instance}`, undefined, agent(a.token));
@@ -329,10 +352,9 @@ it('frees the listener lease only for the receiver that holds it, and alerts onl
   expect((await listen('instance-two')).statusCode).toBe(200);
   const notify = vi.spyOn(services.alerts, 'notify');
   await call('POST', `/${room}/messages`, { body: 'mío' });
-  expect(notify).not.toHaveBeenCalled();
   await call('POST', '/agent/ack', { version: 1 }, agent(a.token));
   await call('POST', '/agent/messages', { body: 'de un agente' }, agent(a.token));
-  expect(notify).toHaveBeenCalledTimes(1);
+  expect(notify).not.toHaveBeenCalled();
   notify.mockRestore();
   await call('POST', `/${room}/close`);
   expect((await call('GET', '/agent/overview', undefined, agent(a.token))).statusCode).toBe(200);

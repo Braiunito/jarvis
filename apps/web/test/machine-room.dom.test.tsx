@@ -290,7 +290,7 @@ it('lists rooms, renames them and opens the selected room', async () => {
 });
 
 it('removes a closed room only after confirmation', async () => {
-  const closed = { ...room, name: 'Cerrada', closed_at: '2026-01-02T00:00:00Z' };
+  const closed = { ...room, name: 'Sala vieja', closed_at: '2026-01-02T00:00:00Z' };
   const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => init?.method === 'DELETE' ? json({ ok: true }) : json({ rooms: [closed] }));
   vi.stubGlobal('fetch', request);
   vi.stubGlobal('confirm', vi.fn(() => true));
@@ -299,7 +299,7 @@ it('removes a closed room only after confirmation', async () => {
   await act(async () => { button('Eliminar').click(); });
   await settle();
   expect(request).toHaveBeenCalledWith('/api/machine-room/room-a', expect.objectContaining({ method: 'DELETE' }));
-  expect(host.textContent).not.toContain('Cerrada');
+  expect(host.textContent).not.toContain('Sala vieja');
 });
 
 it('removes a participant after confirmation while keeping previous messages visible', async () => {

@@ -842,4 +842,133 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE runs ADD COLUMN steered_into_run_id TEXT;
     `,
   },
+  {
+    version: 32,
+    name: 'machine_room_realtime_roles_consensus',
+    sql: `
+      -- Registro de sincronización: recuperable por cursor, separado del diagnóstico (machine_room_events).
+      CREATE TABLE machine_room_sync (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        room_id TEXT NOT NULL,
+        type TEXT NOT NULL,
+        entity TEXT,
+        version INTEGER,
+        author TEXT,
+        audience TEXT,
+        data TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX machine_room_sync_room ON machine_room_sync(room_id, id);
+      ALTER TABLE machine_rooms ADD COLUMN sync_floor INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE machine_rooms ADD COLUMN last_activity_at TEXT;
+      ALTER TABLE machine_rooms ADD COLUMN rules_doc_version INTEGER NOT NULL DEFAULT 1;
+      UPDATE machine_rooms SET last_activity_at = MAX(
+        created_at,
+        COALESCE(closed_at, created_at),
+        COALESCE((SELECT MAX(created_at) FROM machine_messages WHERE room_id = machine_rooms.id), created_at)
+      );
+
+      ALTER TABLE machine_messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'chat';
+      ALTER TABLE machine_messages ADD COLUMN important INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE machine_messages ADD COLUMN important_reason TEXT;
+      ALTER TABLE machine_messages ADD COLUMN incident_ref TEXT;
+      ALTER TABLE machine_messages ADD COLUMN reply_to INTEGER;
+      ALTER TABLE machine_messages ADD COLUMN op_id TEXT;
+      CREATE UNIQUE INDEX machine_messages_op ON machine_messages(room_id, sender, op_id) WHERE op_id IS NOT NULL;
+
+      -- Alertas personales: salida transaccional, con un único aviso por incidente.
+      CREATE TABLE machine_room_alerts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        room_id TEXT NOT NULL,
+        message_seq INTEGER NOT NULL,
+        incident_key TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        sent_at TEXT,
+        UNIQUE(room_id, incident_key)
+      );
+
+      ALTER TABLE machine_members ADD COLUMN receiver_mode TEXT;
+      ALTER TABLE machine_members ADD COLUMN receiver_health TEXT;
+      ALTER TABLE machine_members ADD COLUMN role_name TEXT NOT NULL DEFAULT '';
+      ALTER TABLE machine_members ADD COLUMN role_responsibility TEXT NOT NULL DEFAULT '';
+      ALTER TABLE machine_members ADD COLUMN role_limits TEXT NOT NULL DEFAULT '';
+      ALTER TABLE machine_members ADD COLUMN role_version INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE machine_members ADD COLUMN role_ack_version INTEGER NOT NULL DEFAULT 0;
+      CREATE TABLE machine_role_changes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        room_id TEXT NOT NULL,
+        member_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        previous_role TEXT NOT NULL,
+        new_role TEXT NOT NULL,
+        author TEXT NOT NULL,
+        message_seq INTEGER,
+        created_at TEXT NOT NULL
+      );
+
+      -- Documentos compartidos: historial versionado y propuestas con consenso.
+      CREATE TABLE machine_doc_versions (
+        room_id TEXT NOT NULL,
+        doc TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        content TEXT,
+        author TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (room_id, doc, version)
+      );
+      CREATE TABLE machine_proposals (
+        id TEXT PRIMARY KEY,
+        room_id TEXT NOT NULL,
+        doc TEXT NOT NULL,
+        base_version INTEGER NOT NULL,
+        content TEXT,
+        content_hash TEXT NOT NULL,
+        diff TEXT,
+        reason TEXT NOT NULL,
+        expected TEXT NOT NULL DEFAULT '',
+        author TEXT NOT NULL,
+        status TEXT NOT NULL,
+        enabled TEXT NOT NULL,
+        revision INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        resolved_at TEXT,
+        applied_version INTEGER
+      );
+      CREATE INDEX machine_proposals_room ON machine_proposals(room_id, status);
+      CREATE TABLE machine_votes (
+        proposal_id TEXT NOT NULL REFERENCES machine_proposals(id) ON DELETE CASCADE,
+        member_id TEXT NOT NULL,
+        vote TEXT NOT NULL,
+        content_hash TEXT NOT NULL,
+        comment TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (proposal_id, member_id)
+      );
+
+      -- Delegación sin dobles asignaciones.
+      CREATE TABLE machine_tasks (
+        id TEXT PRIMARY KEY,
+        room_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT '',
+        acceptance TEXT NOT NULL DEFAULT '',
+        resources TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL,
+        owner TEXT,
+        handoff_to TEXT,
+        handoff_note TEXT,
+        blocked_reason TEXT,
+        evidence TEXT,
+        handoff_requested INTEGER NOT NULL DEFAULT 0,
+        created_by TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX machine_tasks_room ON machine_tasks(room_id, status);
+    `,
+  },
 ];

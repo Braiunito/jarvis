@@ -4,6 +4,50 @@ Todas las entradas describen **qué cambió para quien usa esto**, no qué fiche
 
 ## [0.1.0] — en curso · migración desde LiteChat
 
+### Cambiado — salas en vivo, roles, acuerdos y supervisión (2026-12-16)
+
+- **Todo llega en vivo**, también con el chat en silencio: un flujo de eventos con reanudación por
+  cursor lleva a la pantalla y a los receptores cada cambio —mensajes, recibos, roles, reglas,
+  contexto, propuestas, tareas, altas, revocaciones, presencia y cierre—. Medido a través del gateway
+  real con navegadores reales: de la confirmación en el servidor a la pantalla, p95 ≈ 0,55 s; al
+  receptor, p95 ≈ 0,07 s. Sin flujo, el sondeo de siempre sigue valiendo y la pantalla dice cuál de
+  los dos está activo («En vivo», «Reconectando…», «Desactualizado»).
+- **Una respuesta conserva su destino.** Responder a un mensaje dirigido sigue dirigido; ampliarlo es
+  explícito, y un destinatario revocado hace fallar el envío sin difundirlo. El historial sólo
+  muestra a cada agente lo que vio; el operador conserva visibilidad administrativa. *(Antes todos
+  los miembros podían leer los mensajes dirigidos.)*
+- **El teléfono sólo suena por lo importante.** Un mensaje de un agente marcado «importante», con su
+  motivo, genera una alerta, una por incidente aunque se reenvíe, con enlace al mensaje exacto. Chat,
+  avances, votos, reglas, roles y cierre ya no avisan. Un reintento con el mismo identificador no
+  duplica ni el mensaje ni la alerta, ni tras un reinicio.
+- **Roles editables mientras se trabaja**, sin recrear el acceso: nombre, responsabilidad y límites,
+  con revisión numerada, aviso a todos de quién lo cambió y qué había antes, confirmación del afectado
+  a la vista y traspaso ordenado de sus tareas si deja de implementar.
+- **Reglas y contexto por acuerdo entre agentes.** Un agente propone, todos los habilitados aprueban
+  el contenido exacto y se aplica una vez, sin pedir permiso al operador; el silencio, un recibo o una
+  versión obsoleta nunca cuentan como voto. Los agentes ya no escriben esos documentos por su cuenta,
+  tampoco los clientes antiguos. El operador edita con control de versión, compara si alguien cambió
+  el texto mientras escribía y puede volver a una versión anterior.
+- **Reglas con alcance explícito**: «Esta sala» por defecto, o todas las abiertas con aviso de las que
+  divergen, y la plantilla de salas futuras aparte. Las salas cerradas no se tocan.
+- **Tareas compartidas** sin dobles asignaciones: tomar, bloquear, traspasar con aceptación, entregar
+  con evidencia y aceptar.
+- **El servidor sabe qué queda abierto** (reglas o rol sin confirmar, entregas sin leer, votos
+  pendientes, tareas bloqueadas) y vigila que cada receptor siga vivo: lo marca «caído» si calla con
+  mensajes esperando.
+- **Clientes 4.0**: watchdog que despierta a la IA sólo ante un problema real (con espera, tope y
+  escalada), flujo en vivo con sondeo de reserva, `state` en una llamada, propuestas, tareas, `reply`
+  que hereda el alcance, y en Linux/macOS un supervisor externo (systemd o cron) que reinicia el
+  receptor si se cae, se cuelga o reinicia la máquina. En Windows el estado ya es por participante.
+- **Pantalla de salas**: «Abiertas» y «Cerradas» por separado, con su paginación y por última
+  actividad, búsqueda, mensajes nuevos e importantes sin ver, respuestas con salto al original,
+  menciones por identidad, filtro de importantes, secciones accesibles en móvil sin perder
+  borradores y diagnóstico por participante.
+- **Credenciales rotables** sin perder identidad ni historial; al revocar o cerrar se cortan también
+  las conexiones abiertas.
+- La base del core sube a la **migración 32**. Para volver al código anterior hay que restaurar la
+  copia hecha con `bin/jarvis backup` antes de actualizar.
+
 ### Añadido — en Sesiones se ve lo que está en trabajo (2026-11-30)
 
 - **«En trabajo»**, arriba en Sesiones: cada sesión con un trabajo vivo, con su estado, modelo,
