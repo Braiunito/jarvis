@@ -1103,4 +1103,18 @@ export const MIGRATIONS: Migration[] = [
       CREATE UNIQUE INDEX machine_members_workspace ON machine_members (room_id, workspace_id) WHERE workspace_id IS NOT NULL AND revoked_at IS NULL;
     `,
   },
+  {
+    version: 39,
+    name: 'delegated_runs',
+    sql: `
+      -- Un trabajo que encargó el agente de otro, y con qué llamada: si el core se reinicia, se reencuentra
+      -- en vez de lanzarse otra vez.
+      ALTER TABLE runs ADD COLUMN delegated_by TEXT REFERENCES runs(id) ON DELETE CASCADE;
+      ALTER TABLE runs ADD COLUMN delegated_call TEXT;
+      CREATE UNIQUE INDEX runs_delegated ON runs (delegated_by, delegated_call) WHERE delegated_by IS NOT NULL;
+
+      -- Las herramientas que la persona pidió usar en ese mensaje.
+      ALTER TABLE runs ADD COLUMN asked_tools TEXT;
+    `,
+  },
 ];

@@ -15,7 +15,7 @@ a la suscripción de Codex del bastión y el agente recibe **una carpeta** con l
 - **Solo.** Todo agente lanzado desde Jarvis tiene la herramienta `ver_medio` y la usa cuando le hace falta: vale con
   decirle «mira `~/demo.mp4` y dime dónde falla».
   Si el agente trabaja sobre otra máquina por SSH, el fichero se busca primero allí: no hace falta copiarlo.
-- **A propósito.** El botón de la claqueta, en la caja de escribir, le dice que vea los vídeos y audios de ese mensaje.
+- **A propósito.** En la caja de escribir, **Herramientas › Vídeos y audios** le dice que los vea en ese mensaje.
   Se enciende solo al adjuntar uno, y se puede apagar.
 - **En una terminal**, fuera de Jarvis: la skill `jarvis-media`, para Claude, Codex y OpenCode.
 

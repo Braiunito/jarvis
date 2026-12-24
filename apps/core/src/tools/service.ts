@@ -8,6 +8,7 @@
  * Una herramienta es un `AgentTool`: lo que ve el agente y la función que la hace. Lo demás —no
  * repetirla tras un reinicio, el tope por trabajo, pararla con él— es igual para todas y está aquí.
  */
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { Database as Db } from 'better-sqlite3';
 import type { Run } from '@jarvis/contracts';
 import { shellQuote, type SshConfig, type ToolCatalog, type ToolDefinition } from '@jarvis/agent-adapters';
@@ -139,11 +140,25 @@ export class ToolService {
     }
   }
 
-  /** La respuesta aparece entera o no aparece: quien la espera mira si el fichero existe. */
+  /**
+   * La respuesta aparece entera o no aparece: quien la espera mira si el fichero existe.
+   *
+   * Se insiste mientras el trabajo siga: si se perdiera por un corte de red, el agente se quedaría
+   * esperándola hasta una hora.
+   */
   async #answer(call: ToolCall, ok: boolean, text: string): Promise<void> {
     const path = `${call.dir}/answers/${call.id}.json`;
-    await remoteSh(this.#deps.sshConfig, call.run.executionHost,
-      `umask 077; cat > ${shellQuote(`${path}.tmp`)} && mv -- ${shellQuote(`${path}.tmp`)} ${shellQuote(path)}`, call.signal, JSON.stringify({ ok, texto: text }));
+    for (let wait = 500; ; wait = Math.min(wait * 2, 30_000)) {
+      try {
+        await remoteSh(this.#deps.sshConfig, call.run.executionHost,
+          `umask 077; cat > ${shellQuote(`${path}.tmp`)} && mv -- ${shellQuote(`${path}.tmp`)} ${shellQuote(path)}`, call.signal, JSON.stringify({ ok, texto: text }));
+        return;
+      } catch (error) {
+        if (call.signal.aborted) throw error;
+        this.#deps.onWarn?.(`${call.run.id}: la respuesta de ${call.id} no llegó, se reintenta: ${(error as Error).message}`);
+        await sleep(wait, undefined, { signal: call.signal });
+      }
+    }
   }
 }
 

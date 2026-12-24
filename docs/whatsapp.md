@@ -12,7 +12,7 @@ que saque algo de lo que se habló. **No envía nada, por ley**: [ADR-011](adr/0
 | Ver o bajar un fichero | tocarlo en la conversación. «Archivos» deja sólo los mensajes que traen uno |
 | Llevarte una conversación | la flecha de su cabecera: un texto con todo lo guardado |
 | Sacar información | **Pedir a Jarvis**: eliges chats (hasta 10), desde cuándo y qué buscas |
-| Que lo lea un agente | el botón de WhatsApp en la caja de una conversación: eliges chats (hasta 10) y vale **sólo para ese mensaje** |
+| Que lo lea un agente | **Herramientas › WhatsApp** en la caja de una conversación: eliges chats (hasta 10) y vale **sólo para ese mensaje** |
 | Quitarla | sus tres puntos → «Quitar de Jarvis». Se desvincula y se borra lo suyo del servidor |
 
 Recién vinculada, el teléfono tarda unos minutos en mandar el historial: déjalo con conexión. Cuánto manda lo

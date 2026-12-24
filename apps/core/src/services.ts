@@ -24,6 +24,7 @@ import { FleetService } from './fleet/service.js';
 import { RunRepository } from './runs/repository.js';
 import { RunEventBus } from './runs/events-bus.js';
 import { RemoteRunner } from './runs/remote-runner.js';
+import { delegateTool } from './runs/delegate.js';
 import { RunService } from './runs/service.js';
 import { RunSupervisor } from './runs/supervisor.js';
 import { RetentionSupervisor } from './runs/retention.js';
@@ -187,6 +188,7 @@ export function buildServices(options: BuildServicesOptions = {}): CoreServices 
       media.tool(), ...whatsappTools.tools(),
       ...roomTools({ room, titleOf: (run) => workspaceRepository.findById(run.workspaceId)?.title ?? null }),
       alertTool({ alerts, hostName }),
+      delegateTool({ db, runs: (): RunService => runs, hosts: config.hosts, hostName }),
     ],
     onWarn: (message) => console.warn(`[jarvis] ${message}`),
   });

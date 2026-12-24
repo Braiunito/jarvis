@@ -42,6 +42,19 @@ describe('outline', () => {
     expect(result!.payload).toEqual({ ok: true, turns: 2, costUsd: 0.1, durationMs: 900 });
   });
 
+  it('los pasos de otro agente siguen diciendo de quién son, también compactados', () => {
+    const [step, old, task, compactedTask] = outline([
+      ev(0, 'agent.tool', { tool: { id: 'x', name: 'Read', status: 'started', input: { file_path: '/a.ts' }, parent: 'a' } }),
+      ev(1, 'agent.tool', { compacted: true, tool: { id: 'x', name: 'Read', hint: '/a.ts', parent: 'a' } }),
+      ev(2, 'agent.raw', { payload: { subtype: 'task_started', task_id: 'r2', title: 'Repasar los tests', agent: 'codex', host: 'goro1', prompt: 'largo' } }),
+      ev(3, 'agent.raw', { compacted: true, summary: 'task_started', task: { subtype: 'task_started', task_id: 'r2', title: 'Repasar los tests' } }),
+    ]);
+    expect(step!.payload).toMatchObject({ tool: { parent: 'a' } });
+    expect(old!.payload).toMatchObject({ tool: { parent: 'a' } });
+    expect(task!.payload).toEqual({ payload: { subtype: 'task_started', task_id: 'r2', title: 'Repasar los tests', agent: 'codex', host: 'goro1' } });
+    expect(compactedTask!.payload).toEqual({ payload: { subtype: 'task_started', task_id: 'r2', title: 'Repasar los tests' } });
+  });
+
   it('una tarea en segundo plano sigue pudiendo emparejarse con quien la lanzó', () => {
     const [event] = outline([ev(0, 'agent.raw', { payload: { subtype: 'task_notification', task_id: 't', tool_use_id: 'a', status: 'completed', duration_ms: 10, summary: 'largo'.repeat(200) } })]);
     expect(event!.payload).toEqual({ payload: { subtype: 'task_notification', task_id: 't', tool_use_id: 'a', status: 'completed', duration_ms: 10 } });

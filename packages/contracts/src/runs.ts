@@ -53,6 +53,8 @@ export const ToolEvent = Type.Object({
   status: Type.Optional(Type.Union([
     Type.Literal('started'), Type.Literal('completed'), Type.Literal('error'),
   ])),
+  /** La herramienta que lanzó al agente que dio este paso. Sin él, lo dio el agente principal. */
+  parent: Type.Optional(Type.String()),
   /** Marcado cuando el payload se recortó; nunca se trunca en silencio. */
   truncated: Type.Optional(Type.Boolean()),
   originalBytes: Type.Optional(Type.Integer()),
@@ -165,6 +167,8 @@ export const Run = Type.Object({
    * eventos no cambian. Un contador que no se puede vaciar deja de mirarse.
    */
   acknowledgedAt: Type.Optional(Type.Union([Iso8601, Type.Null()])),
+  /** Lo encargó el agente de este otro trabajo: es de usar y tirar y no sale en las listas. */
+  delegatedBy: Type.Optional(Type.Union([Type.String(), Type.Null()])),
   /** Este trabajo estrena la conversación: arranca el agente sin reanudar nada. */
   startsSession: Type.Optional(Type.Boolean()),
   /**
@@ -180,6 +184,18 @@ export const Run = Type.Object({
 });
 export type Run = Static<typeof Run>;
 
+/**
+ * Herramientas de Jarvis que hay que usar sí o sí en un mensaje. El agente las tiene siempre; esto es
+ * para cuando no se da cuenta. Los vídeos y WhatsApp van aparte: piden algo más que decirlo.
+ */
+export const AskedTools = Type.Object({
+  /** Repartir trabajo con otros agentes: con uno concreto, o con el que elija. */
+  agents: Type.Optional(Type.Union([Type.Literal('any'), Type.Literal('claude'), Type.Literal('codex'), Type.Literal('opencode')])),
+  room: Type.Optional(Type.Boolean()),
+  alert: Type.Optional(Type.Boolean()),
+}, { additionalProperties: false });
+export type AskedTools = Static<typeof AskedTools>;
+
 export const CreateRunRequest = Type.Object({
   workspaceId: Type.String(),
   prompt: Type.String({ maxLength: 200_000 }),
@@ -191,6 +207,7 @@ export const CreateRunRequest = Type.Object({
   attachmentIds: Type.Optional(Type.Array(Type.String())),
   /** Pedirle al agente que vea o escuche los vídeos y audios de este mensaje (MEDIA-01). */
   media: Type.Optional(Type.Boolean()),
+  use: Type.Optional(AskedTools),
   /**
    * Dejar que el agente lea estos chats de WhatsApp mientras dura este mensaje, y ninguno más (ADR-0011).
    * Sólo lo puede dar quien entró con su cuenta.

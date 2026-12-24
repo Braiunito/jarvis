@@ -1,7 +1,7 @@
 /** Lo que hizo el agente, contado. Los payloads imitan la forma real de Claude y de Codex, con datos inventados. */
 import { describe, expect, it } from 'vitest';
 import type { RunEvent } from '@jarvis/contracts';
-import { clock, commandOf, countSteps, currentStep, failures, MAX_SEGMENTS, readActivity, segmentsOf, settle, stepLabel, tellTool } from '../src/ui/activity.js';
+import { agentState, clock, commandOf, countSteps, currentStep, failures, MAX_SEGMENTS, readActivity, segmentsOf, settle, stepLabel, tellTool } from '../src/ui/activity.js';
 
 const T0 = Date.parse('2026-12-01T10:00:00.000Z');
 let seq = 0;
@@ -83,6 +83,65 @@ describe('readActivity', () => {
 
   it('aguanta un tipo nuevo, un payload vacío y un final sin principio', () => {
     expect(readActivity([ev(1, 'agent.nuevo', null), ev(2, 'agent.raw', {}), ev(3, 'agent.tool', {}), end(4, 'zz')])).toMatchObject({ items: [], steps: [] });
+  });
+});
+
+describe('agentes', () => {
+  const from = (second: number, parent: string, id: string, name: string, input: unknown): RunEvent => ev(second, 'agent.tool', { tool: { id, name, input, status: 'started', parent } });
+  const raw = (second: number, payload: unknown): RunEvent => ev(second, 'agent.raw', { payload });
+  const launch = (second: number, id: string, description: string, more = {}): RunEvent => start(second, id, 'Agent', { description, prompt: `${description}, entero`, subagent_type: 'Explore', ...more });
+
+  it('cada uno es una fila con sus pasos, que no cuentan como del principal', () => {
+    const working = [launch(1, 'a', 'Leer los tests'), launch(1, 'b', 'Buscar el pool'), from(2, 'a', 'a1', 'Read', { file_path: '/srv/a.ts' }), ev(3, 'agent.tool', { tool: { id: 'a1', status: 'completed', output: 'x', parent: 'a' } }), from(3, 'a', 'a2', 'Bash', { command: 'npm test' })];
+    const during = readActivity(working);
+    expect(during.items.map((item) => (item.kind === 'agents' ? item.steps.length : item.kind))).toEqual([2]);
+    expect(during.steps).toHaveLength(2);
+    expect(countSteps(during.steps).map((entry) => entry.text)).toEqual(['2 agentes']);
+    expect(during.steps[0]!.agent).toMatchObject({ type: 'Explore', brief: 'Leer los tests, entero' });
+    expect(during.steps.map(agentState)).toEqual(['Ejecutando npm test', 'Empezando']);
+    expect(currentStep(during)).toEqual({ label: '2 agentes trabajando', since: T0 + 1000, cls: 'agent' });
+
+    const report = JSON.stringify([{ type: 'text', text: '  <x>Read</x>\n[Subagent hand-back] The text below… The report follows:\n  Pasan **todos**.\n  - 12 tests' }]);
+    const after = readActivity([...working, ev(4, 'agent.tool', { tool: { id: 'a2', status: 'completed', parent: 'a' } }), end(5, 'a', 'completed', report), end(6, 'b', 'error', 'sin acceso')]);
+    expect(after.steps.map(agentState)).toEqual(['Terminó en 2 pasos', 'Falló']);
+    expect(after.steps[0]!.agent!.report).toBe('Pasan **todos**.\n- 12 tests');
+    expect(failures(after.steps)).toBe(1);
+  });
+
+  it('en segundo plano acaba cuando avisa, vuelve si le escriben, y ese rato es suyo en la cinta', () => {
+    const events = [launch(1, 'a', 'revisor', { run_in_background: true }), from(2, 'a', 'a1', 'shell', 'ls'), raw(4, { subtype: 'subagent_text', tool_use_id: 'a', text: 'Todo bien.' }), raw(9, { subtype: 'task_notification', tool_use_id: 'a', status: 'completed', summary: '' })];
+    const done = readActivity(events);
+    expect(done.steps[0]).toMatchObject({ status: 'ok', to: T0 + 9000, agent: { report: 'Todo bien.' } });
+    expect(segmentsOf(done, 0, false).at(-1)).toMatchObject({ cls: 'agent', label: 'Agentes trabajando' });
+    expect(readActivity([...events, from(12, 'a', 'a2', 'shell', 'pwd')]).steps[0]).toMatchObject({ status: 'running', to: null });
+  });
+
+  it('un agente que lanza a otro: cada paso cuelga del suyo', () => {
+    const { steps } = readActivity([launch(1, 'a', 'jefe'), ev(2, 'agent.tool', { tool: { id: 'b', name: 'Agent', input: { description: 'ayudante' }, status: 'started', parent: 'a' } }), from(3, 'b', 'b1', 'Read', { file_path: '/x' })]);
+    expect(steps[0]!.agent!.steps[0]!.agent!.steps.map(stepLabel)).toEqual(['Leyendo /x']);
+  });
+
+  it('OpenCode no cuenta cómo acaban: se dice, sin inventar un tiempo', () => {
+    const activity = settle(readActivity([ev(1, 'agent.tool', { tool: { id: 'o', name: 'Agent', status: 'completed', input: { agent: 'explore', description: 'Buscar', run_in_background: true }, output: 'The subagent is working in the background' } }), ev(9, 'agent.text', { text: 'fin' })]), false);
+    expect(activity.steps[0]).toMatchObject({ status: 'ok', to: null, agent: { type: 'explore', lost: true, report: null } });
+    expect(agentState(activity.steps[0]!)).toBe('No contó cómo acabó');
+  });
+
+  it('un encargo de Jarvis se une con su trabajo aunque llegue antes que su herramienta, y con dos iguales', () => {
+    const ask = (second: number, id: string) => start(second, id, 'mcp__jarvis__encargar', { agente: 'codex', titulo: 'Repasar los tests', encargo: 'Pásalos todos' });
+    const begun = (second: number, run: string) => raw(second, { subtype: 'task_started', task_id: run, title: 'Repasar los tests', agent: 'codex', host: 'goro1', model: null });
+    const { steps } = readActivity([begun(1, 'r1'), ask(1, 'a'), ask(1, 'b'), begun(2, 'r2'), from(3, 'r2', 'r2:c', 'shell', 'npm test'), raw(5, { subtype: 'task_notification', task_id: 'r1', status: 'completed', summary: 'Pasan.' })]);
+    expect(steps.map((step) => [step.agent!.run, step.agent!.provider, step.agent!.host, step.agent!.steps.length, step.status])).toEqual([['r1', 'codex', 'goro1', 0, 'ok'], ['r2', 'codex', 'goro1', 1, 'running']]);
+    expect(stepLabel(steps[0]!)).toBe('Encargó a Codex Repasar los tests');
+    expect(steps[0]!.agent!.report).toBe('Pasan.');
+    // Pasada una semana queda lo justo para seguir uniéndolos.
+    const old = readActivity([ev(1, 'agent.tool', { compacted: true, tool: { id: 'a', name: 'mcp__jarvis__encargar', status: 'started', hint: 'Repasar los tests' } }), ev(1, 'agent.raw', { compacted: true, task: { subtype: 'task_started', task_id: 'r1', title: 'Repasar los tests', agent: 'codex' } }), from(2, 'r1', 'x', 'Read', null)]);
+    expect(old.steps[0]!.agent).toMatchObject({ run: 'r1', provider: 'codex' });
+    expect(old.steps[0]!.agent!.steps).toHaveLength(1);
+  });
+
+  it('un paso de un agente que no se sabe quién lanzó no se cuenta como del principal', () => {
+    expect(readActivity([from(1, 'nadie', 'x', 'Read', { file_path: '/x' })]).steps).toEqual([]);
   });
 });
 

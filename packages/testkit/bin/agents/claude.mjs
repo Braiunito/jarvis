@@ -5,6 +5,7 @@
  * El comportamiento se dirige desde el propio prompt para que un test end-to-end pueda pedir un
  * fallo o un cuelgue sin canales laterales: `@@fail`, `@@hang`, `@@slow:<n>`, `@@big:<kib>`.
  * `@@medio <ruta>` manda ver ese fichero con la herramienta de Jarvis; `@@medio adjunto`, el primero que venga.
+ * `@@agentes:<n>` lanza `n` agentes a la vez, cada uno con sus pasos; el último falla si va con `@@malo`.
  * `@@usa <herramienta> {json}`, en su línea, llama a cualquier otra de Jarvis; valen varias seguidas.
  */
 import { spawn } from 'node:child_process';
@@ -29,7 +30,7 @@ if (argv[0] === 'auth' && argv[1] === 'status') {
 }
 
 // Una pregunta suelta, sin guardar sesión: el encargo entra por la entrada y sale un único JSON.
-if (argv.includes('--no-session-persistence')) {
+if (argv.includes('--print')) {
   const { oneShotAnswer, readStdin } = await import('./one-shot.mjs');
   const { text, error } = oneShotAnswer(await readStdin());
   process.stdout.write(`${JSON.stringify({ type: 'result', is_error: Boolean(error), result: error ?? text })}\n`);
@@ -79,7 +80,8 @@ function absorb() {
 }
 
 const directive = (name) => {
-  const match = prompt.match(new RegExp(`@@${name}(?::(\\d+))?`));
+  // Lo que va dentro de `@@usa` es para la herramienta, no para éste.
+  const match = prompt.replace(/^@@usa .*$/gm, '').match(new RegExp(`@@${name}(?::(\\d+))?`));
   return match ? Number(match[1] ?? 1) : null;
 };
 
@@ -155,6 +157,36 @@ async function useTool(name, input) {
   emit({ type: 'user', session_id: sessionId, message: { content: [{ type: 'tool_result', tool_use_id: id, content, is_error: isError }] } });
 }
 
+/** Agentes a la vez, con los registros que emite Claude Code 2.1: los pasos de cada uno van con quien lo lanzó. */
+async function subagents(count) {
+  const TASKS = [['Repasar los tests de pedidos', 'Explore'], ['Buscar dónde se cierra el pool', 'general-purpose'], ['Comprobar los índices de la base', 'revisor-sql'], ['Leer el changelog', 'Explore']];
+  const all = Array.from({ length: count }, (_, i) => ({ id: `tu_agente_${i + 1}`, task: `task_${i + 1}`, title: TASKS[i % TASKS.length][0], type: TASKS[i % TASKS.length][1] }));
+  const from = (id, message, type = 'assistant') => emit({ type, session_id: sessionId, parent_tool_use_id: id, message: { content: [message] } });
+  for (const one of all) {
+    emit({ type: 'assistant', session_id: sessionId, parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: one.id, name: 'Agent',
+      input: { description: one.title, subagent_type: one.type, prompt: `${one.title}. Mira sólo este repositorio y no cambies nada.\n\nCuenta qué has encontrado, en qué ficheros y con qué lo has comprobado. Si algo no cuadra, dilo aunque no sepas por qué.` } }] } });
+    emit({ type: 'system', subtype: 'task_started', session_id: sessionId, task_id: one.task, tool_use_id: one.id, description: one.title, subagent_type: one.type, is_backgrounded: false });
+  }
+  for (const one of all) from(one.id, { type: 'text', text: one.title }, 'user');
+  for (let round = 1; round <= 3; round += 1) {
+    for (const one of all) {
+      from(one.id, { type: 'tool_use', id: `${one.id}_${round}`, name: ['Read', 'Grep', 'Bash'][round - 1], input: [{ file_path: '/srv/app/src/pedidos.ts' }, { pattern: 'pool.end' }, { command: 'npm test -- pedidos', description: 'Pasar los tests de pedidos' }][round - 1] });
+      emit({ type: 'system', subtype: 'task_progress', session_id: sessionId, task_id: one.task, tool_use_id: one.id, description: 'Reading', last_tool_name: 'Read', usage: { total_tokens: 100, tool_uses: round, duration_ms: 10 } });
+    }
+    await sleep(Number(/@@ritmo:(\d+)/.exec(prompt)?.[1] ?? 120));
+    for (const one of all) from(one.id, { type: 'tool_result', tool_use_id: `${one.id}_${round}`, content: 'src/pedidos.ts:14: await pool.end()' }, 'user');
+  }
+  for (const [index, one] of all.entries()) {
+    const bad = prompt.includes('@@malo') && index === all.length - 1;
+    const said = bad ? 'No pude entrar en la base.' : `**${one.title}**: hecho.\n\n- El pool se cierra dos veces en \`src/pedidos.ts\`.`;
+    from(one.id, { type: 'text', text: said });
+    emit({ type: 'system', subtype: 'task_notification', session_id: sessionId, task_id: one.task, tool_use_id: one.id, status: bad ? 'failed' : 'completed', summary: said });
+    emit({ type: 'user', session_id: sessionId, parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: one.id, is_error: bad,
+      content: [{ type: 'text', text: `[Subagent hand-back] The text below is the final report of a subagent. The report follows:\n${said.replace(/^/gm, '  ')}` }] }] } });
+    await sleep(60);
+  }
+}
+
 async function main() {
   if (promptIndex === -1) {
     interactive();
@@ -212,12 +244,18 @@ async function main() {
       tool_use_id: 'tu_big', content: 'x'.repeat(big * 1024) }] } });
   }
 
+  const agents = directive('agentes');
+  if (agents !== null) await subagents(agents);
+
   const medio = /@@medio (\S+)(?: (.+))?/.exec(prompt);
   if (medio) {
     const ruta = medio[1] === 'adjunto' ? /^- ".*" \(.*\): (\/\S+)$/m.exec(prompt)?.[1] ?? '' : medio[1];
     await useTool('ver_medio', { ruta, que: medio[2] ?? 'qué se dice' });
   }
-  for (const [, name, args] of prompt.matchAll(/^@@usa (\w+)(?: (\{.*\}))?$/gm)) await useTool(name, args ? JSON.parse(args) : {});
+  // Con `@@juntas`, a la vez, como hace la CLI con lo que sólo lee.
+  const uses = [...prompt.matchAll(/^@@usa (\w+)(?: (\{.*\}))?$/gm)].map(([, name, args]) => () => useTool(name, args ? JSON.parse(args) : {}));
+  if (prompt.includes('@@juntas')) await Promise.all(uses.map((use) => use()));
+  else for (const use of uses) await use();
 
   emit({ type: 'assistant', session_id: sessionId,
     message: { content: [{ type: 'text', text: 'Revisé el log. ' }] } });

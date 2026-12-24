@@ -208,7 +208,8 @@ export class RunSupervisor {
            * cuanto la anterior termina. Encolar es mejor que rechazar: quien manda dos cosas
            * seguidas quiere las dos, en orden, no una y un error.
            */
-          const enTurno = this.#deps.repository.activeInWorkspace(run.workspaceId, run.id);
+          // Un agente encargado no espera turno: no toca la sesión, y quien lo tiene lo está esperando a él.
+          const enTurno = run.delegatedBy ? null : this.#deps.repository.activeInWorkspace(run.workspaceId, run.id);
           if (enTurno) return;
           await this.#deps.runs.prepare(run.id);
           return;

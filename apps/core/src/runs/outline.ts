@@ -11,10 +11,13 @@
  */
 import { mediaIdIn, type RunEvent } from '@jarvis/contracts';
 
-const INPUT_KEYS = ['description', 'command', 'file_path', 'notebook_path', 'path', 'pattern', 'query', 'url', 'subject', 'skill', 'name', 'ruta', 'que'] as const;
+const INPUT_KEYS = ['description', 'command', 'file_path', 'filePath', 'notebook_path', 'path', 'pattern', 'query', 'url', 'subject', 'skill', 'name', 'ruta', 'que',
+  'subagent_type', 'agent', 'model', 'agente', 'titulo'] as const;
 const RAW_KEYS = [
   'subtype', 'task_id', 'tool_use_id', 'is_backgrounded', 'status', 'duration_ms', 'last_tool_name',
   'attempt', 'max_retries', 'error_status', 'tool_name', 'compact_result',
+  // De un agente encargado por Jarvis: para unirlo con la herramienta que lo pidió.
+  'title', 'agent', 'host', 'model',
 ] as const;
 const MAX = 160;
 
@@ -43,7 +46,7 @@ function toolInput(input: unknown): unknown {
 
 function outlinePayload(type: string, value: unknown): unknown {
   const payload = record(value);
-  if (payload['compacted'] === true) return payload['tool'] ? { tool: payload['tool'] } : {};
+  if (payload['compacted'] === true) return payload['tool'] ? { tool: payload['tool'] } : payload['task'] ? { payload: payload['task'] } : {};
   switch (type) {
     case 'agent.tool': {
       const tool = record(payload['tool']);
@@ -51,7 +54,7 @@ function outlinePayload(type: string, value: unknown): unknown {
       const media = typeof tool['output'] === 'string' ? mediaIdIn(tool['output']) : null;
       return {
         tool: {
-          ...pick(tool, ['id', 'name', 'status', 'hint']),
+          ...pick(tool, ['id', 'name', 'status', 'hint', 'parent']),
           ...(media ? { media } : {}),
           ...(tool['input'] === undefined ? {} : { input: toolInput(tool['input']) }),
         },

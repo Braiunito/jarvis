@@ -84,7 +84,7 @@ it('muestra completa la respuesta histórica y permite contraerla', async () => 
 });
 
 it('avisa si el navegador bloquea la pestaña sin crear la conversación', async () => {
-  const fetchMock = vi.fn();
+  const fetchMock = vi.fn(async (_input: RequestInfo | URL) => new Response('{}', { status: 200 }));
   vi.stubGlobal('fetch', fetchMock);
   vi.stubGlobal('open', vi.fn(() => null));
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
@@ -96,6 +96,7 @@ it('avisa si el navegador bloquea la pestaña sin crear la conversación', async
     const button = host.querySelector<HTMLButtonElement>('button[aria-label="Bifurcar desde aquí"]')!;
     await act(async () => { button.click(); });
     expect(host.textContent).toContain('El navegador bloqueó la pestaña nueva');
-    expect(fetchMock).not.toHaveBeenCalled();
+    // La caja de escribir pregunta por su cuenta si hay WhatsApp; de la bifurcación, nada.
+    expect(fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url !== '/api/whatsapp')).toEqual([]);
   } finally { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
 });

@@ -292,7 +292,7 @@ button.notice:hover { background: color-mix(in oklab, var(--tone) 18%, var(--she
 .option:hover { background: var(--tint); }
 .option:active { background: var(--tint-strong); }
 .option:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
-.option input[type="radio"] { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.option input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
 .option > svg { color: var(--soft); }
 .option-text { flex: 1; min-width: 0; }
 .option-text strong { display: block; font-weight: 600; line-height: 1.25; }
@@ -300,6 +300,11 @@ button.notice:hover { background: color-mix(in oklab, var(--tone) 18%, var(--she
 .option:has(input:checked) { background: var(--tint); }
 .option .tick { visibility: hidden; color: var(--ink); }
 .option:has(input:checked) .tick { visibility: visible; }
+/* Marcar varias: la casilla se ve también vacía, que es lo que dice que caben más de una. */
+.option-box { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; box-shadow: inset 0 0 0 1.5px var(--faint); color: transparent; }
+.option:has(input:checked) .option-box, .option.on .option-box { background: var(--key); box-shadow: none; color: var(--on-key); }
+.option.on { background: var(--tint); }
+.option-more { padding: 2px 10px 10px 40px; }
 .option.warn > svg:first-of-type { color: var(--warn); }
 .option.danger > svg:first-of-type, .option.danger strong { color: var(--danger); }
 .option.ok > svg:first-of-type { color: var(--ok); }

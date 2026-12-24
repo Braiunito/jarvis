@@ -22,7 +22,7 @@ interface OpencodePart {
   id?: string;
   text?: string;
   tool?: string;
-  state?: { input?: unknown; output?: string; status?: 'started' | 'completed' | 'error' };
+  state?: { input?: unknown; output?: string; status?: string; error?: unknown };
   reason?: string;
   tokens?: unknown;
   cost?: number;
@@ -35,6 +35,19 @@ interface OpencodeRecord {
   message?: string;
 }
 
+/**
+ * Lanzar un agente se llama `subagent` (`task` en las versiones viejas). En segundo plano, lo que
+ * contesta es que ya está en ello: qué hizo y cuándo acabó no lo cuenta nunca.
+ */
+function toolCall(part: OpencodePart): { name?: string; input: unknown } {
+  const input = part.state?.input;
+  if (part.tool !== 'subagent' && part.tool !== 'task') return { ...(part.tool ? { name: part.tool } : {}), input };
+  const background = /working in the background/i.test(part.state?.output ?? '');
+  return { name: 'Agent', input: { ...(input as object | undefined), ...(background ? { run_in_background: true } : {}) } };
+}
+
+const STATUS: Record<string, 'started' | 'completed' | 'error'> = { completed: 'completed', error: 'error' };
+
 export const opencodeAdapter: AgentAdapter = {
   id: 'opencode',
   binary: 'opencode',
@@ -43,10 +56,11 @@ export const opencodeAdapter: AgentAdapter = {
     return AGENT[profile] ?? AGENT.safe;
   },
 
-  buildRun({ sessionId, prompt, permissionProfile, sourceRoot, model, resume = true }: BuildRunOptions): Invocation {
+  buildRun({ sessionId, prompt, permissionProfile, sourceRoot, model, resume = true, ephemeral = false }: BuildRunOptions): Invocation {
     const argv = ['opencode', 'run', '--format', 'json', '--agent', AGENT[permissionProfile] ?? AGENT.safe];
     if (resume && sessionId) argv.push('--session', sessionId);
     if (model) argv.push('-m', model);
+    if (ephemeral) argv.push('--archived');
     argv.push(prompt);
 
     const env: Record<string, string> = {};
@@ -76,20 +90,22 @@ export const opencodeAdapter: AgentAdapter = {
       case 'reasoning':
         return part.text ? { type: 'reasoning', text: part.text, ...(sessionId ? { sessionId } : {}) } : rawEvent(record);
 
-      case 'tool':
+      // `tool` hasta la 1.x; desde la 2, `tool_use`.
+      case 'tool': case 'tool_use':
         return {
           type: 'tool',
           ...(sessionId ? { sessionId } : {}),
           tool: {
             ...(part.id ? { id: part.id } : {}),
-            ...(part.tool ? { name: part.tool } : {}),
-            input: part.state?.input,
-            output: part.state?.output,
-            status: part.state?.status ?? 'started',
+            ...toolCall(part),
+            output: part.state?.output ?? (typeof part.state?.error === 'string' ? part.state.error : undefined),
+            status: STATUS[part.state?.status ?? ''] ?? 'started',
           },
         };
 
       case 'step_finish':
+        // Paró a usar herramientas y sigue: el turno no ha acabado, y menos mal.
+        if (part.reason === 'tool-calls') return { type: 'raw', payload: record, note: 'step finished' };
         return {
           type: 'result',
           ok: part.reason === 'stop',

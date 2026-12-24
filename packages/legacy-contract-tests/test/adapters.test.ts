@@ -119,7 +119,60 @@ describe('codex: herramientas con principio y final', () => {
     expect(tool({ type: 'item.completed', item: { id: 'a', type: 'collabAgentToolCall', prompt: 'revisa el diff', status: 'completed' } })).toMatchObject({ name: 'Agent', input: { description: 'revisa el diff' } });
   });
 
+  it('esperar a sus agentes o cerrarlos no es lanzar otro', () => {
+    expect(tool({ type: 'item.completed', item: { id: 's', type: 'collab_tool_call', tool: 'spawn_agent', prompt: null, status: 'completed' } })).toMatchObject({ name: 'Agent', input: { run_in_background: true } });
+    for (const name of ['wait', 'close_agent']) {
+      expect(adapter.normalize({ type: 'item.started', item: { id: 'w', type: 'collab_tool_call', tool: name } })).toBeNull();
+      expect(adapter.normalize({ type: 'item.completed', item: { id: 'w', type: 'collabAgentToolCall', tool: name, status: 'completed' } })).toEqual([]);
+    }
+  });
+
   it('un mensaje que empieza no se cuenta hasta que está entero', () => {
     expect(adapter.normalize({ type: 'item.started', item: { id: 't', type: 'agent_message', text: '' } })).toBeNull();
+  });
+});
+
+/** Los registros de un agente lanzado por otro llevan quién lo lanzó, y nunca pasan por la respuesta del trabajo. */
+describe('agentes que lanzan agentes', () => {
+  const events = (provider: Provider, record: unknown): AgentEvent[] => flatten(getAdapter(provider).normalize(record));
+
+  it('Claude: los pasos llevan a quien los encargó; lo que dice no es texto del trabajo y lo que piensa no sale', () => {
+    const from = (type: string, block: unknown) => ({ type, parent_tool_use_id: 'padre', message: { content: [block] } });
+    expect(events('claude', from('assistant', { type: 'tool_use', id: 'x', name: 'Read', input: { file_path: '/a' } }))).toEqual([{ type: 'tool', tool: { id: 'x', name: 'Read', input: { file_path: '/a' }, status: 'started', parent: 'padre' } }]);
+    expect(events('claude', from('user', { type: 'tool_result', tool_use_id: 'x', content: 'ok' }))).toEqual([{ type: 'tool', tool: { id: 'x', status: 'completed', output: 'ok', parent: 'padre' } }]);
+    expect(events('claude', from('assistant', { type: 'text', text: 'Hecho.' }))).toEqual([{ type: 'raw', payload: { subtype: 'subagent_text', tool_use_id: 'padre', text: 'Hecho.' } }]);
+    expect(events('claude', from('assistant', { type: 'thinking', thinking: 'a ver' }))).toEqual([]);
+    expect(events('claude', from('user', { type: 'text', text: 'el encargo' }))).toEqual([]);
+  });
+
+  it('Claude: una respuesta que es sólo texto se lee como texto', () => {
+    const result = (content: unknown) => events('claude', { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'x', content }] } })[0];
+    expect(result([{ type: 'text', text: 'uno' }, { type: 'text', text: 'dos' }])).toMatchObject({ tool: { output: 'uno\ndos' } });
+    expect(result([{ type: 'text', text: 'uno' }, { type: 'image', source: {} }])).toMatchObject({ tool: { output: expect.stringContaining('"image"') as string } });
+  });
+
+  it('Codex: lanzar, trabajar y acabar', () => {
+    const activity = { type: 'subAgentActivity', id: 'call_1', agentThreadId: 't2', agentPath: '/root/revisor' };
+    expect(events('codex', { type: 'item.started', item: { ...activity, kind: 'started', model: 'gpt-6.3-astra' } })).toEqual([
+      { type: 'tool', tool: { id: 'call_1', name: 'Agent', input: { description: 'revisor', model: 'gpt-6.3-astra', run_in_background: true }, status: 'started' } }]);
+    expect(events('codex', { type: 'item.completed', agent: 'call_1', item: { id: 'c', type: 'command_execution', command: 'ls', exit_code: 0 } })).toMatchObject([{ type: 'tool', tool: { id: 'c', parent: 'call_1' } }]);
+    expect(events('codex', { type: 'item.completed', agent: 'call_1', item: { type: 'agent_message', text: 'Está bien.' } })).toEqual([{ type: 'raw', payload: { subtype: 'subagent_text', tool_use_id: 'call_1', text: 'Está bien.' } }]);
+    expect(events('codex', { type: 'item.completed', item: { ...activity, kind: 'completed' } })).toEqual([{ type: 'raw', payload: { subtype: 'task_notification', tool_use_id: 'call_1', status: 'completed', summary: '' } }]);
+  });
+
+  it('OpenCode: las herramientas de la 2, y un agente en segundo plano', () => {
+    const use = (tool: string, input: unknown, output: string) => events('opencode', { type: 'tool_use', part: { id: 'p', type: 'tool', tool, state: { status: 'completed', input, output } } })[0];
+    expect(use('read', { path: 'a.ts' }, '1: x')).toEqual({ type: 'tool', tool: { id: 'p', name: 'read', input: { path: 'a.ts' }, output: '1: x', status: 'completed' } });
+    expect(use('subagent', { agent: 'explore', description: 'Buscar' }, 'The subagent is working in the background (sessionID: s)')).toMatchObject({ tool: { name: 'Agent', input: { description: 'Buscar', run_in_background: true } } });
+    // Parar a usar una herramienta no es acabar, y menos acabar mal.
+    expect(events('opencode', { type: 'step_finish', part: { reason: 'tool-calls' } })[0]?.type).toBe('raw');
+    expect(events('opencode', { type: 'step_finish', part: { reason: 'stop' } })[0]).toMatchObject({ type: 'result', ok: true });
+  });
+
+  it('de usar y tirar: ninguna CLI deja la sesión en sus listas', () => {
+    const argv = (provider: Provider) => getAdapter(provider).buildRun({ prompt: 'x', permissionProfile: 'safe', resume: false, ephemeral: true }).argv;
+    expect(argv('claude')).toContain('--no-session-persistence');
+    expect(argv('codex')).toContain('--ephemeral');
+    expect(argv('opencode')).toContain('--archived');
   });
 });

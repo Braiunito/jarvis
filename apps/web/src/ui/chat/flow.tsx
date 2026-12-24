@@ -3,7 +3,7 @@
  *
  * Va en el orden en que pasó. Lo dicho se lee como texto; los pasos se cuentan juntos en una línea
  * —«4 lecturas, 1 edición»— que se abre para ver cada uno. Lo último de un trabajo en marcha está
- * siempre abierto: es lo que se ha venido a mirar.
+ * siempre abierto: es lo que se ha venido a mirar. Los agentes que encargó van aparte, uno por fila.
  */
 import type { JSX } from 'react';
 import { useState } from 'react';
@@ -11,7 +11,7 @@ import { clock, countSteps, failures, stepLabel, type Activity, type FlowItem, t
 import { CopyButton } from '../bits.jsx';
 import { ACTION_ICON, Glyph } from '../icons.jsx';
 import { Markdown } from '../markdown.jsx';
-import { StepList } from '../steps.jsx';
+import { AgentGroup, StepList } from '../steps.jsx';
 
 /** Hasta aquí los pasos se ven sin abrir nada: resumir dos líneas en una no ahorra nada. */
 const INLINE_STEPS = 2;
@@ -63,6 +63,7 @@ function FlowPiece({ item, live, onFork, forking }: { item: FlowItem; live: bool
       </div>
     );
     case 'steps': return <StepGroup steps={item.steps} live={live} />;
+    case 'agents': return <AgentGroup steps={item.steps} live={live} />;
   }
 }
 

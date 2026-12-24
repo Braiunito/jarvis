@@ -79,24 +79,24 @@ export class MetricsService {
     const count = (sql: string, ...params: unknown[]): number =>
       (this.#db.prepare(sql).get(...params) as { n: number }).n;
 
-    const total = count('SELECT COUNT(*) AS n FROM runs WHERE created_at >= ?', from);
+    const total = count('SELECT COUNT(*) AS n FROM runs WHERE delegated_by IS NULL AND created_at >= ?', from);
     const previousTotal = count(
-      'SELECT COUNT(*) AS n FROM runs WHERE created_at >= ? AND created_at < ?', previousFrom, from,
+      'SELECT COUNT(*) AS n FROM runs WHERE delegated_by IS NULL AND created_at >= ? AND created_at < ?', previousFrom, from,
     );
 
     const byProviderRows = this.#db.prepare(
-      'SELECT provider, COUNT(*) AS n FROM runs WHERE created_at >= ? GROUP BY provider ORDER BY n DESC',
+      'SELECT provider, COUNT(*) AS n FROM runs WHERE delegated_by IS NULL AND created_at >= ? GROUP BY provider ORDER BY n DESC',
     ).all(from) as Array<{ provider: Provider; n: number }>;
 
     const byStatusRows = this.#db.prepare(
-      'SELECT status, COUNT(*) AS n FROM runs WHERE created_at >= ? GROUP BY status',
+      'SELECT status, COUNT(*) AS n FROM runs WHERE delegated_by IS NULL AND created_at >= ? GROUP BY status',
     ).all(from) as Array<{ status: RunStatus; n: number }>;
 
     // Duración de lo que ya terminó: un run en marcha todavía no tiene una duración que contar.
     const durations = (this.#db.prepare(`
       SELECT (julianday(finished_at) - julianday(COALESCE(started_at, created_at))) * 86400000 AS ms
       FROM runs
-      WHERE created_at >= ? AND finished_at IS NOT NULL
+      WHERE delegated_by IS NULL AND created_at >= ? AND finished_at IS NOT NULL
       ORDER BY ms
     `).all(from) as Array<{ ms: number }>).map((row) => Math.max(0, Math.round(row.ms)));
 
@@ -115,12 +115,12 @@ export class MetricsService {
           ? (total === 0 ? 0 : null)
           : Math.round(((total - previousTotal) / previousTotal) * 100),
         active: count(
-          `SELECT COUNT(*) AS n FROM runs WHERE status IN (${ACTIVE_STATUSES.map(() => '?').join(',')})`,
+          `SELECT COUNT(*) AS n FROM runs WHERE delegated_by IS NULL AND status IN (${ACTIVE_STATUSES.map(() => '?').join(',')})`,
           ...ACTIVE_STATUSES,
         ),
         // Lo que todavía pide algo: un trabajo dado por visto deja de contar, aunque siga fallido.
         needsAttention: count(
-          `SELECT COUNT(*) AS n FROM runs WHERE status IN (${ATTENTION_STATUSES.map(() => '?').join(',')})`
+          `SELECT COUNT(*) AS n FROM runs WHERE delegated_by IS NULL AND status IN (${ATTENTION_STATUSES.map(() => '?').join(',')})`
           + ' AND created_at >= ? AND acknowledged_at IS NULL',
           ...ATTENTION_STATUSES, previousFrom,
         ),
@@ -192,7 +192,7 @@ export class MetricsService {
   #buckets({ now, hours, buckets }: { now: number; hours: number; buckets: number }): ActivityBucket[] {
     const spanMs = (hours * 3600_000) / buckets;
     const rows = this.#db.prepare(`
-      SELECT created_at, status FROM runs WHERE created_at >= ?
+      SELECT created_at, status FROM runs WHERE delegated_by IS NULL AND created_at >= ?
     `).all(new Date(now - hours * 3600_000).toISOString()) as Array<{ created_at: string; status: string }>;
 
     const series: ActivityBucket[] = [];

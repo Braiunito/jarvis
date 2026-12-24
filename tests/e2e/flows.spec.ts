@@ -376,16 +376,19 @@ test('adjuntar, dejar fuera, volver a incluir y mandarlo con el trabajo', async 
 
 test('un vídeo adjunto se manda a ver, y su informe se abre con sus fotogramas', async ({ page }) => {
   await openSession(page, 'timeout del pool');
-  const watch = page.getByRole('button', { name: 'Ver y escuchar vídeos y audios' });
-  const note = page.getByText('GPT-6.3 Astra verá y escuchará');
+  const watch = page.getByRole('button', { name: 'Herramientas', exact: true });
+  const option = sheet(page).getByRole('checkbox', { name: 'Vídeos y audios' });
+  const note = page.getByText('Tendrá que usar vídeos y audios');
   await expect(watch).toHaveAttribute('aria-pressed', 'false');
   await page.getByLabel('Adjuntar ficheros').setInputFiles({ name: 'demo.mp4', mimeType: 'video/mp4', buffer: Buffer.from('un vídeo') });
   // Se enciende solo; se puede apagar, y volver a encender.
   await expect(watch).toHaveAttribute('aria-pressed', 'true', { timeout: 20_000 });
   await expect(note).toBeVisible();
-  await watch.click();
+  await page.locator('.dock-note').getByRole('button', { name: 'Quitar' }).click();
   await expect(note).toHaveCount(0);
   await watch.click();
+  await option.check();
+  await closeSheet(page);
   // Con un botón más, la fila de la caja sigue cabiendo.
   const row = page.locator('.composer-row');
   expect(await row.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
@@ -494,4 +497,51 @@ test('ordenar un mensaje antes de mandarlo, y deshacerlo', async ({ page }) => {
   await page.getByRole('button', { name: 'Deshacer' }).click();
   await expect(box).toHaveValue(mess);
   await box.fill('');
+});
+
+test('los agentes que lanza un agente se ven uno a uno, con lo suyo dentro', async ({ page }) => {
+  await openSession(page, 'timeout del pool');
+  await page.getByLabel(PROMPT).fill('repártelo @@agentes:3 @@malo @@ritmo:900');
+  await page.getByRole('button', { name: 'Enviar', exact: true }).click();
+  const team = page.locator('.turn').last().locator('.agents');
+  await expect(team.locator('.agents-head')).toContainText('3 agentes trabajando', { timeout: 30_000 });
+  const first = team.locator('.agent-row').first();
+  await expect(first).toContainText('Repasar los tests de pedidos');
+  await first.locator('.step-line').first().click();
+  await expect(first).toContainText('Leyendo');
+
+  await expect(page.locator('.turn').last()).toContainText('respuesta a:', { timeout: 30_000 });
+  // Al acabar, lo hecho se recoge en la cinta: se abre y siguen ahí, con su informe.
+  const ribbon = page.locator('.turn').last().locator('.ribbon-row');
+  if (await ribbon.getAttribute('aria-expanded') === 'false') await ribbon.click();
+  await expect(team.locator('.agent-row')).toHaveCount(3);
+  await expect(team.locator('.agent-row').last()).toContainText('Falló');
+  const again = team.locator('.agent-row').first();
+  if (!(await again.locator('.agent-report').count())) await again.locator('.step-line').first().click();
+  await expect(again.locator('.agent-report')).toContainText('El pool se cierra dos veces');
+  await expect(again.locator('.agent-report')).not.toContainText('hand-back');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+});
+
+test('encargar a otro agente desde un trabajo: se marca, se ve y se abre lo que hizo', async ({ page }) => {
+  await openSession(page, 'timeout del pool');
+  await page.getByRole('button', { name: 'Herramientas', exact: true }).click();
+  await sheet(page).getByRole('checkbox', { name: 'Otros agentes' }).check();
+  await sheet(page).getByText('Codex', { exact: true }).click();
+  await sheet(page).getByRole('button', { name: 'Listo' }).click();
+  await expect(page.getByText('Tendrá que usar otro agente (Codex)')).toBeVisible();
+  const sent = page.waitForRequest((request) => request.url().endsWith('/api/runs') && request.method() === 'POST');
+  await page.getByLabel(PROMPT).fill('@@usa encargar {"agente":"codex","titulo":"Repasar los índices","encargo":"@@slow:3 Mira los índices"}');
+  await page.getByRole('button', { name: 'Enviar', exact: true }).click();
+  expect((await sent).postDataJSON()).toMatchObject({ use: { agents: 'codex' } });
+  const turn = page.locator('.turn').last();
+  await expect(turn).toContainText('respuesta a:', { timeout: 40_000 });
+  const ribbon = turn.locator('.ribbon-row');
+  if (await ribbon.getAttribute('aria-expanded') === 'false') await ribbon.click();
+  const row = turn.locator('.agent-row');
+  await expect(row).toContainText('Repasar los índices');
+  await expect(row).toContainText('Codex');
+  await row.locator('.step-line').first().click();
+  await expect(row.locator('.agent-report')).toContainText('Mira los índices');
+  await expect(row.locator('.agent-report')).not.toContainText('Informe de');
 });

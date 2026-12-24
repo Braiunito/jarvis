@@ -353,7 +353,7 @@ function told(row: MediaRow, report: string, data: Data, until: string): string 
   ].join('\n\n');
 }
 
-/** Lo que se le dice al agente cuando la persona pulsó la claqueta. */
+/** Lo que se le dice al agente cuando la persona marcó «Vídeos y audios» en Herramientas. */
 export const mediaPrompt = (available: boolean): string => (available
   ? '<jarvis_medios>Para este mensaje, la persona ha pedido que veas o escuches sus vídeos y audios: antes de contestar, pásalos por la herramienta ver_medio del servidor MCP jarvis, diciéndole qué hace falta sacar de cada uno.</jarvis_medios>'
   : '<jarvis_medios>La persona ha pedido que veas o escuches sus vídeos y audios con la herramienta de Jarvis, pero ahora mismo no está disponible en esta máquina. Dilo al empezar tu respuesta y haz lo que puedas sin ella.</jarvis_medios>');

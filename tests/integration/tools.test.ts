@@ -5,7 +5,7 @@
  */
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -74,7 +74,7 @@ const finished = (id: string): Promise<Run> => waitFor(async () => services.runs
 /** Lo que contestaron las herramientas, según lo que Jarvis guardó del trabajo. */
 const outputs = (id: string): string[] => services.runs.events(id, -1).flatMap((event: RunEvent) => {
   const tool = (event.payload as { tool?: { id?: string; output?: string } }).tool;
-  if (!/^tu_(?:medio|whatsapp|sala|avisar)/.test(tool?.id ?? '') || typeof tool?.output !== 'string') return [];
+  if (!/^tu_(?:medio|whatsapp|sala|avisar|encargar)/.test(tool?.id ?? '') || typeof tool?.output !== 'string') return [];
   try { return [(JSON.parse(tool.output) as Array<{ text: string }>)[0]!.text]; } catch { return [tool.output]; }
 });
 /** Lo que vio el agente de verdad, que sólo está en su máquina. */
@@ -102,7 +102,7 @@ describe('las instrucciones de Jarvis', () => {
     expect(catalog.instructions).toContain('jarvis-canvas');
     // Las CLI viejas cortan a los 2.048 caracteres.
     expect(catalog.instructions.length).toBeLessThan(2048);
-    expect(catalog.tools.map((tool) => tool.name)).toEqual(['ver_medio', 'whatsapp_leer', 'whatsapp_fichero', 'sala_leer', 'sala_escribir', 'avisar']);
+    expect(catalog.tools.map((tool) => tool.name)).toEqual(['ver_medio', 'whatsapp_leer', 'whatsapp_fichero', 'sala_leer', 'sala_escribir', 'avisar', 'encargar']);
   });
 
   it('donde ese canal no existe, siguen yendo en el mensaje', () => {
@@ -128,7 +128,7 @@ describe('WhatsApp para un agente', () => {
     expect(services.db.prepare('SELECT chats FROM whatsapp_grants WHERE run_id = ?').get(run.id)).toEqual({ chats: JSON.stringify([MARTA]) });
     await finished(run.id);
     const [read, file, other] = spooled(run.id);
-    expect(promptOf(run.id)).toContain('la persona te deja leer un chat de su WhatsApp');
+    expect(promptOf(run.id)).toContain('la persona ha pedido que leas un chat de su WhatsApp');
     expect(promptOf(run.id)).not.toContain('Marta');
     expect(read).toContain('Marta Ejemplo: Hola! Te paso el presupuesto del baño');
     expect(read).toContain('[audio; fichero c1/A5]');
@@ -267,6 +267,147 @@ describe('avisar', () => {
     expect(outputs(run.id)).toEqual([...Array.from({ length: 5 }, () => 'Avisado.'), expect.stringContaining('5 veces, que es el tope')]);
     const { alerts } = (await app.inject({ method: 'GET', url: '/api/alerts?limit=50' })).json<{ alerts: Alert[] }>();
     expect(alerts.find((alert) => alert.title === 'Disco lleno 0')).toMatchObject({ importance: 'high', link: `/w/${run.workspaceId}`, body: 'Queda **1 GB**.', origin: { kind: 'jarvis' } });
+  });
+});
+
+describe('encargar a otro agente', () => {
+  const ask = (args: Record<string, unknown>): string => `@@usa encargar ${JSON.stringify({ agente: 'codex', titulo: 'Repasar los tests', encargo: 'Pásalos y di cuáles fallan', ...args })}`;
+  const team = (id: string): Run[] => services.runs.delegatedTo(id).map((one) => one.run);
+  const payloads = (id: string): Array<Record<string, never>> => services.runs.events(id, -1).map((event) => event.payload as Record<string, never>);
+
+  it('otra CLI lo hace con lo mínimo, su informe vuelve, y lo que hizo se ve en el trabajo que lo pidió', async () => {
+    const id = await workspace('Los pedidos');
+    const run = await finished((await start(`en qué quedó\n${ask({ encargo: '@@agentes Pásalos y di cuáles fallan' })}`, {}, id)).id);
+    expect(run.status).toBe('completed');
+    const [child] = team(run.id);
+    expect(child).toMatchObject({ provider: 'codex', status: 'completed', permissionProfile: 'safe', delegatedBy: run.id, sessionId: 'thread-1', title: 'Repasar los tests' });
+    expect(outputs(run.id)[0]).toMatch(/^Informe de Codex en .+ \(sólo mirar\):\n\nlisto: [\s\S]*di cuáles fallan$/);
+
+    // Ni sesión guardada, ni herramientas de Jarvis, ni las instrucciones de quien escribe en el chat.
+    const request = JSON.parse(readFileSync(join(root, 'spool', child!.id, 'request.json'), 'utf8')) as { argv: string[]; prompt: string; codex: { ephemeral: boolean; threadId: null; sandbox: string } };
+    expect(request.codex).toMatchObject({ ephemeral: true, threadId: null, sandbox: 'read-only' });
+    expect(request.argv).toEqual(['codex', 'app-server']);
+    expect(request.prompt).toMatch(/^\[jarvis\] Este encargo te lo hace otro agente/);
+    expect(request.prompt).not.toContain('jarvis_instrucciones');
+    expect(existsSync(join(root, 'spool', child!.id, 'tools.json'))).toBe(false);
+
+    // Sus pasos cuelgan de él en el registro de quien lo encargó, y los de sus agentes, de ellos.
+    const seen = payloads(run.id) as unknown as Array<{ tool?: { id: string; name?: string; parent?: string }; payload?: Record<string, unknown> }>;
+    expect(seen.find((one) => one.payload?.['subtype'] === 'task_started')?.payload).toMatchObject({ task_id: child!.id, title: 'Repasar los tests', agent: 'codex' });
+    expect([...new Set(seen.filter((one) => one.tool?.name === 'shell' && one.tool.parent).map((one) => one.tool!.parent))]).toEqual([child!.id, `${child!.id}:call_tests`, `${child!.id}:call_indices`]);
+    expect(seen.filter((one) => one.payload?.['subtype'] === 'task_notification').map((one) => [one.payload!['task_id'] ?? one.payload!['tool_use_id'], one.payload!['status']]))
+      .toEqual([[`${child!.id}:call_tests`, 'completed'], [`${child!.id}:call_indices`, 'completed'], [child!.id, 'completed']]);
+    // Y su respuesta no pasa por la del trabajo.
+    expect(run.resultSummary).toContain('respuesta a:');
+
+    // No es una vuelta de la conversación: ni en las listas, ni en las cuentas, ni avisa, ni la renombra.
+    expect(services.runs.listByWorkspace(id).map((one) => one.id)).toEqual([run.id]);
+    expect(services.runs.listRecent().map((one) => one.id)).not.toContain(child!.id);
+    expect(services.metrics.snapshot({ hours: 24 }).runs.byProvider.map((one) => one.provider)).toEqual(['claude']);
+    expect((services.db.prepare('SELECT session_id FROM workspaces WHERE id = ?').get(id) as { session_id: string }).session_id).toMatch(/^sid-t/);
+    const again = await app.inject({ method: 'POST', url: `/api/runs/${child!.id}/retry`, payload: {} });
+    expect(again.statusCode).toBe(409);
+  });
+
+  it('las tres CLI valen, varias a la vez y con tope; un fallo vuelve como fallo', async () => {
+    const asks = [ask({ agente: 'claude', titulo: 'uno', encargo: '@@slow:3 uno' }), ask({ agente: 'codex', titulo: 'dos', encargo: '@@slow:3 dos' }), ask({ agente: 'opencode', titulo: 'tres', encargo: 'tres' }), ask({ agente: 'codex', titulo: 'cuatro', encargo: '@@fail' })];
+    const run = await start(`@@juntas\n${asks.join('\n')}`);
+    let most = 0;
+    const done = await waitFor(async () => { most = Math.max(most, team(run.id).filter((one) => !one.finishedAt).length); return services.runs.require(run.id); }, (one) => Boolean(one.finishedAt), { what: 'el trabajo', timeoutMs: 40_000, intervalMs: 20 });
+    expect(done.status).toBe('completed');
+    expect(most).toBeGreaterThan(1);
+    expect(most).toBeLessThanOrEqual(3);
+    expect(team(run.id).map((one) => [one.provider, one.title, one.status]).sort()).toEqual([['claude', 'uno', 'completed'], ['codex', 'cuatro', 'failed'], ['codex', 'dos', 'completed'], ['opencode', 'tres', 'completed']]);
+    const said = outputs(run.id).join('\n---\n');
+    for (const text of ['Informe de Claude', 'Informe de Codex', 'Informe de OpenCode', 'Codex en', 'no lo consiguió', 'sandbox denied the write']) expect(said).toContain(text);
+  });
+
+  it('nunca puede más que quien lo lanza, ni él encarga a otros', async () => {
+    const run = await finished((await start(ask({ agente: 'claude', permiso: 'todo', encargo: ask({}) }))).id);
+    const [child] = team(run.id);
+    expect(child!.permissionProfile).toBe('auto');
+    expect(outputs(run.id)[0]).toContain('(puede editar, que es lo más que podías darle)');
+    // Al encargado no se le dan herramientas: el intento de encargar no llega a Jarvis.
+    expect(team(child!.id)).toEqual([]);
+
+    // En sólo lectura también se puede encargar: el otro sólo mira.
+    const plan = await finished((await start(ask({ agente: 'claude', permiso: 'editar' }), { permissionProfile: 'safe' })).id);
+    expect(team(plan.id)[0]!.permissionProfile).toBe('safe');
+  });
+
+  it('parar el trabajo para a quien estaba trabajando para él', async () => {
+    const run = await start(ask({ agente: 'claude', encargo: '@@hang' }));
+    const [child] = await waitFor(async () => team(run.id), (all) => all[0]?.status === 'running', { what: 'el encargado', timeoutMs: 20_000 });
+    await app.inject({ method: 'POST', url: `/api/runs/${run.id}/cancel`, payload: {} });
+    expect((await finished(run.id)).status).toBe('cancelled');
+    expect((await finished(child!.id)).status).toBe('cancelled');
+  });
+
+  it('un reinicio del core reencuentra al que ya estaba trabajando, en vez de lanzar otro', async () => {
+    const run = await start(ask({ agente: 'claude', encargo: '@@slow:12 despacio' }));
+    await waitFor(async () => team(run.id), (all) => all[0]?.status === 'running', { what: 'el encargado', timeoutMs: 20_000 });
+    await shutdown();
+    await boot();
+    expect((await finished(run.id)).status).toBe('completed');
+    expect(team(run.id)).toHaveLength(1);
+    expect(outputs(run.id)[0]).toMatch(/^Informe de Claude/);
+    expect(promptOf(team(run.id)[0]!.id)).toContain('@@slow:12 despacio');
+  });
+
+  it('lo leído en WhatsApp no sale de quien lo leyó', async () => {
+    const account = await link();
+    const id = await workspace();
+    const both = await app.inject({ method: 'POST', url: '/api/runs', payload: { workspaceId: id, prompt: 'x', use: { agents: 'any' }, whatsapp: { account, chats: [MARTA] } } });
+    expect(both.statusCode).toBe(400);
+    const run = await finished((await start(`@@usa whatsapp_leer\n${ask({})}`, { whatsapp: { account, chats: [MARTA] } }, id)).id);
+    expect(outputs(run.id)[1]).toContain('se han leído chats de WhatsApp');
+    // Tampoco en el mensaje siguiente: lo que leyó sigue en la conversación.
+    const next = await finished((await start(ask({}), {}, id)).id);
+    expect(outputs(next.id)[0]).toContain('se han leído chats de WhatsApp');
+    expect([...team(run.id), ...team(next.id)]).toEqual([]);
+  });
+
+  it('lo que no se entiende se contesta diciendo qué vale', async () => {
+    const run = await finished((await start([ask({ agente: 'gemini' }), ask({ maquina: 'luna' }), ask({ carpeta: 'src' }), ask({ encargo: ' ' }), ask({ modelo: '--yolo' })].join('\n'))).id);
+    const said = outputs(run.id);
+    expect(said[0]).toContain('claude, codex, opencode');
+    expect(said[1]).toContain('Las que hay:');
+    expect(said[2]).toContain('ruta completa');
+    expect(said[3]).toContain('Falta el encargo');
+    expect(said[4]).toContain('modelo');
+    expect(team(run.id)).toEqual([]);
+  });
+});
+
+describe('usar sí o sí una herramienta', () => {
+  it('va dicho en ese mensaje, se repite al reintentar y lo que no se conoce se ignora', async () => {
+    const run = await finished((await start('hola', { use: { agents: 'codex', room: true, alert: true, otra: 'x' } })).id);
+    const prompt = promptOf(run.id);
+    expect(prompt).toContain('con agente «codex»');
+    for (const tag of ['jarvis_agentes', 'jarvis_sala', 'jarvis_aviso']) expect(prompt).toContain(`<${tag}>`);
+    // La persona no ve en su mensaje lo que se añadió.
+    expect(services.runs.promptOf(run.id)).toBe('hola');
+    const again = await app.inject({ method: 'POST', url: `/api/runs/${run.id}/retry`, payload: {} });
+    expect(promptOf((await finished((again.json() as { run: Run }).run.id)).id)).toContain('jarvis_agentes');
+    const plain = await finished((await start('hola', { use: { agents: 'gemini', room: 'sí' } })).id);
+    expect(promptOf(plain.id)).toBe('hola');
+  });
+});
+
+describe('un corte justo al contestar', () => {
+  it('se vuelve a intentar: el agente no se queda esperando una respuesta que se perdió', async () => {
+    const run = await start('@@slow:4\n@@usa sala_leer');
+    const answers = join(root, 'spool', run.id, 'answers');
+    await waitFor(async () => existsSync(answers), Boolean, { what: 'el spool', timeoutMs: 20_000 });
+    chmodSync(answers, 0o500);
+    const asked = () => services.db.prepare('SELECT status FROM tool_calls WHERE run_id = ?').get(run.id) as { status: string } | undefined;
+    await waitFor(asked, Boolean, { what: 'la petición', timeoutMs: 20_000 });
+    await new Promise((resolve) => { setTimeout(resolve, 400); });
+    expect(asked()!.status).toBe('running');
+    chmodSync(answers, 0o700);
+    expect((await finished(run.id)).status).toBe('completed');
+    expect(outputs(run.id)).toHaveLength(1);
+    expect(asked()!.status).toBe('completed');
   });
 });
 

@@ -9,7 +9,8 @@ const emit = (record) => process.stdout.write(`${JSON.stringify(record)}\n`);
  *
  * Responde sólo lo que se le pide y se queda escuchando: quien llama cierra stdin cuando ya tiene lo
  * suyo. Un trabajo es un hilo con un turno: una orden que tarda un poco, una edición y la respuesta,
- * cada una con su principio y su final, como el de verdad. `@@slow:<n>` da `n` órdenes y `@@fail` falla.
+ * cada una con su principio y su final, como el de verdad. `@@slow:<n>` da `n` órdenes, `@@agentes` lanza dos
+ * agentes, cada uno en su hilo, y `@@fail` falla.
  */
 function appServer() {
   const now = () => Math.floor(Date.now() / 1000);
@@ -23,6 +24,25 @@ function appServer() {
     await wait(ms);
     notify('item/completed', { completedAtMs: Date.now(), item: { ...item, status: 'completed', ...end } });
   };
+  const subagents = async () => {
+    const team = ['tests', 'indices'].map((name) => ({ name, thread: `thread-${name}`, call: `call_${name}` }));
+    const inside = (thread, method, item) => emit({ method, params: { threadId: thread, turnId: `turn-${thread}`, item } });
+    for (const one of team) {
+      const item = { type: 'subAgentActivity', id: one.call, kind: 'started', agentThreadId: one.thread, agentPath: `/root/${one.name}`, model: 'gpt-6.3-astra' };
+      notify('item/started', { item });
+      notify('item/completed', { item });
+    }
+    notify('item/started', { item: { type: 'collabAgentToolCall', id: 'espera', tool: 'wait', status: 'inProgress', prompt: null } });
+    for (const one of team) inside(one.thread, 'item/started', { id: `cmd_${one.name}`, type: 'commandExecution', command: `rg -n ${one.name} src`, status: 'inProgress' });
+    await wait(300);
+    for (const one of team) {
+      inside(one.thread, 'item/completed', { id: `cmd_${one.name}`, type: 'commandExecution', command: `rg -n ${one.name} src`, aggregatedOutput: 'src/a.ts:1', exitCode: 0, status: 'completed' });
+      inside(one.thread, 'item/completed', { id: `say_${one.name}`, type: 'agentMessage', text: `Miré ${one.name}: todo en orden.` });
+      emit({ method: 'turn/completed', params: { threadId: one.thread, turn: { id: `turn-${one.thread}`, status: 'completed' } } });
+      notify('item/completed', { item: { type: 'subAgentActivity', id: `subagent-completed-${one.name}`, kind: 'completed', agentThreadId: one.thread, agentPath: `/root/${one.name}` } });
+    }
+    notify('item/completed', { item: { type: 'collabAgentToolCall', id: 'espera', tool: 'wait', status: 'completed', prompt: null } });
+  };
   const turn = async (prompt) => {
     if (prompt.includes('@@fail')) {
       notify('turn/completed', { turn: { id: 'turn-1', status: 'failed', error: { message: 'sandbox denied the write' } } });
@@ -32,8 +52,9 @@ function appServer() {
     for (let i = 1; i <= many; i += 1) {
       await step({ id: `cmd_${i}`, type: 'commandExecution', command: many > 1 ? `make paso-${i}` : 'ls -la', aggregatedOutput: null, exitCode: null }, { aggregatedOutput: 'total 0', exitCode: 0 }, 250);
     }
+    if (prompt.includes('@@agentes')) await subagents();
     await step({ id: 'edit_1', type: 'fileChange', changes: [{ path: 'src/pedidos.sql', kind: { type: 'update' }, diff: '' }] }, {}, 60);
-    notify('item/completed', { completedAtMs: Date.now(), item: { id: 'say_1', type: 'agentMessage', text: `listo: ${prompt.slice(0, 120)}` } });
+    notify('item/completed', { completedAtMs: Date.now(), item: { id: 'say_1', type: 'agentMessage', text: `listo: ${prompt.startsWith('[jarvis] Este encargo') ? prompt.slice(-200) : prompt.slice(0, 120)}` } });
     notify('turn/completed', { turn: { id: 'turn-1', status: 'completed', error: null } });
   };
   /**

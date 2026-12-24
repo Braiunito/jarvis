@@ -213,6 +213,47 @@ def codex_item(item):
         return None
     return dict(item)
 
+# Lo que dura y se quiere ver mientras corre; un mensaje llega entero al completarse.
+SHOWN_RUNNING = ('commandExecution', 'fileChange', 'webSearch', 'mcpToolCall', 'dynamicToolCall', 'collabAgentToolCall')
+
+class Subagents:
+    """Los agentes que lanza este turno. Cada uno trabaja en su hilo; aquí se sabe de quién es cada cosa."""
+
+    def __init__(self):
+        self.launched = {}      # hilo del agente -> id del item que lo lanzó
+        self.failed = set()
+
+    def activity(self, method, item, owner):
+        thread, kind = item.get('agentThreadId'), item.get('kind')
+        if not thread:
+            return
+        if kind == 'started':
+            if thread not in self.launched:
+                self.launched[thread] = item.get('id')
+                self.tell('item.started', item, owner)
+        elif method == 'item/completed' and thread in self.launched and kind in ('completed', 'interrupted') and thread not in self.failed:
+            self.tell('item.completed', dict(item, id=self.launched[thread]), owner)
+
+    def tell(self, event, item, owner):
+        emit(dict({'type': event, 'item': codex_item(item)}, **({'agent': owner} if owner else {})))
+
+    def hear(self, method, body):
+        """Algo que pasó en el hilo de un agente."""
+        owner = self.launched[body['threadId']]
+        item = body.get('item') or {}
+        if item.get('type') == 'subAgentActivity':
+            self.activity(method, item, owner)
+        elif method == 'item/started' and item.get('type') in SHOWN_RUNNING:
+            self.tell('item.started', item, owner)
+        elif method == 'item/completed' and codex_item(item):
+            self.tell('item.completed', item, owner)
+        elif method == 'turn/started':
+            self.failed.discard(body['threadId'])
+        elif method == 'turn/completed' and (body.get('turn') or {}).get('status') == 'failed':
+            self.failed.add(body['threadId'])
+            reason = ((body.get('turn') or {}).get('error') or {}).get('message') or ''
+            emit({'type': 'item.completed', 'item': {'type': 'subAgentActivity', 'id': owner, 'kind': 'failed', 'text': reason}})
+
 def run_codex():
     params = REQUEST['codex']
     lines = start(REQUEST['argv'])
@@ -236,6 +277,7 @@ def run_codex():
 
     state = {'thread': None, 'turn': None, 'done': None, 'usage': None}
     steering = {}       # id de petición -> id del mensaje
+    subagents = Subagents()
 
     def handle(record):
         method = record.get('method')
@@ -253,11 +295,15 @@ def run_codex():
                     steer_event(message_id, 'delivered')
             return
         if body.get('threadId') not in (None, state['thread']):
-            return      # un subagente: su actividad no es la respuesta de este trabajo
-        if method == 'item/started':
+            # Un agente lanzado por éste: se cuenta como suyo, nunca como la respuesta de este trabajo.
+            if body['threadId'] in subagents.launched:
+                subagents.hear(method, body)
+            return
+        if method in ('item/started', 'item/completed') and (body.get('item') or {}).get('type') == 'subAgentActivity':
+            subagents.activity(method, body['item'], None)
+        elif method == 'item/started':
             item = body.get('item') or {}
-            # Sólo lo que dura y se quiere ver mientras corre; un mensaje llega entero al completarse.
-            if item.get('type') in ('commandExecution', 'fileChange', 'webSearch', 'mcpToolCall', 'dynamicToolCall', 'collabAgentToolCall'):
+            if item.get('type') in SHOWN_RUNNING:
                 emit({'type': 'item.started', 'item': codex_item(item)})
         elif method == 'item/completed':
             item = codex_item(body.get('item') or {})
@@ -297,6 +343,8 @@ def run_codex():
             thread_params['threadId'] = params['threadId']
             opened = call('thread/resume', thread_params)
         else:
+            if params.get('ephemeral'):
+                thread_params['ephemeral'] = True
             opened = call('thread/start', thread_params)
         state['thread'] = opened['thread']['id']
         emit({'type': 'thread.started', 'thread_id': state['thread']})
@@ -364,5 +412,7 @@ export interface BridgeRequest {
     sandbox: string;
     model: string | null;
     effort: string | null;
+    /** De usar y tirar: Codex no guarda el hilo. */
+    ephemeral?: boolean;
   };
 }

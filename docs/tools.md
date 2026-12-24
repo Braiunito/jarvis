@@ -11,8 +11,47 @@ que es quien tiene los permisos y las claves: en la máquina del agente no hay q
 | `sala_leer` | ver las salas abiertas, leer una y esperar una respuesta | 200 |
 | `sala_escribir` | escribir en una sala, con el nombre de la conversación, y pedir un OK | 60 |
 | `avisar` | una notificación al teléfono que lleva a la conversación | 5 |
+| `encargar` | que otro agente haga una tarea y devuelva su informe | 10, y 3 a la vez |
 
 `whatsapp_leer` y `whatsapp_fichero` aparecen siempre, pero sin permiso no leen nada: contestan cómo pedirlo.
+
+## Obligarle a usar una
+
+El agente las usa por su cuenta cuando le hacen falta. Para cuando no se da cuenta, el botón **Herramientas** de la caja
+de escribir: lo que se marque ahí lo tiene que usar en ese mensaje, y al mandarlo se apaga. Ninguna CLI deja imponer una
+herramienta desde fuera, así que se le dice en el mensaje (`tools/asked.ts`, y `media/` y `whatsapp/` para las suyas).
+Si en esa máquina no están, se le dice que lo cuente en vez de callárselo.
+
+WhatsApp es distinta: elegir los chats ahí no es sólo pedirlo, es el permiso. Sin eso no lee ninguno.
+
+## Encargar a otro agente
+
+`encargar` lanza un trabajo de verdad (`runs/delegate.ts`) con Claude, Codex u OpenCode, en la misma máquina o en otra, y
+espera su informe. Es de usar y tirar: empieza de cero, no deja sesión en la máquina, no sale en Trabajo ni en las
+cuentas, y no avisa al teléfono.
+
+- **No puede más que quien lo lanza.** Si no se dice nada, sólo mira. En otra máquina, como mucho edita.
+- **No encarga a otros**: no recibe las herramientas de Jarvis.
+- **Se para con quien lo lanzó**, y tiene 45 minutos.
+- **Nunca ve WhatsApp.** En una conversación donde se han leído chats, `encargar` se niega: lo leído sigue en la cabeza
+  del agente y acabaría en el encargo. Por eso no se pueden marcar las dos cosas a la vez.
+- **Si el core se reinicia**, se reencuentra al que ya estaba trabajando (`runs.delegated_call`) en vez de lanzar otro.
+
+Lo que hace se copia, recortado, al registro de quien lo encargó, colgado de la herramienta. Así se ve igual que los
+agentes que lanza cada CLI por dentro.
+
+## Cómo se ven los agentes
+
+Una fila por agente: qué se le pidió, qué hace ahora, cuánto lleva y cómo acabó. Dentro, sus pasos y su informe. Cada CLI
+lo cuenta a su manera, y los adaptadores lo dejan igual: los pasos llevan `parent`, y lo que dice va como `subagent_text`,
+que nunca se confunde con la respuesta del trabajo.
+
+| | Qué se ve |
+|---|---|
+| Claude | todo: encargo, pasos, informe y final |
+| Codex | pasos, informe y final. El encargo no: el protocolo no lo cuenta |
+| OpenCode | el encargo. Si va en segundo plano, no cuenta cómo acaba, y así se dice |
+| `encargar` | todo, sea quien sea |
 
 ## Herramienta, instrucción o skill
 
@@ -33,7 +72,7 @@ conversación. **OpenCode no las lee**, así que a él se le siguen mandando con
 una máquina sin Python, y entonces sólo lo de los visuales.
 
 - Las CLI cortan ese texto: a 4.096 caracteres, y las viejas a 2.048. Una prueba falla si lo pasa. Lo importante, primero.
-- No se usa `alwaysLoad`: pondría las seis descripciones enteras en el contexto de todas las conversaciones, y con
+- No se usa `alwaysLoad`: pondría las siete descripciones enteras en el contexto de todas las conversaciones, y con
   nombrarlas en las instrucciones basta para que el agente las busque.
 
 ## Cómo va (TOOLS-01)
@@ -46,8 +85,9 @@ una máquina sin Python, y entonces sólo lo de los visuales.
    entrega y la borra.
 
 No hay puertos nuevos. Si el core se reinicia a mitad, repite lo que se puede repetir (leer, ver un vídeo, y escribir en
-la Sala, que reconoce el mensaje repetido); de lo demás contesta que se compruebe antes de volver a hacerlo. Si se para
-el trabajo, se para también lo que se estaba atendiendo.
+la Sala, que reconoce el mensaje repetido, y encargar); de lo demás contesta que se compruebe antes de volver a hacerlo. Si se para
+el trabajo, se para también lo que se estaba atendiendo. Una respuesta que no llega por un corte de red se reintenta
+mientras el trabajo siga: sin eso, el agente la esperaría hasta una hora.
 
 **Lo privado no se guarda en Jarvis.** Lo que sale de un chat va entre marcas, y el core lo sustituye por una nota antes
 de escribirlo en su base, en la conversación o en una alerta. aiSessions hace lo mismo antes de indexar una sesión. Sí queda en el historial de la CLI, en su máquina, como

@@ -221,6 +221,8 @@ export const ACTION_ICON = {
   image: Image,
   /** Ver un vídeo o escuchar un audio. */
   media: Clapperboard,
+  /** Las herramientas de Jarvis que se le piden al agente. */
+  tools: Wrench,
   phrases: Quote,
   reply: Reply,
   mention: AtSign,

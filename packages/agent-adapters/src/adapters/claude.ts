@@ -10,7 +10,7 @@
  * Contrato: ADAPT-CLAUDE-01.
  */
 import type { AgentEvent, PermissionProfile } from '@jarvis/contracts';
-import { rawEvent, type AgentAdapter, type BuildAttachOptions, type BuildRunOptions, type Invocation } from './types.js';
+import { rawEvent, subagentSaid, type AgentAdapter, type BuildAttachOptions, type BuildRunOptions, type Invocation } from './types.js';
 
 const PERMISSION_MODE: Record<PermissionProfile, string> = {
   // `plan` es la postura de sólo lectura de Claude Code: puede mirar, no puede cambiar nada.
@@ -48,6 +48,8 @@ interface ClaudeRecord {
   type?: string;
   subtype?: string;
   session_id?: string;
+  /** Lo hizo un agente lanzado con esta herramienta, no el principal. */
+  parent_tool_use_id?: string | null;
   model?: string;
   cwd?: string;
   permissionMode?: string;
@@ -60,6 +62,13 @@ interface ClaudeRecord {
   total_cost_usd?: number;
   duration_ms?: number;
   usage?: unknown;
+}
+
+/** Una respuesta que es sólo texto se lee como texto; lo demás —una imagen, un recurso—, tal cual. */
+function resultText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  const texts = Array.isArray(content) ? content.map((block: ClaudeBlock | null) => (block?.type === 'text' && typeof block.text === 'string' ? block.text : null)) : [];
+  return texts.length && texts.every((text) => text !== null) ? texts.join('\n') : JSON.stringify(content);
 }
 
 /** Los motivos de un fallo, tal y como los lista el CLI. */
@@ -77,7 +86,7 @@ export const claudeAdapter: AgentAdapter = {
     return PERMISSION_MODE[profile] ?? PERMISSION_MODE.safe;
   },
 
-  buildRun({ sessionId, prompt, permissionProfile, sourceRoot, model, effort, resume = true }: BuildRunOptions): Invocation {
+  buildRun({ sessionId, prompt, permissionProfile, sourceRoot, model, effort, resume = true, ephemeral = false }: BuildRunOptions): Invocation {
     const argv = ['claude', '-p', prompt, '--output-format', 'stream-json', '--verbose'];
     if (resume && sessionId) argv.push('--resume', sessionId);
     /**
@@ -92,6 +101,7 @@ export const claudeAdapter: AgentAdapter = {
     argv.push('--permission-mode', mode);
     if (model) argv.push('--model', model);
     if (effort) argv.push('--effort', effort);
+    if (ephemeral) argv.push('--no-session-persistence');
 
     const env: Record<string, string> = sandboxEnv(mode);
     // Sólo cuando el transcript vive fuera del store por defecto, igual que lo resuelve aiSessions.
@@ -134,8 +144,13 @@ export const claudeAdapter: AgentAdapter = {
 
       case 'assistant': {
         const events: AgentEvent[] = [];
+        const parent = record.parent_tool_use_id;
         for (const block of record.message?.content ?? []) {
-          if (block.type === 'text' && block.text) {
+          if (parent && block.type === 'text' && block.text) {
+            events.push(subagentSaid(parent, block.text));
+          } else if (parent && block.type === 'thinking') {
+            // Lo que piensa un agente encargado no lo lee nadie, y son muchos a la vez.
+          } else if (block.type === 'text' && block.text) {
             events.push({ type: 'text', text: block.text, ...(record.session_id ? { sessionId: record.session_id } : {}) });
           } else if (block.type === 'thinking' && block.thinking) {
             events.push({ type: 'reasoning', text: block.thinking, ...(record.session_id ? { sessionId: record.session_id } : {}) });
@@ -147,6 +162,7 @@ export const claudeAdapter: AgentAdapter = {
                 ...(block.id ? { id: block.id } : {}),
                 input: block.input,
                 status: 'started',
+                ...(parent ? { parent } : {}),
               },
               ...(record.session_id ? { sessionId: record.session_id } : {}),
             });
@@ -165,13 +181,15 @@ export const claudeAdapter: AgentAdapter = {
               tool: {
                 ...(block.tool_use_id ? { id: block.tool_use_id } : {}),
                 status: block.is_error ? 'error' : 'completed',
-                output: typeof block.content === 'string' ? block.content : JSON.stringify(block.content),
+                output: resultText(block.content),
+                ...(record.parent_tool_use_id ? { parent: record.parent_tool_use_id } : {}),
               },
               ...(record.session_id ? { sessionId: record.session_id } : {}),
             });
           }
         }
-        return events.length ? events : rawEvent(record);
+        // El encargo de un agente ya va en la entrada de la herramienta que lo lanzó.
+        return events.length || record.parent_tool_use_id ? events : rawEvent(record);
       }
 
       case 'result':

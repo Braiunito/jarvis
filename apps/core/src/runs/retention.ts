@@ -79,7 +79,9 @@ export interface CompactedPayload {
    * Es lo que deja contar un trabajo viejo —leyó, editó, ejecutó, falló una vez— con el mismo
    * dibujo que uno de hoy. Ocupa unas decenas de bytes; lo que pesa es lo que se va.
    */
-  tool?: { id?: string; name?: string; status?: string; hint?: string };
+  tool?: { id?: string; name?: string; status?: string; hint?: string; parent?: string };
+  /** De una tarea o de otro agente: con qué herramienta se lanzó y cómo acabó. */
+  task?: Record<string, string>;
 }
 
 export interface RetentionReport {
@@ -104,7 +106,7 @@ function toolHint(input: unknown): string | null {
   if (Array.isArray(input)) return asText(input.filter((part) => typeof part === 'string').join(' '));
   const record = asRecord(input);
   if (!record) return asText(input);
-  for (const key of ['description', 'file_path', 'path', 'command', 'query', 'url', 'pattern']) {
+  for (const key of ['description', 'file_path', 'path', 'command', 'query', 'url', 'pattern', 'titulo']) {
     const value = asText(record[key]);
     if (value) return value;
   }
@@ -123,7 +125,19 @@ function toolFacts(payload: unknown): CompactedPayload['tool'] | null {
   if (name) facts.name = clip(name, 80);
   if (status) facts.status = clip(status, 20);
   if (hint) facts.hint = clip(hint, 120);
+  const parent = asText(tool['parent']);
+  if (parent) facts.parent = clip(parent, 80);
   return Object.keys(facts).length ? facts : null;
+}
+
+/** Lo que ata una tarea a quien la lanzó. Sin esto, los pasos de otro agente se quedarían sin dueño. */
+function taskFacts(payload: unknown): Record<string, string> | null {
+  const task = asRecord(asRecord(payload)?.['payload']);
+  if (!asText(task?.['subtype'])?.startsWith('task_')) return null;
+  return Object.fromEntries(['subtype', 'task_id', 'tool_use_id', 'status', 'title', 'agent', 'host', 'model'].flatMap((key) => {
+    const value = asText(task?.[key]);
+    return value ? [[key, clip(value, 160)]] : [];
+  }));
 }
 
 /**
@@ -163,12 +177,14 @@ export function compactPayload(json: string, summaryChars: number): CompactedPay
     parsed = null;
   }
   const tool = toolFacts(parsed);
+  const task = taskFacts(parsed);
   return {
     compacted: true,
     digest: `sha256:${createHash('sha256').update(json, 'utf8').digest('hex')}`,
     originalBytes: Buffer.byteLength(json, 'utf8'),
     summary: summarize(parsed, summaryChars),
     ...(tool ? { tool } : {}),
+    ...(task ? { task } : {}),
   };
 }
 

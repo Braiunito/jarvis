@@ -89,12 +89,14 @@ test('dejar que un agente lea un chat, sólo en ese mensaje', async ({ page }) =
   await linked(page);
   await page.goto('/');
   await openSession(page, 'caché de sesiones');
-  const toggle = page.getByRole('button', { name: 'Dejar que lea chats de WhatsApp' });
+  const toggle = page.getByRole('button', { name: 'Herramientas', exact: true });
   await toggle.click();
+  await measure(page, 'las herramientas');
+  await sheet(page).getByRole('button', { name: /^WhatsApp/ }).click();
   await sheet(page).getByRole('button', { name: 'Marta Ejemplo', exact: true }).click();
   await measure(page, 'el permiso');
   await sheet(page).getByRole('button', { name: 'Permitir en este mensaje' }).click();
-  await expect(page.getByText('Podrá leer Marta Ejemplo en WhatsApp')).toBeVisible();
+  await expect(page.getByText('Tendrá que usar WhatsApp (Marta Ejemplo)')).toBeVisible();
   await measure(page, 'permitido');
   await page.getByLabel(PROMPT).fill('Mira qué acordamos.\n@@usa whatsapp_leer');
   await page.getByRole('button', { name: 'Enviar', exact: true }).click();

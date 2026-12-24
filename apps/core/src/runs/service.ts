@@ -28,9 +28,11 @@ import type { EventInput, RunRepository } from './repository.js';
 import type { RemoteRunner } from './remote-runner.js';
 import type { AttachmentService } from '../attachments/service.js';
 import { mediaPrompt, type MediaService } from '../media/service.js';
+import { askedToolsPrompt, readAskedTools, storedAskedTools } from '../tools/asked.js';
 import { promptInstructions } from '../tools/instructions.js';
 import type { ToolService } from '../tools/service.js';
 import type { WhatsappAgentTools } from '../whatsapp/agent-tools.js';
+import { DELEGATE_TIMEOUT_MS, delegatedPrompt, mirrored, taskEvent, type Delegation } from './delegate.js';
 
 export interface RunServiceDeps {
   repository: RunRepository;
@@ -210,8 +212,9 @@ export class RunService {
 
   /** De dónde salió el directorio del workspace. Sin lanzar: sólo sirve para explicar un fallo. */
   /** Bajo estrategia A el trabajo no lleva carpeta, porque la suya está en otra máquina: es la de la conversación. */
-  #workFolder(run: Run): string | null {
-    if (run.cwd || run.strategy !== 'A') return run.cwd;
+  workFolder(run: Run): string | null {
+    // La de un encargo hecho desde el bastión va dicha en el propio encargo.
+    if (run.cwd || run.strategy !== 'A' || run.delegatedBy) return run.cwd;
     try { return this.#deps.workspaces.require(run.workspaceId).cwd; } catch { return null; }
   }
 
@@ -231,6 +234,10 @@ export class RunService {
   async create(request: CreateRunRequest, user: UserIdentity, requestId: string): Promise<{ run: Run; target: TargetPlan; replayed: boolean }> {
     const { repository, workspaces, clock, limits } = this.#deps;
     const workspace = workspaces.require(request.workspaceId);
+    const use = readAskedTools(request.use);
+    if (use?.agents && request.whatsapp) {
+      throw new JarvisError('BAD_REQUEST', 'Lo que se lee en WhatsApp no se le pasa a otros agentes: elige una de las dos cosas.', { retryable: false });
+    }
 
     const hash = createHash('sha256').update(JSON.stringify({
       workspaceId: request.workspaceId,
@@ -241,6 +248,7 @@ export class RunService {
       effort: request.effort ?? null,
       attachmentIds: request.attachmentIds ?? [],
       ...(request.media === true ? { media: true } : {}),
+      ...(use ? { use } : {}),
       ...(request.whatsapp ? { whatsapp: request.whatsapp } : {}),
       user: user.userId,
     })).digest('hex');
@@ -331,6 +339,7 @@ export class RunService {
       remoteName: tmuxRunName(runId),
       startsSession: startsSession,
       media: request.media === true,
+      askedTools: use ? JSON.stringify(use) : null,
       remoteSpoolDir: this.#deps.runner.layout(runId, spoolRoot).dir,
       createdAt: at,
       deadlineAt: new Date(clock.nowMs() + limits.runTimeoutMs).toISOString(),
@@ -428,6 +437,74 @@ export class RunService {
     return { run, target, replayed: false };
   }
 
+  // ---- encargos a otros agentes --------------------------------------------
+
+  delegatedTo(runId: string): Array<{ call: string; run: Run }> { return this.#deps.repository.delegatedTo(runId); }
+
+  /** Todo lo que contestó, no su resumen recortado. */
+  reportOf(runId: string): string | null {
+    return this.#deps.repository.lastAgentText(runId) ?? this.find(runId)?.resultSummary ?? null;
+  }
+
+  /** Por qué no acabó bien, si no fue porque lo pararan. */
+  failureOf(runId: string): string | null {
+    return this.#deps.repository.lastAgentError(runId) ?? this.find(runId)?.errorMessage ?? null;
+  }
+
+  /**
+   * Lanza a otro agente por cuenta de uno que está trabajando (`delegate.ts`).
+   *
+   * Es un trabajo de la misma conversación, pero no una vuelta suya: no reanuda la sesión, no espera
+   * turno y no sale en las listas. La misma llamada devuelve siempre el mismo trabajo.
+   */
+  async delegate(parent: Run, call: string, asked: Delegation): Promise<Run> {
+    const { repository, capabilities, clock, limits, sshConfig } = this.#deps;
+    const known = repository.delegatedTo(parent.id).find((one) => one.call === call);
+    if (known) return known.run;
+    if (asked.permission === 'yolo' && !limits.allowYolo) throw new JarvisError('PERMISSION_PROFILE_DISABLED', 'Aquí no se permite trabajar sin restricciones.');
+    const target = await resolveTarget({
+      sessionHost: asked.host, provider: asked.provider, permissionProfile: asked.permission, cwd: asked.cwd,
+      capabilities, bastionHost: sshConfig.bastionHost,
+    });
+    const { home } = await capabilities.detect(target.executionHost);
+    // Mientras se preguntaba a la máquina, quien lo pidió pudo acabar o pararse.
+    if (this.require(parent.id).status !== 'running') throw new JarvisError('CONFLICT', 'el trabajo que lo encargó ya no está en marcha');
+    const id = newRunId();
+    const at = clock.nowIso();
+    repository.insert({
+      id, workspaceId: parent.workspaceId, createdBy: parent.createdBy, provider: asked.provider, sessionId: null,
+      prompt: delegatedPrompt(asked.task, target.strategy === 'A' ? asked.cwd : null),
+      workHost: target.workHost, executionHost: target.executionHost, strategy: target.strategy, strategyReason: target.reason,
+      cwd: target.cwd, permissionProfile: target.permissionProfile, model: asked.model, attempt: 1, parentRunId: null,
+      remoteName: tmuxRunName(id), remoteSpoolDir: this.#deps.runner.layout(id, this.#spoolRootFor(target.executionHost, home)).dir,
+      createdAt: at, deadlineAt: new Date(clock.nowMs() + Math.min(limits.runTimeoutMs, DELEGATE_TIMEOUT_MS)).toISOString(),
+      delegated: { by: parent.id, call, title: asked.title },
+    });
+    this.#deps.audit.record({
+      actorUser: parent.createdBy, eventType: 'run.delegated', runId: id, workspaceId: parent.workspaceId, host: target.executionHost,
+      payload: { by: parent.id, provider: asked.provider, workHost: target.workHost, permissionProfile: target.permissionProfile, promptBytes: Buffer.byteLength(asked.task, 'utf8') },
+    });
+    this.#tellParent(parent.id, [taskEvent(at, { subtype: 'task_started', task_id: id, title: asked.title, agent: asked.provider, host: target.workHost, model: asked.model })]);
+    this.#deps.bus.notify(id);
+    return this.require(id);
+  }
+
+  /** Lo que hace un encargado se cuenta también en el trabajo que lo encargó, mientras éste siga. */
+  #tellParent(parentId: string, events: EventInput[]): void {
+    const parent = events.length ? this.#deps.repository.row(parentId) : null;
+    if (!parent || isTerminalStatus(parent.status as RunStatus)) return;
+    this.#deps.repository.appendBatch(parentId, events);
+    this.#deps.bus.notify(parentId);
+  }
+
+  /** Quien los encargó ya no los espera: se paran con él. */
+  #stopDelegated(run: Run): void {
+    for (const { run: child } of this.#deps.repository.delegatedTo(run.id)) {
+      if (isTerminalStatus(child.status) || child.status === 'cancelling') continue;
+      void this.cancel(child.id, { userId: run.createdBy, username: run.createdBy }, 'delegated').catch(() => undefined);
+    }
+  }
+
   // ---- transiciones -------------------------------------------------------
 
   /**
@@ -494,6 +571,17 @@ export class RunService {
 
     this.#deps.bus.notify(runId);
     const updated = repository.find(runId) as Run;
+    if (isTerminalStatus(to) || to === 'cancelling') this.#stopDelegated(updated);
+    if (updated.delegatedBy) {
+      // Lo cuenta la herramienta a quien lo encargó: ni avisos ni nombre para la conversación.
+      if (isTerminalStatus(to)) {
+        const status = to === 'completed' && updated.resultOk !== false ? 'completed' : to === 'cancelled' ? 'stopped' : 'failed';
+        this.#tellParent(updated.delegatedBy, [taskEvent(at, {
+          subtype: 'task_notification', task_id: runId, status, summary: (status === 'completed' ? this.reportOf(runId) : status === 'failed' ? this.failureOf(runId) : null)?.slice(0, 8000) ?? '',
+        })]);
+      }
+      return updated;
+    }
     if (to === 'waiting' && this.onRunWaiting) {
       try {
         this.onRunWaiting(updated, row.prompt);
@@ -541,7 +629,7 @@ export class RunService {
 
     if (mode === 'interrupt') {
       const older = repository.listByStatus(['queued']).some((other) =>
-        other.workspaceId === run.workspaceId && other.id !== run.id && !other.steeringIntoRunId && other.createdAt < run.createdAt);
+        other.workspaceId === run.workspaceId && other.id !== run.id && !other.delegatedBy && !other.steeringIntoRunId && other.createdAt < run.createdAt);
       if (older) throw conflict('hay un mensaje anterior en cola; interrumpir haría empezar aquel');
       audit();
       await this.cancel(target.id, user, requestId);
@@ -553,7 +641,7 @@ export class RunService {
     }
     const text = [
       this.#deps.attachments?.promptFor(runId), row.prompt,
-      await this.#askedFor(runId, row.media === 1, target.executionHost),
+      await this.#askedFor(runId, target.executionHost),
     ].filter(Boolean).join('\n\n');
     // Se reserva antes de salir hacia la máquina: la confirmación puede llegar antes que la respuesta.
     if (!repository.claimSteer(runId, target.id)) return this.require(runId);
@@ -647,13 +735,15 @@ export class RunService {
     const preamble = strategyPreamble({
       strategy: run.strategy,
       workHost: run.workHost,
-      cwd: this.#workFolder(run),
+      cwd: this.workFolder(run),
       provider: run.provider,
       sessionId: run.sessionId,
     });
     const tools = toolsDir && this.#deps.tools ? toolLaunch(run.provider, toolsDir, this.#deps.tools.catalog) : null;
     // Lo fijo va por el servidor MCP, una vez. Sólo donde ese canal no existe viaja en cada mensaje.
-    const fixed = tools && readsServerInstructions(run.provider) ? null : promptInstructions(Boolean(tools));
+    // Un agente encargado no escribe en el chat ni tiene herramientas: nada de eso va con él.
+    const ephemeral = Boolean(run.delegatedBy);
+    const fixed = ephemeral || (tools && readsServerInstructions(run.provider)) ? null : promptInstructions(Boolean(tools));
     const finalPrompt = [preamble, attachmentContext, prompt, asked, fixed].filter(Boolean).join('\n\n');
 
     // Bajo estrategia A el agente corre en el bastión y la sesión pertenece a otra máquina: su
@@ -667,7 +757,7 @@ export class RunService {
      * conversación nace con el mismo id que ya tiene el workspace. Los CLI que no lo permiten lo
      * ignoran y dicen el suyo en su primer evento, que es cuando el core lo adopta.
      */
-    const resume = sessionIsLocal && !run.startsSession;
+    const resume = sessionIsLocal && !run.startsSession && !ephemeral;
     const { argv, env } = adapter.buildRun({
       sessionId: sessionIsLocal ? run.sessionId : null,
       prompt: finalPrompt,
@@ -675,6 +765,7 @@ export class RunService {
       model: run.model,
       effort: run.effort ?? null,
       resume,
+      ephemeral,
     });
     // `codex exec` y `codex app-server` llevan la configuración en sitios distintos: abajo.
     if (tools && run.provider !== 'codex') argv.push(...tools.argv);
@@ -692,13 +783,15 @@ export class RunService {
           sandbox: adapter.permissionMode(run.permissionProfile),
           model: run.model,
           effort: run.effort ?? null,
+          ...(ephemeral ? { ephemeral } : {}),
         },
       };
     }
     const command = remoteScript({
       argv: request ? ['python3', `${bridgeDir}/bridge.py`, bridgeDir as string] : argv,
       cwd: run.cwd,
-      env: { ...env, ...tools?.env },
+      // Que el hook de avisos de la máquina no avise por un encargo: de eso se entera quien lo pidió.
+      env: { ...env, ...tools?.env, ...(ephemeral ? { JARVIS_ALERTS_HOOK: 'off' } : {}) },
       pathExtra: this.#deps.limits.remotePath,
       stdinFromNull: true,
       // El PID que se publica tiene que ser el del agente (o el del puente, que le pasa las
@@ -719,11 +812,13 @@ export class RunService {
   }
 
   /** Lo que la persona pidió con los botones de la caja, dicho al agente. */
-  async #askedFor(runId: string, media: boolean, host: string): Promise<string | null> {
+  async #askedFor(runId: string, host: string): Promise<string | null> {
+    const row = this.#deps.repository.row(runId);
     const tools = await this.#hasTools(host);
     return [
-      media ? mediaPrompt(tools && Boolean(await this.#deps.media?.available())) : null,
+      row?.media ? mediaPrompt(tools && Boolean(await this.#deps.media?.available())) : null,
       this.#deps.whatsapp?.prompt(runId, tools) ?? null,
+      askedToolsPrompt(storedAskedTools(row?.asked_tools), tools),
     ].filter(Boolean).join('\n\n') || null;
   }
 
@@ -787,7 +882,7 @@ export class RunService {
       const bridged = (run.provider === 'claude' || run.provider === 'codex') && python;
       const spoolDir = runner.layout(runId, spoolRoot).dir;
       const agent = this.buildAgent(run, row.prompt, attachmentContext, bridged ? spoolDir : null, {
-        toolsDir: python ? spoolDir : null, asked: await this.#askedFor(runId, row.media === 1, run.executionHost),
+        toolsDir: python && !run.delegatedBy ? spoolDir : null, asked: await this.#askedFor(runId, run.executionHost),
       });
       repository.setInjectable(runId, agent.injectable);
       const { outcome } = await runner.prepare({
@@ -942,6 +1037,7 @@ export class RunService {
       ...(resultOk !== undefined ? { resultOk } : {}),
       ...(resultSummary !== undefined ? { resultSummary } : {}),
     });
+    if (run.delegatedBy) this.#tellParent(run.delegatedBy, events.flatMap((event) => mirrored(runId, event)));
     this.#deps.bus.notify(runId);
     return { consumedBytes, events: events.length };
   }
@@ -1095,7 +1191,9 @@ export class RunService {
     if (!isTerminalStatus(previous.status)) {
       throw new JarvisError('CONFLICT', 'the run has not finished yet', { scope: { runId } });
     }
+    if (previous.delegatedBy) throw new JarvisError('CONFLICT', 'lo encargó otro agente: repite el trabajo que lo pidió', { scope: { runId } });
     const row = this.#deps.repository.row(runId);
+    const use = storedAskedTools(row?.asked_tools);
     const created = await this.create({
       workspaceId: previous.workspaceId,
       prompt: row?.prompt ?? '',
@@ -1103,6 +1201,7 @@ export class RunService {
       model: previous.model,
       effort: previous.effort ?? null,
       ...(row?.media ? { media: true } : {}),
+      ...(use ? { use } : {}),
     }, user, requestId);
     this.#deps.repository.db.prepare('UPDATE runs SET parent_run_id = ?, attempt = ? WHERE id = ?')
       .run(previous.id, previous.attempt + 1, created.run.id);

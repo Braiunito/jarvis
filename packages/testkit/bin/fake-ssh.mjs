@@ -17,7 +17,7 @@
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -105,7 +105,11 @@ for (const optional of ['git', 'python3']) {
 const socketName = `jarvis-${host}-${createHash('sha1').update(ROOT).digest('hex').slice(0, 8)}`;
 if (spec.tmux) {
   const wrapper = join(homeBin, 'tmux');
-  writeFileSync(wrapper, `#!/bin/sh\nexec /usr/bin/tmux -L ${socketName} "$@"\n`, { mode: 0o755 });
+  // Una vez y de golpe: reescribirlo en cada conexión falla (ETXTBSY) si otra lo está ejecutando.
+  if (!existsSync(wrapper)) {
+    writeFileSync(`${wrapper}.${process.pid}`, `#!/bin/sh\nexec /usr/bin/tmux -L ${socketName} "$@"\n`, { mode: 0o755 });
+    renameSync(`${wrapper}.${process.pid}`, wrapper);
+  }
 }
 for (const agent of spec.agents) {
   link(join(here, 'agents', `${agent}.mjs`), join(homeBin, agent));
@@ -139,6 +143,8 @@ const child = spawn(shellBin, shellArgs, {
   cwd: existsSync(homeDir) ? homeDir : undefined,
 });
 
+// Un mandato puede acabar sin leer lo que se le manda; al ssh de verdad le da igual.
+child.stdin.on('error', () => {});
 process.stdin.pipe(child.stdin);
 child.stdout.pipe(process.stdout);
 child.stderr.pipe(process.stderr);

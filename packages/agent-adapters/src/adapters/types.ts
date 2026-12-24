@@ -8,6 +8,8 @@ export interface BuildRunOptions {
   model?: string | null;
   effort?: string | null;
   resume?: boolean;
+  /** De usar y tirar: la CLI no guarda la sesión, o la deja fuera de sus listas. */
+  ephemeral?: boolean;
 }
 
 export interface BuildAttachOptions {
@@ -36,3 +38,12 @@ export interface AgentAdapter {
 }
 
 export const rawEvent = (payload: unknown): AgentEvent => ({ type: 'raw', payload });
+
+/**
+ * Lo que dice un agente lanzado por otro.
+ *
+ * No es un `text` a propósito: el texto de un trabajo es la respuesta a la persona, y de ahí salen su
+ * resumen y su aviso. Va con la herramienta que lo lanzó, para enseñarlo debajo de ella.
+ */
+export const subagentSaid = (parent: string, text: string): AgentEvent =>
+  ({ type: 'raw', payload: { subtype: 'subagent_text', tool_use_id: parent, text } });

@@ -44,6 +44,9 @@ export interface RunRow {
   acknowledged_by: string | null;
   starts_session: number | null;
   media: number;
+  asked_tools: string | null;
+  delegated_by: string | null;
+  delegated_call: string | null;
   effort: string | null;
   reported_model: string | null;
   reported_effort: string | null;
@@ -94,6 +97,7 @@ export const toRun = (row: RunRow): Run => ({
   resultSummary: row.result_summary,
   acknowledgedAt: row.acknowledged_at ?? null,
   startsSession: row.starts_session === 1,
+  delegatedBy: row.delegated_by ?? null,
   promptPreview: promptPreview(row.prompt),
   title: row.title ?? null,
 });
@@ -122,6 +126,8 @@ export interface NewRunRecord {
   /** Estrena la conversación en vez de continuarla. */
   startsSession?: boolean;
   media?: boolean;
+  askedTools?: string | null;
+  delegated?: { by: string; call: string; title: string } | null;
 }
 
 export interface EventInput {
@@ -144,13 +150,14 @@ export class RunRepository {
       (id, workspace_id, created_by, provider, session_id, prompt, work_host, execution_host,
        strategy, strategy_reason, cwd, permission_profile, model, status, attempt, parent_run_id,
        remote_name, remote_spool_dir, remote_cursor_bytes, last_event_seq, created_at, deadline_at,
-       starts_session, effort, media)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, 0, -1, ?, ?, ?, ?, ?)`).run(
+       starts_session, effort, media, asked_tools, delegated_by, delegated_call, title)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, 0, -1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       record.id, record.workspaceId, record.createdBy, record.provider, record.sessionId,
       record.prompt, record.workHost, record.executionHost, record.strategy, record.strategyReason,
       record.cwd, record.permissionProfile, record.model, record.attempt, record.parentRunId,
       record.remoteName, record.remoteSpoolDir, record.createdAt, record.deadlineAt,
       record.startsSession ? 1 : 0, record.effort ?? null, record.media ? 1 : 0,
+      record.askedTools ?? null, record.delegated?.by ?? null, record.delegated?.call ?? null, record.delegated?.title ?? null,
     );
   }
 
@@ -208,12 +215,12 @@ export class RunRepository {
   }
 
   listByWorkspace(workspaceId: string, limit = 50): Run[] {
-    return (this.#db.prepare('SELECT * FROM runs WHERE workspace_id = ? ORDER BY created_at DESC LIMIT ?')
+    return (this.#db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND delegated_by IS NULL ORDER BY created_at DESC LIMIT ?')
       .all(workspaceId, limit) as RunRow[]).map(toRun);
   }
 
   listRecent(limit = 50): Run[] {
-    return (this.#db.prepare('SELECT * FROM runs ORDER BY created_at DESC LIMIT ?')
+    return (this.#db.prepare('SELECT * FROM runs WHERE delegated_by IS NULL ORDER BY created_at DESC LIMIT ?')
       .all(limit) as RunRow[]).map(toRun);
   }
 
@@ -241,6 +248,12 @@ export class RunRepository {
       .all(...statuses) as RunRow[]).map(toRun);
   }
 
+  /** Los que encargó el agente de este trabajo, con la llamada que pidió cada uno. */
+  delegatedTo(runId: string): Array<{ call: string; run: Run }> {
+    return (this.#db.prepare('SELECT * FROM runs WHERE delegated_by = ? ORDER BY created_at').all(runId) as RunRow[])
+      .map((row) => ({ call: row.delegated_call ?? '', run: toRun(row) }));
+  }
+
   setTitle(runId: string, title: string | null): void {
     this.#db.prepare('UPDATE runs SET title = ? WHERE id = ?').run(title, runId);
   }
@@ -248,13 +261,14 @@ export class RunRepository {
   /** Los modelos que se han pedido al mandar trabajo, con la última vez que se pidió cada uno. */
   modelsUsed(): Array<{ provider: string; model: string; at: string }> {
     return this.#db.prepare(
-      "SELECT provider, model, MAX(created_at) AS at FROM runs WHERE model IS NOT NULL AND model <> '' GROUP BY provider, model",
+      "SELECT provider, model, MAX(created_at) AS at FROM runs WHERE model IS NOT NULL AND model <> '' AND delegated_by IS NULL GROUP BY provider, model",
     ).all() as Array<{ provider: string; model: string; at: string }>;
   }
 
+  /** Los que lanzó la persona. Los encargados tienen su propio tope, por trabajo. */
   countActive(): number {
     return (this.#db.prepare(
-      "SELECT COUNT(*) AS n FROM runs WHERE status IN ('queued','preparing','running','waiting','cancelling')",
+      "SELECT COUNT(*) AS n FROM runs WHERE delegated_by IS NULL AND status IN ('queued','preparing','running','waiting','cancelling')",
     ).get() as { n: number }).n;
   }
 
@@ -265,12 +279,14 @@ export class RunRepository {
    * contexto divergente y ficheros editados en conflicto, con una respuesta que ni siquiera
    * corresponde al orden que se ve en Jarvis. El turno es por conversación, no global.
    *
+   * Un agente encargado tampoco cuenta: no toca la sesión, y trabaja mientras lo espera quien sí.
+   *
    * `queued` no cuenta: un trabajo en cola todavía no ha tocado nada. Se ordena por creación para
    * que la cola sea la que se ve, primero el que llegó primero.
    */
   activeInWorkspace(workspaceId: string, exceptRunId?: string): { id: string; status: string } | null {
     const row = this.#db.prepare(
-      "SELECT id, status FROM runs WHERE workspace_id = ? AND id <> ?"
+      "SELECT id, status FROM runs WHERE workspace_id = ? AND id <> ? AND delegated_by IS NULL"
       + " AND status IN ('preparing','running','waiting','cancelling')"
       + ' ORDER BY created_at LIMIT 1',
     ).get(workspaceId, exceptRunId ?? '') as { id: string; status: string } | undefined;
@@ -289,6 +305,13 @@ export class RunRepository {
       payload: JSON.parse(row.payload_json) as unknown,
       ...(row.compacted ? { compacted: true } : {}),
     }));
+  }
+
+  /** Lo último de lo que se quejó el agente: más útil que el código con el que salió su proceso. */
+  lastAgentError(runId: string): string | null {
+    const row = this.#db.prepare("SELECT payload_json FROM run_events WHERE run_id = ? AND type = 'agent.error' ORDER BY seq DESC LIMIT 1").get(runId) as { payload_json: string } | undefined;
+    const message = row ? (JSON.parse(row.payload_json) as { message?: unknown }).message : null;
+    return typeof message === 'string' && message.trim() ? message : null;
   }
 
   /**

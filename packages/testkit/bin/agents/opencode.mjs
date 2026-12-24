@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** Un `opencode run` falso: los registros que emite opencode 1.17 con --format json. */
+/** Un `opencode run` falso: los registros que emite opencode 2.4 con --format json. */
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -17,7 +17,7 @@ if (argv[0] === 'session' && argv[1] === 'delete') {
   rmSync(file);
   process.exit(0);
 }
-if (argv.includes('--archived')) {
+if (argv.includes('--archived') && argv.includes('--session')) {
   mkdirSync(kept, { recursive: true });
   writeFileSync(join(kept, sessionID), '');
   const { oneShotAnswer, readStdin } = await import('./one-shot.mjs');
@@ -28,6 +28,14 @@ if (argv.includes('--archived')) {
 }
 
 emit({ type: 'step_start', sessionID, part: { type: 'step-start' } });
-emit({ type: 'text', sessionID, part: { type: 'text', text: `hecho: ${prompt.slice(0, 120)}` } });
+// Desde la 2, las herramientas son `tool_use` y salen de una vez, ya acabadas.
+emit({ type: 'tool_use', sessionID, part: { type: 'tool', id: 'oc_1', tool: 'read', state: { status: 'completed', input: { path: 'src/pedidos.ts' }, output: '1: export {}' } } });
+if (prompt.includes('@@agentes')) {
+  emit({ type: 'tool_use', sessionID, part: { type: 'tool', id: 'oc_2', tool: 'subagent', state: { status: 'completed',
+    input: { agent: 'explore', description: 'Buscar dónde se cierra el pool', prompt: 'Busca pool.end en src.' }, output: 'The subagent is working in the background (sessionID: ses_x). You will receive a message when it goes idle.' } } });
+}
+emit({ type: 'step_finish', sessionID, part: { type: 'step-finish', reason: 'tool-calls', tokens: { total: 5 }, cost: 0 } });
+emit({ type: 'step_start', sessionID, part: { type: 'step-start' } });
+emit({ type: 'text', sessionID, part: { type: 'text', text: `hecho: ${prompt.slice(-200)}` } });
 emit({ type: 'step_finish', sessionID,
   part: { type: 'step-finish', reason: 'stop', tokens: { total: 10 }, cost: 0 } });

@@ -4,6 +4,18 @@ Todas las entradas describen **qué cambió para quien usa esto**, no qué fiche
 
 ## [0.1.0] — en curso · migración desde LiteChat
 
+### Añadido — ver trabajar a los agentes, y encargarles cosas (2026-12-24)
+
+- **Una fila por agente.** Cuando Claude, Codex u OpenCode reparten el trabajo, se ve a cada uno: qué se le pidió, qué
+  está haciendo, cuánto lleva y cómo acabó. Se abre para leer sus pasos y su informe, y arriba dice cuántos trabajan.
+- **Cualquier agente puede encargarle una tarea a otro**, también de otra marca o en otra máquina, y seguir con lo que le
+  cuente. Por defecto sólo mira, nunca puede más que quien lo lanza, y se para con él. No ve WhatsApp.
+- **Un solo botón de Herramientas** en la caja de escribir, en vez de uno por cosa: marcas vídeos y audios, WhatsApp,
+  otros agentes, la Sala o el aviso al teléfono, y en ese mensaje las tiene que usar. Por su cuenta las sigue usando
+  cuando le hacen falta.
+- **Arreglado**: si la red se cortaba justo al contestarle a un agente, se quedaba esperando hasta una hora.
+  *(docs/tools.md. Migración 39: volver a la versión anterior exige restaurar la copia.)*
+
 ### Añadido — los agentes le piden cosas a Jarvis (2026-12-24)
 
 - **Leer tu WhatsApp, si le dejas.** El botón nuevo de la caja de escribir: eliges los chats y vale sólo para ese

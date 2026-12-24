@@ -6,6 +6,9 @@
  * ahora mismo. Es una función de datos a datos: se prueba sin navegador y la usan igual el hilo,
  * la pantalla de Trabajo y la lista de sesiones.
  *
+ * Un paso puede ser otro agente trabajando. Lo que hace él llega mezclado con lo demás, marcado con la
+ * herramienta que lo lanzó: aquí se cuelga de ella y no cuenta como hecho por el principal.
+ *
  * Tres cosas de los eventos que hay que saber para leerlos:
  *   · Claude manda dos por herramienta —empieza, con nombre y entrada; termina, sólo con el id—, y
  *     Codex uno solo ya terminado;
@@ -13,7 +16,7 @@
  *   · lo que llega como `agent.raw` es de todo: tareas en segundo plano, reintentos de la API,
  *     compactaciones, cuotas. Lo que importa se cuenta; lo demás queda en el registro.
  */
-import type { RunEvent } from '@jarvis/contracts';
+import type { Provider, RunEvent } from '@jarvis/contracts';
 import { assistantNotice, readMessage } from '@jarvis/contracts/human-text';
 import { mediaIdIn } from '@jarvis/contracts/media';
 import { jarvisTool, type JarvisTool } from '@jarvis/contracts/tools';
@@ -44,11 +47,35 @@ export interface Step {
   progress: string | null;
   /** Mandó ver un vídeo o un audio: `''` mientras lo ven, y después el informe que se puede abrir. */
   media?: string;
+  /** El paso es otro agente trabajando. */
+  agent?: AgentWork;
+}
+
+/** Un agente lanzado por el que trabaja, lo haya hecho con lo suyo o con la herramienta de Jarvis. */
+export interface AgentWork {
+  /** «Explore», «revisor»: de qué clase es, cuando la clase dice algo. */
+  type: string | null;
+  model: string | null;
+  /** Lo que se le pidió, entero, si el evento todavía lo guarda. */
+  brief: string | null;
+  steps: Step[];
+  /** Lo último que dijo; cuando acaba, su informe. */
+  report: string | null;
+  /** Lo encargó con la herramienta de Jarvis: puede ser otra CLI y estar en otra máquina. */
+  ours: boolean;
+  provider: Provider | null;
+  host: string | null;
+  /** Su propio trabajo en Jarvis, para abrirlo entero. */
+  run: string | null;
+  /** El trabajo acabó sin que se contara cómo le fue a éste. */
+  lost?: boolean;
 }
 
 export type FlowItem =
   | { kind: 'say'; key: string; seq: number; at: string; text: string }
   | { kind: 'steps'; key: string; steps: Step[] }
+  /** Los agentes que lanzó seguidos, que casi siempre trabajan a la vez. */
+  | { kind: 'agents'; key: string; steps: Step[] }
   /** Un mensaje de la persona que entró a mitad de turno. */
   | { kind: 'steer'; key: string; at: string; text: string }
   | { kind: 'notice'; key: string; tone: 'info' | 'warn' | 'danger'; text: string; detail?: string };
@@ -125,30 +152,35 @@ const OURS: Record<JarvisTool, (data: Record<string, unknown>, hint: string) => 
   sala_leer: (data) => (data['esperar'] ? told('read', 'Esperó respuesta en la Sala', 'Esperando respuesta en la Sala', str(data['sala'])) : told('read', 'Leyó la Sala', 'Leyendo la Sala', str(data['sala']))),
   sala_escribir: (data) => told('agent', 'Escribió en la Sala', 'Escribiendo en la Sala', str(data['mensaje'])),
   avisar: (data) => told('run', 'Te avisó', 'Avisándote', str(data['titulo'])),
+  encargar: (data, hint) => told('agent', `Encargó a ${providerName(data['agente']) ?? 'otro agente'}`, `${providerName(data['agente']) ?? 'Otro agente'} está con`, str(data['titulo']) || hint),
 };
+
+const PROVIDERS: Record<Provider, string> = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode' };
+const asProvider = (value: unknown): Provider | null => (typeof value === 'string' && value in PROVIDERS ? value as Provider : null);
+export const providerName = (value: unknown): string | null => { const id = asProvider(value); return id && PROVIDERS[id]; };
 
 /** Qué hizo una herramienta, en palabras. Lo que no se conoce se cuenta por su nombre. */
 export function tellTool(name: string, input: unknown, hint = ''): Told {
   const data = bag(input);
   const ours = jarvisTool(name);
   if (ours) return OURS[ours](data, hint);
-  const path = shortPath(str(data['file_path']) || str(data['notebook_path']) || str(data['path']) || (hint.includes('/') && !hint.includes(' ') ? hint : ''));
+  const path = shortPath(str(data['file_path']) || str(data['filePath']) || str(data['notebook_path']) || str(data['path']) || (hint.includes('/') && !hint.includes(' ') ? hint : ''));
   switch (name) {
-    case 'Read': case 'NotebookRead': return told('read', 'Leyó', 'Leyendo', path || hint);
-    case 'Grep': case 'Glob': case 'LS': return told('read', 'Buscó', 'Buscando', str(data['pattern']) || path || hint);
+    case 'Read': case 'NotebookRead': case 'read': return told('read', 'Leyó', 'Leyendo', path || hint);
+    case 'Grep': case 'Glob': case 'LS': case 'grep': case 'glob': case 'list': return told('read', 'Buscó', 'Buscando', str(data['pattern']) || path || hint);
     case 'Edit': case 'MultiEdit': case 'NotebookEdit': return told('edit', 'Editó', 'Editando', path || hint);
-    case 'Write': return told('edit', 'Escribió', 'Escribiendo', path || hint);
+    case 'Write': case 'write': return told('edit', 'Escribió', 'Escribiendo', path || hint);
     case 'edit': case 'apply_patch': case 'patch': return told('edit', 'Editó', 'Editando', patchTargets(input) || path || hint);
     case 'Bash': case 'shell': case 'bash': case 'exec': return shell(input, hint);
     case 'BashOutput': case 'TaskOutput': case 'Monitor': return told('run', 'Esperó', 'Esperando', str(data['description']) || hint || 'una tarea en segundo plano');
     case 'KillShell': case 'KillBash': case 'TaskStop': return told('run', 'Paró', 'Parando', 'una tarea en segundo plano');
-    case 'WebSearch': return told('web', 'Buscó en la web', 'Buscando en la web', str(data['query']) || hint);
-    case 'WebFetch': return told('web', 'Abrió', 'Abriendo', str(data['url']).replace(/^https?:\/\/(?:www\.)?/, '') || hint);
-    case 'Agent': case 'Task': return told('agent', 'Encargó a otro agente', 'Otro agente está con', str(data['description']) || hint);
+    case 'WebSearch': case 'websearch': return told('web', 'Buscó en la web', 'Buscando en la web', str(data['query']) || hint);
+    case 'WebFetch': case 'webfetch': return told('web', 'Abrió', 'Abriendo', str(data['url']).replace(/^https?:\/\/(?:www\.)?/, '') || hint);
+    case 'Agent': case 'Task': return told('agent', 'Encargó a otro agente', str(data['description']) || hint ? 'Otro agente está con' : 'Otro agente está trabajando', str(data['description']) || hint);
     case 'SendMessage': return told('agent', 'Escribió a otro agente', 'Escribiendo a otro agente', str(data['summary']) || str(data['to']) || hint);
     case 'Workflow': return told('agent', 'Lanzó un flujo de agentes', 'Con un flujo de agentes', str(data['name']) || hint);
-    case 'Skill': return told('other', 'Usó la skill', 'Usando la skill', str(data['skill']) || hint);
-    case 'TodoWrite': case 'TaskCreate': case 'TaskUpdate': case 'TaskList': case 'TaskGet':
+    case 'Skill': case 'skill': return told('other', 'Usó la skill', 'Usando la skill', str(data['skill']) || hint);
+    case 'TodoWrite': case 'TaskCreate': case 'TaskUpdate': case 'TaskList': case 'TaskGet': case 'todowrite':
       return told('other', 'Ordenó sus tareas', 'Ordenando sus tareas', str(data['subject']));
     case 'ToolSearch': return told('other', 'Buscó herramientas', 'Buscando herramientas', str(data['query']) || hint);
     case 'AskUserQuestion': return told('other', 'Preguntó', 'Preguntando', '');
@@ -192,6 +224,30 @@ const outputText = (output: unknown): string | null => {
   return typeof output === 'string' ? output : JSON.stringify(output, null, 2);
 };
 
+/** El informe de un agente, sin el aviso ni los datos que la CLI le pone alrededor para el principal. */
+export function reportText(output: unknown): string | null {
+  let text = outputText(output) ?? '';
+  // Los eventos de antes guardaban la lista de bloques tal cual.
+  if (text.startsWith('[{')) {
+    try { text = (JSON.parse(text) as Array<{ text?: unknown }>).map((block) => str(block.text)).join('\n'); } catch { /* Se enseña como vino. */ }
+  }
+  const framed = /\[Subagent hand-back\][^\n]*\n([\s\S]*)$/.exec(text)?.[1];
+  if (framed !== undefined) text = framed.replace(/^ {2}/gm, '');
+  return text.replace(/^Informe de [^\n]*:\n+/, '').replace(/\n+agentId: \S+[\s\S]*$/, '').trim() || null;
+}
+
+/** Quién es el agente que se lanza, según con qué se lanzó. `null` si la herramienta no lanza ninguno. */
+function agentOf(name: string, input: unknown): AgentWork | null {
+  const data = bag(input);
+  const work = { steps: [], report: null, run: null, ours: jarvisTool(name) === 'encargar' };
+  if (work.ours) {
+    return { ...work, type: null, model: str(data['modelo']) || null, brief: str(data['encargo']) || null, provider: asProvider(data['agente']), host: str(data['maquina']) || null };
+  }
+  if (name !== 'Agent' && name !== 'Task') return null;
+  const type = str(data['subagent_type']) || str(data['agent']);
+  return { ...work, type: /^(?:general(?:-purpose)?|default)?$/.test(type) ? null : type, model: str(data['model']) || null, brief: str(data['prompt']) || null, provider: null, host: null };
+}
+
 const FINISHED: Record<string, StepStatus> = { completed: 'ok', success: 'ok', ok: 'ok', error: 'error', failed: 'error', declined: 'error' };
 
 /** Lee los eventos de un trabajo. `items` va en orden; `steps`, los pasos sueltos para la cinta. */
@@ -200,6 +256,8 @@ export function readActivity(events: readonly RunEvent[]): Activity {
   const steps: Step[] = [];
   const byTool = new Map<string, Step>();
   const byTask = new Map<string, Step>();
+  /** Encargos de Jarvis que ya empezaron y cuya herramienta todavía no ha salido en el registro. */
+  const unclaimed: Bag[] = [];
   let outcome: Outcome | null = null;
   let model: string | null = null;
   let from: number | null = null;
@@ -208,9 +266,10 @@ export function readActivity(events: readonly RunEvent[]): Activity {
 
   const addStep = (step: Step): void => {
     steps.push(step);
+    const kind = step.agent ? 'agents' : 'steps';
     const tail = items.at(-1);
-    if (tail?.kind === 'steps') tail.steps.push(step);
-    else items.push({ kind: 'steps', key: `p${step.seq}`, steps: [step] });
+    if (tail?.kind === kind) tail.steps.push(step);
+    else items.push({ kind, key: `p${step.seq}`, steps: [step] });
   };
   const notice = (event: RunEvent, tone: 'info' | 'warn' | 'danger', text: string, detail?: string, group?: string): void => {
     const key = group ?? `n${event.seq}`;
@@ -279,7 +338,7 @@ export function readActivity(events: readonly RunEvent[]): Activity {
         if (payload['to'] === 'timed_out') notice(event, 'danger', 'Agotó su plazo y se detuvo');
         break;
       case 'agent.raw':
-        readRaw(event, at, bag(payload['payload'] ?? payload));
+        readRaw(event, at, bag(payload['payload'] ?? payload['task'] ?? payload));
         break;
       default: break;
     }
@@ -288,22 +347,38 @@ export function readActivity(events: readonly RunEvent[]): Activity {
   function readTool(event: RunEvent, at: number, payload: Bag): void {
     const tool = bag(payload['tool']);
     const id = str(tool['id']);
-    const status = FINISHED[str(tool['status'])] ?? 'running';
+    let status = FINISHED[str(tool['status'])] ?? 'running';
     const known = id ? byTool.get(id) : undefined;
     if (known && !str(tool['name'])) { finish(known); return; }
     if (known) { finish(known); return; }
     // El final de una herramienta cuyo principio ya no está: no hay nada que contar de ella.
     if (!str(tool['name'])) return;
+    const parent = str(tool['parent']);
+    const owner = parent ? byTool.get(parent) ?? byTask.get(parent) : undefined;
+    // De un agente que no se sabe quién lanzó: contarlo como del principal sería mentir.
+    if (parent && !owner?.agent) return;
     const input = tool['input'];
-    const words = tellTool(str(tool['name']), bag(input)['truncated'] === true ? parsePreview(bag(input)['preview']) : input, str(tool['hint']));
+    const seen = bag(input)['truncated'] === true ? parsePreview(bag(input)['preview']) : input;
+    const words = tellTool(str(tool['name']), seen, str(tool['hint']));
+    const agent = agentOf(str(tool['name']), seen);
+    const background = bag(input)['run_in_background'] === true;
+    // OpenCode lo cuenta en un solo evento, ya «completado»: lo que acabó es lanzarlo.
+    if (background && status === 'ok') status = 'running';
     const step: Step = {
       key: id || `e${event.seq}`, seq: event.seq, ...words, status, from: at, to: status === 'running' ? null : at,
       input: inputText(input), output: outputText(tool['output']), truncated: tool['truncated'] === true,
-      background: bag(input)['run_in_background'] === true, progress: null,
+      background, progress: null,
+      ...(agent ? { agent } : {}),
       ...(jarvisTool(str(tool['name'])) === 'ver_medio' ? { media: reportOf(tool) } : {}),
     };
     if (id) byTool.set(id, step);
-    addStep(step);
+    if (agent && status !== 'running') agent.report = reportText(tool['output']);
+    if (owner?.agent) {
+      owner.agent.steps.push(step);
+      // Le escribieron después de acabar y ha vuelto al trabajo.
+      if (owner.status === 'ok' && owner.background && status === 'running') { owner.status = 'running'; owner.to = null; }
+    } else addStep(step);
+    if (agent?.ours) claim(step);
 
     function finish(target: Step): void {
       // Codex no dice qué busca hasta que ha buscado.
@@ -314,13 +389,36 @@ export function readActivity(events: readonly RunEvent[]): Activity {
       if (status === 'running') return;
       // Lanzar algo en segundo plano «termina» al instante: lo que dura es la tarea.
       if (target.background && status === 'ok') return;
+      if (target.agent) target.agent.report = reportText(tool['output']) ?? target.agent.report;
       target.status = status;
       target.to = at;
     }
   }
 
+  /** Une un encargo de Jarvis con la herramienta que lo pidió: comparten título y se lanzan en orden. */
+  function matches({ agent, target }: Step, raw: Bag): boolean {
+    return agent?.ours === true && !agent.run && target === flat(str(raw['title'])) && (!agent.provider || agent.provider === raw['agent']);
+  }
+  function claim(step: Step): void {
+    const index = unclaimed.findIndex((raw) => matches(step, raw));
+    if (index >= 0) link(step, unclaimed.splice(index, 1)[0]!);
+  }
+  function link(step: Step, raw: Bag): void {
+    byTask.set(str(raw['task_id']), step);
+    step.agent!.run = str(raw['task_id']);
+    step.agent!.provider ??= asProvider(raw['agent']);
+    step.agent!.host = str(raw['host']) || step.agent!.host;
+    step.agent!.model = str(raw['model']) || step.agent!.model;
+  }
+
   function readRaw(event: RunEvent, at: number, raw: Bag): void {
     const subtype = str(raw['subtype']);
+    if (subtype === 'task_started' && str(raw['title'])) {
+      const waiting = steps.find((one) => matches(one, raw));
+      if (waiting) link(waiting, raw);
+      else unclaimed.push(raw);
+      return;
+    }
     const step = byTool.get(str(raw['tool_use_id'])) ?? byTask.get(str(raw['task_id']));
     if (step && str(raw['task_id'])) byTask.set(str(raw['task_id']), step);
     if (num(raw['max_retries']) !== null && num(raw['attempt']) !== null) {
@@ -339,12 +437,14 @@ export function readActivity(events: readonly RunEvent[]): Activity {
     const quota = bag(raw['rate_limit_info']);
     if (str(quota['status']) === 'rejected') { notice(event, 'warn', 'La cuenta llegó a su límite de uso', undefined, 'quota'); return; }
     if (!step) return;
+    if (subtype === 'subagent_text') { if (step.agent) step.agent.report = str(raw['text']).trim() || step.agent.report; return; }
     if (raw['is_backgrounded'] === true) step.background = true;
     const ended = FINISHED[str(raw['status'])] ?? (/^(?:killed|stopped)$/.test(str(raw['status'])) ? 'error' : null);
     if (ended && (subtype.includes('notification') || str(raw['summary']) || num(raw['duration_ms']) !== null)) {
       step.status = ended;
       step.to = at;
       step.progress = null;
+      if (step.agent) step.agent.report = reportText(raw['summary']) ?? step.agent.report;
     } else {
       const doing = str(raw['description']);
       const using = str(raw['last_tool_name']);
@@ -361,7 +461,7 @@ function parsePreview(preview: unknown): unknown {
   // Una entrada recortada llega como el principio de su JSON: lo primero suele ser justo la ruta.
   const text = str(preview);
   const found: Bag = {};
-  for (const match of text.matchAll(/"(file_path|path|command|description|query|url|pattern|subject|skill)"\s*:\s*"((?:[^"\\]|\\.)*)"/g)) {
+  for (const match of text.matchAll(/"(file_path|path|command|description|query|url|pattern|subject|skill|subagent_type|agente|titulo|maquina)"\s*:\s*"((?:[^"\\]|\\.)*)"/g)) {
     try { found[match[1]!] = JSON.parse(`"${match[2]}"`); } catch { found[match[1]!] = match[2]; }
   }
   return found;
@@ -369,8 +469,18 @@ function parsePreview(preview: unknown): unknown {
 
 /** Los pasos que se quedaron abiertos cuando el trabajo acabó no siguen en marcha. */
 export function settle(activity: Activity, live: boolean): Activity {
-  if (live || !activity.steps.some((step) => step.status === 'running')) return activity;
-  for (const step of activity.steps) if (step.status === 'running') { step.status = 'ok'; step.to ??= activity.last ?? step.from; }
+  if (live) return activity;
+  const close = (steps: Step[]): void => {
+    for (const step of steps) {
+      if (step.agent) close(step.agent.steps);
+      if (step.status !== 'running') continue;
+      step.status = 'ok';
+      // De un agente del que no se supo más no se inventa cuánto tardó.
+      if (step.agent) step.agent.lost = true;
+      else step.to ??= activity.last ?? step.from;
+    }
+  };
+  close(activity.steps);
   return activity;
 }
 
@@ -396,17 +506,23 @@ export function segmentsOf(activity: Activity, now: number, live: boolean): Segm
   const raw: Segment[] = [];
   let cursor = from;
   const push = (segment: Segment): void => { if (segment.to > segment.from) raw.push(segment); };
+  // Mientras espera a sus agentes no está pensando: ese rato es de ellos.
+  const helpers = activity.steps.filter((step) => step.agent && step.background);
+  const idle = (start: number, stop: number, label: string): void => {
+    const helped = helpers.some((step) => Math.min(stop, step.to ?? end) - Math.max(start, step.from) > (stop - start) / 2);
+    push({ cls: helped ? 'agent' : 'think', from: start, to: stop, failed: false, label: helped ? 'Agentes trabajando' : label });
+  };
   for (const step of activity.steps) {
     if (step.cls === 'think') continue;
     const start = Math.max(cursor, step.from);
     const stop = step.background ? step.from : step.to ?? end;
-    if (start - cursor >= THINK_MS) push({ cls: 'think', from: cursor, to: start, failed: false, label: 'Pensó' });
+    if (start - cursor >= THINK_MS) idle(cursor, start, 'Pensó');
     else if (start > cursor && raw.length) raw.at(-1)!.to = start;
     // Lo que no llegó a durar también pasó: se ve como una marca fina.
     push({ cls: step.cls, from: start, to: Math.max(stop, start + 1), failed: step.status === 'error', label: stepLabel(step) });
     cursor = Math.max(cursor, start + 1, stop);
   }
-  if (end - cursor >= THINK_MS) push({ cls: 'think', from: cursor, to: end, failed: false, label: live ? 'Pensando' : 'Pensó' });
+  if (end - cursor >= THINK_MS) idle(cursor, end, live ? 'Pensando' : 'Pensó');
   return raw.length > MAX_SEGMENTS ? squeeze(raw, from, end) : raw;
 }
 
@@ -442,16 +558,34 @@ const COUNT_WORDS: Array<[StepClass, string, string]> = [
 /** Cuántos pasos de cada clase, en palabras. Es la leyenda de la cinta y su versión sin colores. */
 export function countSteps(steps: readonly Step[]): Array<{ cls: StepClass; count: number; text: string }> {
   return COUNT_WORDS.flatMap(([cls, one, many]) => {
-    const count = steps.filter((step) => step.cls === cls).length;
+    // Escribir a otro agente es de esa clase por su color, pero no es un agente más.
+    const count = steps.filter((step) => (step.cls === 'agent' && !step.agent ? 'other' : step.cls) === cls).length;
     return count ? [{ cls, count, text: `${count} ${count === 1 ? one : many}` }] : [];
   });
 }
 
 export const failures = (steps: readonly Step[]): number => steps.filter((step) => step.status === 'error').length;
 
+/** En qué anda un agente encargado, en pocas palabras. */
+export function agentState(step: Step): string {
+  const work = step.agent!;
+  const count = work.steps.length === 1 ? '1 paso' : `${work.steps.length} pasos`;
+  if (step.status === 'error') return work.steps.length ? `Falló tras ${count}` : 'Falló';
+  if (work.lost) return 'No contó cómo acabó';
+  if (step.status === 'ok') return work.steps.length ? `Terminó en ${count}` : 'Terminó';
+  const doing = [...work.steps].reverse().find((one) => one.status === 'running');
+  if (doing) return stepLabel(doing);
+  return step.progress ?? (work.steps.length ? 'Pensando' : 'Empezando');
+}
+
 /** Qué está haciendo ahora mismo y desde cuándo. */
 export function currentStep(activity: Activity): { label: string; since: number | null; cls: StepClass } {
-  const running = [...activity.steps].reverse().find((step) => step.status === 'running' && !step.background);
+  const running = [...activity.steps].reverse().find((step) => step.status === 'running' && !step.background && !step.agent);
+  const agents = activity.steps.filter((step) => step.agent && step.status === 'running');
+  if (agents.length) {
+    const words = agents.length === 1 ? ['1 agente trabajando', agents[0]!.target].filter(Boolean).join(': ') : `${agents.length} agentes trabajando`;
+    return { label: running ? `${words}; ${stepLabel(running)}` : words, since: Math.min(...agents.map((step) => step.from)), cls: 'agent' };
+  }
   if (running) return { label: stepLabel(running), since: running.from, cls: running.cls };
   const waiting = [...activity.steps].reverse().find((step) => step.status === 'running');
   const started = activity.steps.length > 0 || activity.items.length > 0 || activity.model !== null;
