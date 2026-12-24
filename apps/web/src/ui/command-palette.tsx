@@ -1,186 +1,141 @@
 /**
- * La paleta de comandos.
+ * Ir a cualquier sitio escribiendo lo que se recuerda: el nombre de una sesión, una máquina, «sala».
  *
- * Es el atajo del flujo que más se repite: volver a un contexto. Con Ctrl+K se escribe lo que se
- * recuerda —el nombre de un workspace, un host, «salud»— y se llega sin pasar por tres pantallas.
- *
- * Busca en lo que ya está cargado y, además, en el índice de sesiones: retomar trabajo no debería
- * exigir saber si esa sesión ya se abrió alguna vez.
+ * Con Ctrl+K, o con la lupa. Busca en lo que ya está abierto y, además, en el índice entero de
+ * sesiones: retomar trabajo no debería exigir saber si esa sesión ya se abrió alguna vez.
  */
-import type { JSX } from 'react';
-import { useEffect, useMemo, useState } from 'react';
-import { Command } from 'cmdk';
+import type { JSX, KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useHosts, useOpenWorkspace, useSessions, useWorkspaces } from '../api/queries.js';
 import { navigate } from '../router.js';
 import { terminalHref } from '../api/links.js';
-import { relativeTime } from './bits.jsx';
 import { openNewSession } from './new-session.jsx';
-import { ACTION_ICON, Glyph, NAV_ICON } from './icons.jsx';
+import { ACTION_ICON, Glyph, NAV_ICON, PROVIDER_ICON, type LucideIcon } from './icons.jsx';
+import { rank, type Candidate } from './palette-rank.js';
 import { sessionText } from './session-text.js';
+import { Sheet } from './sheet.jsx';
+
+const EVENT = 'jarvis:palette';
 
 /** Abrir la paleta desde cualquier parte, sin pasar el estado por media aplicación. */
-export const openCommandPalette = (): void => {
-  window.dispatchEvent(new Event('jarvis:palette'));
-};
+export const openCommandPalette = (): void => { window.dispatchEvent(new Event(EVENT)); };
 
-export function CommandPalette(): JSX.Element | null {
+const PLACES: Array<{ label: string; words: string; to: string; icon: LucideIcon }> = [
+  { label: 'Sesiones', words: 'inicio portada buscar', to: '/', icon: NAV_ICON.sessions },
+  { label: 'Trabajo', words: 'runs trabajos en curso historial', to: '/runs', icon: NAV_ICON.runs },
+  { label: 'Sala de máquinas', words: 'room agentes chat', to: '/machine-room', icon: NAV_ICON.room },
+  { label: 'Terminal', words: 'consola tmux ssh', to: '/terminal', icon: NAV_ICON.terminal },
+  { label: 'Alertas', words: 'avisos notificaciones campana', to: '/alerts', icon: NAV_ICON.alerts },
+  { label: 'Salud', words: 'estado diagnostico maquinas escudo', to: '/health', icon: NAV_ICON.health },
+];
+
+interface Entry extends Candidate { group: string; icon: LucideIcon; hint?: string; go: () => void }
+
+export function CommandPalette(): JSX.Element {
   const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setOpen((previous) => !previous); }
+    };
+    // Hay navegadores que se quedan Ctrl+K para su propia barra: un atajo que a veces no llega no
+    // puede ser la única puerta, y por eso además hay un botón.
+    const onRequest = (): void => setOpen(true);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener(EVENT, onRequest);
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener(EVENT, onRequest); };
+  }, []);
+
+  return (
+    <Sheet open={open} onClose={() => setOpen(false)} title="Ir a" className="palette">
+      <Finder onDone={() => setOpen(false)} />
+    </Sheet>
+  );
+}
+
+/** Se monta con la hoja: abrirla otra vez empieza en blanco. */
+function Finder({ onDone }: { onDone: () => void }): JSX.Element {
   const [query, setQuery] = useState('');
+  /** La fila a la que se llegó con las flechas o el ratón. Sin elegir, manda la primera. */
+  const [picked, setPicked] = useState<string | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const asked = query.trim();
   const workspaces = useWorkspaces();
   const hosts = useHosts();
   const openWorkspace = useOpenWorkspace();
   // Buscar en el índice sólo cuando hay algo escrito: cada pulsación no puede costar una consulta.
-  const sessions = useSessions(query.length >= 3 ? { q: query } : {});
+  const sessions = useSessions(asked.length >= 3 ? { q: asked } : {});
+  const open = openWorkspace.mutate;
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent): void => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault();
-        setOpen((previous) => !previous);
-      }
-      if (event.key === 'Escape') setOpen(false);
-    };
-    // Hay navegadores que se quedan Ctrl+K para su propia barra, así que además hay un botón: un
-    // atajo que a veces no llega no puede ser la única puerta.
-    const onRequest = (): void => setOpen(true);
-    window.addEventListener('keydown', onKey);
-    window.addEventListener('jarvis:palette', onRequest);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('jarvis:palette', onRequest);
-    };
-  }, []);
+  const entries = useMemo((): Entry[] => {
+    const go = (to: string) => (): void => { onDone(); navigate(to); };
+    const known = workspaces.data?.workspaces ?? [];
+    const opened = new Set(known.map((workspace) => `${workspace.ref.host}|${workspace.ref.provider}|${workspace.ref.sessionId}`));
+    const found = asked.length >= 3 ? (sessions.data?.sessions ?? [])
+      .filter((session) => !session.empty && !opened.has(`${session.ref.host}|${session.ref.provider}|${session.ref.sessionId}`)).slice(0, 8) : [];
+    return [
+      ...known.map((workspace): Entry => ({
+        key: workspace.id, group: 'Seguir con', icon: PROVIDER_ICON[workspace.ref.provider] ?? NAV_ICON.sessions, hint: workspace.ref.host,
+        label: sessionText(workspace.title) ?? 'Sin nombre todavía', words: `${workspace.ref.host} ${workspace.cwd ?? ''} ${workspace.ref.sessionId}`, go: go(`/w/${workspace.id}`),
+      })),
+      // El índice ya las encontró por lo que se habló en ellas: aquí no se vuelve a juzgar.
+      ...found.map((session): Entry => ({
+        key: `${session.ref.host}:${session.ref.sessionId}`, group: 'En las máquinas', icon: PROVIDER_ICON[session.ref.provider] ?? NAV_ICON.sessions, hint: session.ref.host, matched: true,
+        label: sessionText(session.workspaceTitle) ?? sessionText(session.title) ?? sessionText(session.preview) ?? 'Sin nombre todavía', words: session.cwd ?? '',
+        go: () => open({ ref: session.ref, cwd: session.cwd, title: sessionText(session.title) }, { onSuccess: (result) => go(`/w/${result.workspace.id}`)() }),
+      })),
+      { key: 'new', group: 'Hacer', icon: ACTION_ICON.new, label: 'Empezar una sesión', words: 'nueva crear de cero', go: () => { onDone(); openNewSession(); } },
+      ...(hosts.data?.hosts ?? []).filter((host) => host.tmux).map((host): Entry => ({
+        key: `tty:${host.host}`, group: 'Hacer', icon: NAV_ICON.terminal, label: `Terminal en ${host.host}`, words: host.providers.join(' '), hint: host.providers.join(', ') || 'sin agentes',
+        go: go(terminalHref({ host: host.host })),
+      })),
+      ...PLACES.map((place): Entry => ({ key: place.to, group: 'Pantallas', icon: place.icon, label: place.label, words: place.words, go: go(place.to) })),
+    ];
+  }, [asked.length, hosts.data, onDone, open, sessions.data, workspaces.data]);
 
-  const go = (to: string): void => {
-    setOpen(false);
-    setQuery('');
-    navigate(to);
+  // Sin escribir nada: lo último que se abrió y las pantallas. Escribiendo: lo que más se parece, primero.
+  const groups = useMemo(() => {
+    const shown = asked ? rank(entries, asked).slice(0, 30) : entries.filter((entry, index) => entry.group !== 'Seguir con' || index < 6);
+    const byGroup = new Map<string, Entry[]>();
+    for (const entry of shown) byGroup.set(entry.group, [...(byGroup.get(entry.group) ?? []), entry]);
+    return [...byGroup];
+  }, [asked, entries]);
+  const flat = groups.flatMap(([, rows]) => rows);
+  const active = flat.find((entry) => entry.key === picked) ?? flat[0];
+
+  const move = (event: ReactKeyboardEvent): void => {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === 'Enter') { event.preventDefault(); active?.go(); return; }
+    const at = active ? flat.indexOf(active) : -1;
+    const to = { ArrowDown: (at + 1) % flat.length, ArrowUp: (at - 1 + flat.length) % flat.length }[event.key];
+    if (to === undefined || !flat.length) return;
+    event.preventDefault();
+    setPicked(flat[to]!.key);
+    list.current?.querySelector(`[data-key="${CSS.escape(flat[to]!.key)}"]`)?.scrollIntoView({ block: 'nearest' });
   };
 
-  const knownWorkspaces = workspaces.data?.workspaces ?? [];
-  const openedKeys = useMemo(
-    () => new Set(knownWorkspaces.map((workspace) =>
-      `${workspace.ref.host}|${workspace.ref.provider}|${workspace.ref.sessionId}`)),
-    [knownWorkspaces],
-  );
-
-  if (!open) return null;
-
-  return (
-    <div className="palette-backdrop" role="presentation" onClick={() => setOpen(false)}>
-      <div className="palette" role="dialog" aria-modal="true" aria-label="Ir a"
-        onClick={(event) => event.stopPropagation()}>
-        <Command shouldFilter label="Ir a">
-          <Command.Input
-            autoFocus
-            value={query}
-            onValueChange={setQuery}
-            placeholder="Ir a una sesión, una terminal…"
-          />
-          <Command.List>
-            <Command.Empty>
-              {query.length >= 3 ? 'Nada con ese nombre.' : 'Escribe para buscar también en el índice.'}
-            </Command.Empty>
-
-            <Command.Group heading="Continuar">
-              {knownWorkspaces.slice(0, 6).map((workspace) => (
-                <Command.Item
-                  key={workspace.id}
-                  value={`${workspace.title ?? ''} ${workspace.ref.sessionId} ${workspace.ref.host}`}
-                  onSelect={() => go(`/w/${workspace.id}`)}
-                >
-                  <span className="row" style={{ gap: 8, flexWrap: 'nowrap', minWidth: 0 }}>
-                    <Glyph icon={ACTION_ICON.open} />
-                    <span className="palette-label">{sessionText(workspace.title) ?? workspace.ref.sessionId}</span>
-                  </span>
-                  <span className="palette-hint">
-                    {workspace.ref.provider} · {workspace.ref.host} · {relativeTime(workspace.lastOpenedAt)}
-                  </span>
-                </Command.Item>
-              ))}
-            </Command.Group>
-
-            {query.length >= 3 ? (
-              <Command.Group heading="Sesiones del índice">
-                {(sessions.data?.sessions ?? [])
-                  .filter((session) => !openedKeys.has(
-                    `${session.ref.host}|${session.ref.provider}|${session.ref.sessionId}`,
-                  ))
-                  // Una sesión donde nadie llegó a hablar no es un sitio al que volver: el agente
-                  // escribió el fichero al arrancar y ahí se quedó.
-                  .filter((session) => !session.empty)
-                  .slice(0, 6)
-                  .map((session) => (
-                    <Command.Item
-                      key={`${session.ref.host}:${session.ref.sessionId}`}
-                      value={`${session.title ?? ''} ${session.ref.sessionId}`}
-                      onSelect={() => {
-                        void openWorkspace.mutateAsync({
-                          ref: session.ref, cwd: session.cwd, title: sessionText(session.title),
-                        }).then((result) => go(`/w/${result.workspace.id}`));
-                      }}
-                    >
-                      <span className="row" style={{ gap: 8, flexWrap: 'nowrap', minWidth: 0 }}>
-                        <Glyph icon={ACTION_ICON.session} />
-                        <span className="palette-label">
-                          {sessionText(session.workspaceTitle) ?? sessionText(session.title) ?? session.ref.sessionId}
-                        </span>
-                      </span>
-                      <span className="palette-hint">
-                        abrir · {session.ref.provider} · {session.ref.host}
-                      </span>
-                    </Command.Item>
-                  ))}
-              </Command.Group>
-            ) : null}
-
-            <Command.Group heading="Terminales">
-              {(hosts.data?.hosts ?? []).filter((host) => host.tmux).map((host) => (
-                <Command.Item
-                  key={host.host}
-                  value={`terminal ${host.host}`}
-                  onSelect={() => go(terminalHref({ host: host.host }))}
-                >
-                  <span className="row" style={{ gap: 8, flexWrap: 'nowrap' }}>
-                    <Glyph icon={NAV_ICON.terminal} />
-                    Terminal en {host.host}
-                  </span>
-                  <span className="palette-hint">{host.providers.join(', ') || 'sin agentes'}</span>
-                </Command.Item>
-              ))}
-            </Command.Group>
-
-            <Command.Group heading="Empezar">
-              <Command.Item value="nueva sesion empezar de cero estrenar"
-                onSelect={() => { setOpen(false); openNewSession(); }}>
-                <span className="row" style={{ gap: 8, flexWrap: 'nowrap' }}>
-                  <Glyph icon={ACTION_ICON.new} />
-                  Empezar una sesión desde cero
-                </span>
-                <span className="palette-hint">elige agente, máquina y carpeta</span>
-              </Command.Item>
-            </Command.Group>
-
-            <Command.Group heading="Ir a">
-              <Command.Item value="sesiones inicio portada buscar" onSelect={() => go('/')}>
-                <span className="row" style={{ gap: 8, flexWrap: 'nowrap' }}>
-                  <Glyph icon={NAV_ICON.sessions} />Sesiones
-                </span>
-              </Command.Item>
-              <Command.Item value="runs trabajo" onSelect={() => go('/runs')}>
-                <span className="row" style={{ gap: 8, flexWrap: 'nowrap' }}>
-                  <Glyph icon={NAV_ICON.runs} />Trabajo en curso
-                </span>
-              </Command.Item>
-              <Command.Item value="alertas avisos notificaciones campana" onSelect={() => go('/alerts')}>
-                <span className="row" style={{ gap: 8, flexWrap: 'nowrap' }}>
-                  <Glyph icon={NAV_ICON.alerts} />Alertas
-                </span>
-              </Command.Item>
-            </Command.Group>
-          </Command.List>
-        </Command>
-      </div>
+  return <>
+    <div className="search-row">
+      <Glyph icon={ACTION_ICON.search} size={17} className="search-glyph" />
+      <input className="input" data-autofocus="" value={query} placeholder="Ir a una sesión, una terminal…" enterKeyHint="go" autoComplete="off" autoCorrect="off" spellCheck={false}
+        role="combobox" aria-label="Ir a" aria-expanded="true" aria-autocomplete="list" aria-controls={`${id}-list`} aria-activedescendant={active ? `${id}-${active.key}` : undefined}
+        onChange={(event) => { setQuery(event.target.value); setPicked(null); }} onKeyDown={move} />
     </div>
-  );
+    <div ref={list} id={`${id}-list`} className="palette-list" role="listbox" aria-label="Sitios">
+      {groups.map(([name, rows]) => (
+        <div key={name} role="group" aria-labelledby={`${id}-${name}`}>
+          <p className="palette-group" id={`${id}-${name}`}>{name}</p>
+          {rows.map((entry) => (
+            <div key={entry.key} id={`${id}-${entry.key}`} data-key={entry.key} className="option" role="option" aria-selected={entry === active}
+              onPointerMove={() => { if (entry !== active) setPicked(entry.key); }} onClick={entry.go}>
+              <Glyph icon={entry.icon} size={17} /><span className="grow truncate">{entry.label}</span>{entry.hint ? <span className="row-meta nowrap">{entry.hint}</span> : null}
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+    {flat.length === 0 ? <p className="palette-empty" role="status">{asked.length < 3 ? 'Sigue escribiendo para buscar en todas las sesiones.' : sessions.isFetching ? 'Buscando…' : 'Nada con ese nombre.'}</p> : null}
+    {openWorkspace.error ? <p className="notice danger" role="alert">No se pudo abrir: {openWorkspace.error.message}</p> : null}
+  </>;
 }

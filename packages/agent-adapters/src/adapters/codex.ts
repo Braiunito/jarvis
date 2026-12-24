@@ -35,7 +35,36 @@ interface CodexItem {
   exit_code?: number;
   changes?: unknown;
   path?: string;
+  status?: string;
+  query?: string;
+  server?: string;
+  tool?: string;
+  arguments?: unknown;
+  prompt?: string | null;
+  error?: { message?: string } | null;
 }
+
+/**
+ * Qué herramienta es un ítem de Codex, con el mismo nombre que le da Claude cuando es la misma cosa:
+ * quien enseña el trabajo no tiene por qué saber qué CLI lo hizo. `null` es que no es una herramienta.
+ *
+ * Los tipos llegan en dos formas, `web_search` en `codex exec --json` y `webSearch` en su app-server.
+ */
+function toolCall(item: CodexItem): { name: string; input: unknown } | null {
+  switch (item.type) {
+    case 'command_execution': case 'commandExecution': return { name: 'shell', input: item.command };
+    case 'file_change': case 'fileChange': return { name: 'edit', input: item.changes ?? item.path };
+    case 'web_search': case 'webSearch': return { name: 'WebSearch', input: { query: item.query ?? '' } };
+    case 'mcp_tool_call': case 'mcpToolCall': return { name: `mcp__${item.server ?? 'mcp'}__${item.tool ?? 'tool'}`, input: item.arguments ?? {} };
+    case 'dynamicToolCall': return { name: item.tool ?? 'herramienta', input: item.arguments ?? {} };
+    case 'imageView': return { name: 'Read', input: { file_path: item.path ?? '' } };
+    case 'collab_tool_call': case 'collabAgentToolCall': return { name: 'Agent', input: { description: item.prompt ?? '' } };
+    default: return null;
+  }
+}
+
+const failed = (item: CodexItem): boolean => item.status === 'failed' || item.status === 'declined' || Boolean(item.error)
+  || (/^command_?execution$/i.test(item.type ?? '') && item.exit_code !== 0);
 
 interface CodexRecord {
   type?: string;
@@ -96,31 +125,27 @@ export const codexAdapter: AgentAdapter = {
       case 'turn.started':
         return { type: 'raw', payload: record, note: 'turn started' };
 
+      /*
+       * El principio de una herramienta, para verla mientras corre y saber cuánto tardó. Comparte `id`
+       * con su final. Lo demás que empieza —un mensaje, un razonamiento— llega entero al completarse.
+       */
+      case 'item.started': {
+        const item = record.item ?? {};
+        const call = toolCall(item);
+        return call && item.id ? { type: 'tool', tool: { id: item.id, ...call, status: 'started' } } : null;
+      }
+
       case 'item.completed': {
         const item = record.item ?? {};
         if (item.type === 'agent_message') return { type: 'text', text: item.text ?? '' };
         if (item.type === 'reasoning') return { type: 'reasoning', text: item.text ?? item.summary ?? '' };
-        if (item.type === 'command_execution') {
+        if (item.type === 'contextCompaction') return { type: 'raw', payload: { subtype: 'compacted' }, note: 'context compacted' };
+        const call = toolCall(item);
+        if (call) {
+          const output = item.aggregated_output ?? item.output ?? item.error?.message;
           return {
             type: 'tool',
-            tool: {
-              ...(item.id ? { id: item.id } : {}),
-              name: 'shell',
-              input: item.command,
-              output: item.aggregated_output ?? item.output,
-              status: item.exit_code === 0 ? 'completed' : 'error',
-            },
-          };
-        }
-        if (item.type === 'file_change') {
-          return {
-            type: 'tool',
-            tool: {
-              ...(item.id ? { id: item.id } : {}),
-              name: 'edit',
-              input: item.changes ?? item.path,
-              status: 'completed',
-            },
+            tool: { ...(item.id ? { id: item.id } : {}), ...call, ...(output === undefined ? {} : { output }), status: failed(item) ? 'error' : 'completed' },
           };
         }
         return rawEvent(record);

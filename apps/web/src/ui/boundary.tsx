@@ -54,8 +54,7 @@ export class Boundary extends Component<Props, State> {
         <p className="boundary-head">
           <Glyph icon={ACTION_ICON.error} size={14} />
           <span>
-            Esto no se pudo mostrar ({this.props.what}). El resto de la conversación sigue
-            funcionando.
+            No se pudo mostrar {this.props.what}. Lo demás sigue funcionando.
           </span>
         </p>
         {/*
@@ -67,7 +66,7 @@ export class Boundary extends Component<Props, State> {
         {this.props.raw ? (
           <pre className="md-pre md-raw"><code>{this.props.raw}</code></pre>
         ) : null}
-        <p className="tiny faint" style={{ margin: 0 }}>{error.message}</p>
+        <p className="tiny faint">{error.message}</p>
       </div>
     );
   }

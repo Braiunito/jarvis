@@ -1,51 +1,34 @@
-import { test, type Page } from '@playwright/test';
-
-const nav = (page: Page, name: string | RegExp) =>
-  page.locator('.rail').getByRole('link', { name });
-
 /**
  * Capturas para revisar el aspecto a mano.
  *
- * No afirma nada —de eso se encargan los flujos— pero mirar la pantalla de verdad es la única
- * forma de ver que un icono se ha quedado solo en su línea o que un botón desapareció. Las
- * imágenes van a `evidence/` y no se versionan: cambian en cada ejecución.
+ * No afirma nada —de eso se encargan los flujos— pero mirar la pantalla de verdad es la única forma de
+ * ver que un icono se ha quedado solo en su línea. Van a `evidence/` y no se versionan.
  */
-test('capturas', async ({ page }, testInfo) => {
-  await page.goto('/');
-  await page.getByLabel('Usuario').fill('braian');
-  await page.getByLabel('Contraseña').fill('e2e-password-de-pruebas');
-  await page.getByRole('button', { name: 'Entrar' }).click();
-  await nav(page, 'Sesiones').click();
-  await page.waitForTimeout(1200);
-  await page.screenshot({ path: `evidence/ui-${testInfo.project.name}-sesiones-lista.png` });
+import { test, type Page } from '@playwright/test';
+import { go, login, openSession, openTerminal, PROMPT } from './consola.js';
 
-  await page.locator('.group-head').first().click();
-  await page.locator('.session-head', { hasText: /timeout del pool/i }).click();
-  await page.waitForTimeout(600);
-  await page.screenshot({ path: `evidence/ui-${testInfo.project.name}-sesiones.png` });
-
-  await page.getByRole('button', { name: 'Abrir', exact: true }).click();
-  // Un trabajo de verdad: sin eventos, la línea de tiempo no se puede mirar.
-  await page.getByLabel('Qué quieres que haga el agente').fill('@@slow:4 revisa el pool');
-  await page.getByRole('button', { name: 'Enviar' }).click();
-  await page.getByText('Terminado').first().waitFor({ timeout: 60_000 });
-  await page.waitForTimeout(800);
-  await page.screenshot({ path: `evidence/ui-${testInfo.project.name}-workspace.png`, fullPage: false });
-
-  // El detalle en crudo de un evento: lo que sustituye al volcado de JSON en la línea de tiempo.
-  const raw = page.locator('.event-more').first();
-  if (await raw.count()) {
-    await raw.click();
-    await page.waitForTimeout(600);
-    await page.screenshot({ path: `evidence/ui-${testInfo.project.name}-evento.png`, fullPage: false });
-    await page.keyboard.press('Escape');
-  }
-
-  await nav(page, /^Trabajo/).click();
-  await page.waitForTimeout(1200);
-  await page.screenshot({ path: `evidence/ui-${testInfo.project.name}-trabajo.png` });
-
-  await page.locator('.topbar').getByRole('link', { name: /^Salud/ }).click();
-  await page.waitForTimeout(1500);
-  await page.screenshot({ path: `evidence/ui-${testInfo.project.name}-salud.png`, fullPage: false });
-});
+for (const scheme of ['light', 'dark'] as const) {
+  test(`capturas en ${scheme === 'light' ? 'claro' : 'oscuro'}`, async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    const shoot = async (name: string, here: Page = page): Promise<void> => {
+      await here.waitForTimeout(700);
+      await here.screenshot({ path: `evidence/ui-${testInfo.project.name}-${scheme}-${name}.png` });
+    };
+    await login(page);
+    await page.locator('.session-row').first().waitFor();
+    await shoot('sesiones');
+    // Un trabajo de verdad: sin pasos, la cinta no se puede mirar.
+    await openSession(page, 'timeout del pool');
+    await page.getByLabel(PROMPT).fill('@@slow:4 revisa el pool');
+    await page.getByRole('button', { name: 'Enviar', exact: true }).click();
+    await page.getByRole('region', { name: 'Trabajo en marcha' }).getByRole('button', { name: 'Parar' }).waitFor();
+    await shoot('trabajando');
+    await page.getByRole('region', { name: 'Trabajo en marcha' }).waitFor({ state: 'detached', timeout: 60_000 });
+    await shoot('conversacion');
+    await go(page, 'Trabajo');
+    await shoot('trabajo');
+    for (const [name, path] of [['sala', '/machine-room'], ['alertas', '/alerts'], ['salud', '/health']] as const) { await page.goto(path); await shoot(name); }
+    await openTerminal(page);
+    await shoot('terminal');
+  });
+}

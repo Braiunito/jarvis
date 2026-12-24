@@ -19,83 +19,102 @@
  * Sin React a propósito: es una función de datos a datos y se prueba sin navegador.
  */
 import type { Run, TranscriptMessage } from '@jarvis/contracts';
-import { stripForkContext, stripForkPreview } from './fork-metadata.js';
+import {
+  assistantNotice, humanLine, isHuman, readMessage,
+  type HumanAttachment, type HumanNote, type HumanPart,
+} from '@jarvis/contracts/human-text';
 
-export type PromptAttachment = { name: string; mime: string; size: number | null };
+export type PromptAttachment = HumanAttachment;
+export type RoomNote = Extract<HumanNote, { kind: 'room' }>;
 
-/** Separa únicamente el preámbulo de adjuntos generado por Jarvis, no el texto del usuario. */
-export function parsePrompt(input: string): { text: string; attachments: PromptAttachment[] } {
-  const attachments: PromptAttachment[] = [];
-  // Lo que el arnés del agente inyecta (`<system-reminder>`) no lo escribió la persona.
-  const withoutHarness = input.replace(/<system-reminder>[^]*?<\/system-reminder>\s*/gi, '');
-  const withoutEnvironment = stripForkContext(withoutHarness.replace(/(?:\s*<jarvis_(canvas|room)_instructions>[^]*?<\/jarvis_\1_instructions>)+\s*$/i, ''))
-    .replace(/<environment_context>[^]*?<\/environment_context>/gi, '')
-    .replace(/<environment_context>[^]*$/i, '');
-  const text = withoutEnvironment.replace(/^\s*\[jarvis attachments\] The core staged these user-provided files on this execution host\.\r?\n(?:[^\n]*\n)*?(?=\s*\n|$)/i, (block) => {
-    for (const line of block.split('\n')) {
-      const match = line.match(/^\s*- "([^"]+)" \(([^,()]+),\s*(\d+) bytes\):/);
-      if (match) attachments.push({ name: match[1]!, mime: match[2]!, size: Number(match[3]) });
-    }
-    return '';
-  }).trim();
-  return { text, attachments };
+/** Lo que escribió la persona —con lo que pegó— y lo que adjuntó. */
+export function parsePrompt(input: string): { text: string; parts: HumanPart[]; attachments: PromptAttachment[] } {
+  const message = readMessage(input);
+  return { text: textOf(message.parts), parts: message.parts, attachments: message.attachments };
 }
 
+const textOf = (parts: HumanPart[]): string => parts.map((part) => part.text).join('\n\n');
+
+interface TurnBase {
+  key: string;
+  prompt: string | null;
+  /** Lo mismo que `prompt`, separando lo escrito de lo pegado: se pintan distinto. */
+  parts: HumanPart[];
+  answer: string | null;
+  attachments: PromptAttachment[];
+  /** Mensajes de una sala que abrieron el turno: no los escribió quien mira, y se dice de quién son. */
+  room?: RoomNote[];
+}
 
 export type Turn =
-  | {
+  | TurnBase & {
     kind: 'run';
-    key: string;
     at: string;
-    prompt: string | null;
-    answer: string | null;
-    attachments: PromptAttachment[];
     /** Texto de la transcripción vinculado al trabajo, cuando el índice lo conoce. */
     messages?: TranscriptMessage[];
     run: Run;
   }
-  | {
+  | TurnBase & {
     kind: 'transcript';
-    key: string;
     at: string | null;
-    prompt: string | null;
-    answer: string | null;
-    attachments: PromptAttachment[];
     messages: TranscriptMessage[];
   };
+
+type TranscriptTurn = Extract<Turn, { kind: 'transcript' }>;
 
 const ACTIVE = new Set(['queued', 'preparing', 'running', 'cancelling', 'waiting']);
 
 const normalize = (text: string): string => text.replace(/\s+/g, ' ').trim().toLowerCase();
 
-/** Lo que la persona escribió de verdad: no un `/comando` ni su salida. */
-const isPrompt = (message: TranscriptMessage): boolean =>
-  message.role === 'user' && message.kind === 'text' && message.text.trim().length > 0;
-
 const isAnswer = (message: TranscriptMessage): boolean =>
-  message.role === 'assistant' && message.kind === 'text' && message.text.trim().length > 0;
+  message.role === 'assistant' && message.kind === 'text' && message.text.trim().length > 0
+  && assistantNotice(message.text) === null;
+
+/** Lo que abre turno: algo que escribió la persona, o un mensaje de una sala al que el agente contesta. */
+function opening(message: TranscriptMessage): { human: ReturnType<typeof readMessage> | null; room: RoomNote[] } | null {
+  if (message.role !== 'user') return null;
+  const read = readMessage(message.text);
+  if (message.kind === 'text' && isHuman(read)) return { human: read, room: [] };
+  const room = read.notes.filter((note): note is RoomNote => note.kind === 'room');
+  return room.length ? { human: null, room } : null;
+}
 
 /** Parte el transcript en turnos. Lo que hay antes del primer mensaje propio es un turno sin pregunta. */
-export function transcriptTurns(messages: TranscriptMessage[]): Array<Extract<Turn, { kind: 'transcript' }>> {
-  const turns: Array<Extract<Turn, { kind: 'transcript' }>> = [];
+export function transcriptTurns(messages: TranscriptMessage[]): TranscriptTurn[] {
+  const turns: TranscriptTurn[] = [];
   let current: TranscriptMessage[] = [];
+  let head: ReturnType<typeof opening> = null;
 
   const close = (): void => {
     if (current.length === 0) return;
-    const first = current[0] as TranscriptMessage;
-    const parsed = isPrompt(first) ? parsePrompt(first.text) : { text: '', attachments: [] };
-    const prompt = parsed.text || null;
+    const parts = head?.human?.parts ?? [];
     const answer = [...current].reverse().find(isAnswer)?.text ?? null;
     const at = current.find((message) => message.at)?.at ?? null;
-    turns.push({ kind: 'transcript', key: `t${turns.length}:${at ?? ''}`, at, prompt, answer, attachments: parsed.attachments, messages: current });
+    turns.push({
+      kind: 'transcript', key: `t${turns.length}:${at ?? ''}`, at, prompt: textOf(parts) || null, parts, answer,
+      attachments: head?.human?.attachments ?? [], messages: current,
+      ...(head?.room.length ? { room: head.room } : {}),
+    });
     current = [];
+    head = null;
   };
 
   for (const message of messages) {
-    if (isPrompt(message)) {
-      const parsed = parsePrompt(message.text);
-      if (!parsed.text && parsed.attachments.length === 0) continue;
+    // «No response requested.» y compañía: el agente cerró sin decir nada, y nada es lo que se enseña.
+    if (message.role === 'assistant' && assistantNotice(message.text)?.kind === 'silent') continue;
+    const opened = opening(message);
+    // Contexto que la herramienta le da al agente, o un mensaje que al limpiarlo se queda en nada.
+    if (message.role === 'user' && !opened && message.kind !== 'command' && message.kind !== 'command-output'
+      && readMessage(message.text).notes.every((note) => note.kind === 'context')) continue;
+    if (opened) {
+      // Varios mensajes de sala seguidos son una sola entrega: el agente los contesta juntos.
+      if (opened.room.length && head?.room.length && !current.some(isAnswer)) {
+        head.room.push(...opened.room);
+        current.push(message);
+        continue;
+      }
       close();
+      head = opened;
     }
     current.push(message);
   }
@@ -111,15 +130,32 @@ export function transcriptTurns(messages: TranscriptMessage[]): Array<Extract<Tu
  * fuera— y se exige que el turno no sea anterior al trabajo, para que dos peticiones iguales en
  * días distintos no se crucen.
  */
-function matches(turn: Extract<Turn, { kind: 'transcript' }>, run: Run): boolean {
-  if (!turn.prompt || !run.promptPreview) return false;
-  const a = normalize(parsePrompt(turn.prompt).text);
-  const b = normalize(parsePrompt(stripForkPreview(run.promptPreview)).text);
+function matches(turn: TranscriptTurn, run: Run): boolean {
+  const asked = turn.prompt ? humanLine(turn.parts.some((part) => part.kind === 'text')
+    ? turn.parts.filter((part) => part.kind === 'text').map((part) => part.text).join(' ') : turn.prompt) : null;
+  const wanted = humanLine(run.promptPreview);
+  if (!wanted) {
+    // Se mandaron ficheros sin una palabra: los une la hora, que es lo único que tienen en común.
+    if (asked || turn.attachments.length === 0 || !turn.at) return false;
+    const delta = Date.parse(turn.at) - Date.parse(run.startedAt ?? run.createdAt);
+    return delta >= -60_000 && delta <= 120_000;
+  }
+  if (!asked) return false;
+  const a = normalize(asked);
+  const b = normalize(wanted.replace(/…$/, ''));
   const probe = Math.min(80, a.length, b.length);
-  if (probe < 4 || a.slice(0, probe) !== b.slice(0, probe)) return false;
+  if (probe < Math.min(4, b.length) || a.slice(0, probe) !== b.slice(0, probe)) return false;
+  // Dos peticiones cortas que empiezan igual («sigue» y «sigue con el móvil») no son la misma.
+  if (probe < 80 && a.length !== b.length) return false;
   if (!turn.at) return true;
   // Un minuto de margen: el reloj de la máquina y el del core no son el mismo.
   return Date.parse(turn.at) >= Date.parse(run.createdAt) - 60_000;
+}
+
+/** Lo que se sabe de lo pedido cuando el trabajo aún no llegó al transcript: su vista previa. */
+function previewOf(run: Run): { parts: HumanPart[]; attachments: PromptAttachment[] } {
+  const read = readMessage(run.promptPreview, { preview: true });
+  return { parts: read.parts, attachments: read.attachments };
 }
 
 const runAnswer = (run: Run): string | null =>
@@ -172,7 +208,7 @@ export function buildTurns(messages: TranscriptMessage[], runs: Run[]): Turn[] {
     const run = runTurns.get(index);
     const entry: Turn = run
       ? {
-        kind: 'run', key: `r${run.id}`, at: run.createdAt, prompt: turn.prompt ?? (parsePrompt(stripForkPreview(run.promptPreview ?? '')).text || null),
+        kind: 'run', key: `r${run.id}`, at: run.createdAt, prompt: turn.prompt, parts: turn.parts,
         answer: runAnswer(run) ?? turn.answer, attachments: turn.attachments, messages: turn.messages, run,
       }
       : turn;
@@ -183,8 +219,9 @@ export function buildTurns(messages: TranscriptMessage[], runs: Run[]): Turn[] {
     // Un trabajo en marcha es el turno actual: va al final aunque su hora sea anterior a la del
     // último mensaje del transcript, que es lo que lo dejaba arriba de lo que acababa de pedirse.
     const current = ACTIVE.has(run.status);
+    const { parts, attachments } = previewOf(run);
     result.push({
-      turn: { kind: 'run', key: `r${run.id}`, at: run.createdAt, prompt: parsePrompt(stripForkPreview(run.promptPreview ?? '')).text || null, answer: runAnswer(run), attachments: parsePrompt(run.promptPreview ?? '').attachments, run },
+      turn: { kind: 'run', key: `r${run.id}`, at: run.createdAt, prompt: textOf(parts) || null, parts, answer: runAnswer(run), attachments, run },
       time: current ? Number.MAX_SAFE_INTEGER : Date.parse(run.createdAt),
       order: Number.MAX_SAFE_INTEGER,
     });

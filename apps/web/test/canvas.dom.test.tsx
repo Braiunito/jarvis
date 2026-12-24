@@ -15,7 +15,7 @@ it('abre el HTML en un marco aislado y permite editar la vista previa', async ()
     await act(async () => host.querySelector('button')!.click());
     expect(host.querySelector('iframe')).toBeNull();
     await act(async () => host.querySelector('button')!.click());
-    await act(async () => [...host.querySelectorAll('button')].find((button) => button.textContent === 'Editar código')!.click());
+    await act(async () => [...host.querySelectorAll('button')].find((button) => button.getAttribute('aria-label') === 'Editar el código')!.click());
     expect(host.querySelector('textarea')?.value).toBe('<h1>Hola</h1>');
     await act(async () => root.render(<MessageCanvases source={'Texto\n\n```jarvis-canvas\n<p>Anterior</p>\n```'} />));
     expect(host.querySelector('iframe')).not.toBeNull();

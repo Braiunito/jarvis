@@ -37,3 +37,6 @@ backups/
 # Lo que Claude Code lee de este proyecto y no puede publicarse: lleva la clave de la API de
 # alertas, y este repositorio es público.
 CLAUDE.local.md
+
+# Lo que deja Python al correr las pruebas de la sala.
+__pycache__/

@@ -1,9 +1,20 @@
-import { useEffect, useRef, useState, type JSX } from 'react';
+/**
+ * Preguntar aparte (`/btw`): una duda sobre lo que se está haciendo, sin parar al agente ni dejarla
+ * en la conversación. Se abre desde los atajos, con Ctrl+; o escribiendo `/btw …`.
+ */
+import { useEffect, useState, type JSX } from 'react';
 import { get, post } from '../api/client.js';
 import { Markdown } from './markdown.jsx';
-import { ACTION_ICON, Glyph } from './icons.jsx';
+import { Sheet } from './sheet.jsx';
+import { isSubmitKey } from './submit-key.js';
 
 type Result = { status: 'running' | 'completed' | 'failed'; answer?: string; error?: string; limited: boolean };
+
+const EVENT = 'jarvis:btw';
+
+/** Abre la pregunta aparte de una conversación. Devuelve `false` si ya hay una en curso. */
+export const askAside = (workspaceId: string, question = ''): boolean =>
+  window.dispatchEvent(new CustomEvent(EVENT, { cancelable: true, detail: { workspaceId, question } }));
 
 export function SideQuestion({ workspaceId, model }: { workspaceId: string; model: string }): JSX.Element {
   const [open, setOpen] = useState(false);
@@ -12,20 +23,18 @@ export function SideQuestion({ workspaceId, model }: { workspaceId: string; mode
   const [job, setJob] = useState<string | null>(null);
   const [result, setResult] = useState<Result | null>(null);
   const [sending, setSending] = useState(false);
-  const field = useRef<HTMLTextAreaElement>(null);
   const base = `/api/workspaces/${encodeURIComponent(workspaceId)}/side-questions`;
+  const busy = sending || result?.status === 'running';
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if ((event.ctrlKey || event.metaKey) && event.key === ';') { event.preventDefault(); setOpen((value) => !value); }
-      if (event.key === 'Escape') setOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
-  useEffect(() => { if (open) field.current?.focus(); }, [open]);
   useEffect(() => {
-    if (!job) return;
+    if (!job) return undefined;
     let cancelled = false;
     let timer: number | undefined;
     const poll = async (): Promise<void> => {
@@ -44,7 +53,7 @@ export function SideQuestion({ workspaceId, model }: { workspaceId: string; mode
 
   async function ask(override?: string): Promise<void> {
     const text = (override ?? question).trim();
-    if (!text || sending || result?.status === 'running') return;
+    if (!text || busy) return;
     setSending(true); setResult(null); setJob(null); setSubmitted(text);
     try {
       const created = await post<{ id: string }>(base, { question: text, ...(model ? { model } : {}) });
@@ -58,22 +67,30 @@ export function SideQuestion({ workspaceId, model }: { workspaceId: string; mode
     const onCommand = (event: Event): void => {
       const detail = (event as CustomEvent<{ workspaceId: string; question: string }>).detail;
       if (detail?.workspaceId !== workspaceId) return;
-      if (sending || result?.status === 'running') { event.preventDefault(); setOpen(true); return; }
-      setOpen(true); setQuestion(detail.question);
-      if (detail.question.trim()) void ask(detail.question);
+      setOpen(true);
+      if (busy) { event.preventDefault(); return; }
+      if (!detail.question.trim()) return;
+      setQuestion(detail.question);
+      void ask(detail.question);
     };
-    window.addEventListener('jarvis:btw', onCommand);
-    return () => window.removeEventListener('jarvis:btw', onCommand);
+    window.addEventListener(EVENT, onCommand);
+    return () => window.removeEventListener(EVENT, onCommand);
   });
 
-  return <>
-    <button type="button" className="btn small side-question-trigger" onClick={() => setOpen(!open)} aria-expanded={open} title="Pregunta lateral (Ctrl + ;)" aria-label="Pregunta lateral"><Glyph icon={ACTION_ICON.info} size={15} /> <span>/btw</span></button>
-    {open ? <section className="side-question" aria-label="Pregunta lateral">
-      <div className="side-question-head"><div><strong>Pregunta lateral</strong><p>Consulta el contexto sin interrumpir el chat principal.</p></div><button type="button" className="btn small ghost" aria-label="Cerrar pregunta lateral" onClick={() => setOpen(false)}><Glyph icon={ACTION_ICON.reject} size={16} /></button></div>
-      {submitted && result ? <div className="side-question-result" aria-live="polite"><strong>{submitted}</strong>{result.status === 'running' ? <p>Consultando…</p> : result.status === 'failed' ? <p role="alert">{result.error}</p> : <><Markdown source={result.answer ?? ''} />{result.limited ? <p className="tiny muted">Se usó una parte del contexto disponible.</p> : null}</>}</div> : null}
-      <label className="visually-hidden" htmlFor="side-question-field">Tu pregunta lateral</label>
-      <textarea id="side-question-field" ref={field} className="canvas-editor side-question-field" maxLength={4000} value={question} placeholder="Pregunta algo sobre este trabajo…" onChange={(event) => setQuestion(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void ask(); } }} />
-      <div className="side-question-actions"><span className="tiny muted">No se añade al historial principal.</span><button type="button" className="btn primary small" disabled={!question.trim() || sending || result?.status === 'running'} onClick={() => void ask()}>{sending || result?.status === 'running' ? 'Consultando…' : 'Preguntar'}</button></div>
-    </section> : null}
-  </>;
+  return (
+    <Sheet open={open} onClose={() => setOpen(false)} title="Preguntar aparte" description="Contesta con lo que sabe de esta conversación. No interrumpe al agente ni se queda en el hilo."
+      footer={<button type="button" className="btn primary" disabled={!question.trim() || busy} onClick={() => void ask()}>{busy ? 'Consultando…' : 'Preguntar'}</button>}>
+      {submitted && result ? (
+        <div className="aside-result" aria-live="polite">
+          <p className="aside-question">{submitted}</p>
+          {result.status === 'running' ? <p className="muted">Consultando…</p>
+            : result.status === 'failed' ? <p className="notice danger" role="alert">{result.error}</p>
+              : <><Markdown source={result.answer ?? ''} />{result.limited ? <p className="tiny faint">Se usó una parte del contexto disponible.</p> : null}</>}
+        </div>
+      ) : null}
+      <textarea className="textarea" aria-label="Tu pregunta aparte" maxLength={4000} value={question} data-autofocus placeholder="¿Qué quieres saber?"
+        onChange={(event) => setQuestion(event.target.value)}
+        onKeyDown={(event) => { if (isSubmitKey(event)) { event.preventDefault(); void ask(); } }} />
+    </Sheet>
+  );
 }

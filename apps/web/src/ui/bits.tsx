@@ -10,11 +10,11 @@
  */
 import type { JSX, ReactNode } from 'react';
 import { useState } from 'react';
-import type { HostFreshness, RunStatus, TargetPlan } from '@jarvis/contracts';
+import type { HostFreshness, RunStatus } from '@jarvis/contracts';
 import { navigate } from '../router.js';
 import { announce } from './announce.jsx';
-import { PERMISSION, RUN_STATUS } from './labels.js';
-import { ACTION_ICON, Glyph, NAV_ICON, PERMISSION_ICON, RUN_STATUS_ICON } from './icons.jsx';
+import { RUN_STATUS } from './labels.js';
+import { ACTION_ICON, Glyph, NAV_ICON, RUN_STATUS_ICON } from './icons.jsx';
 
 /**
  * Copia texto al portapapeles y dice si lo consiguió.
@@ -101,44 +101,16 @@ export function RunStatusBadge({ status, steered = false }: { status: RunStatus;
   );
 }
 
-/**
- * El destino y el permiso, siempre juntos y siempre antes de Send.
- *
- * Enviar trabajo a la máquina equivocada es el error caro de este producto; que la etiqueta y la
- * ejecución digan lo mismo es la mitad de la defensa, y la otra mitad es que se vea.
- */
-export function TargetChip({ target }: { target: TargetPlan | undefined }): JSX.Element {
-  if (!target) return <span className="badge neutral">destino desconocido</span>;
-  const strategy = target.strategy === 'A'
-    ? `en ${target.executionHost}, trabajando sobre ${target.workHost}`
-    : `en ${target.executionHost}`;
-  const permission = PERMISSION[target.permissionProfile];
-  return (
-    <>
-      <span className="badge neutral" title={target.reason ?? undefined}>
-        {target.provider} · {strategy}
-      </span>
-      <span className={`badge ${permission.tone}`} title={permission.help}>
-        <Glyph icon={PERMISSION_ICON[target.permissionProfile]} />
-        {permission.name}
-      </span>
-      {target.cwd ? <span className="badge neutral mono">{target.cwd}</span> : null}
-    </>
-  );
-}
-
+/** Lo que se enseña no es de ahora: de qué máquinas falta noticia y dónde mirar por qué. */
 export function StaleNote({ freshness, stale }: { freshness?: HostFreshness[]; stale?: boolean }): JSX.Element | null {
   const failed = (freshness ?? []).filter((host) => host.status === 'failed' || host.status === 'stale');
   if (!stale && failed.length === 0) return null;
+  const names = failed.map((host) => host.host).join(', ');
   return (
-    <p className="stale-note" role="status">
+    <p className="stale-note" role="status" title={failed.map((host) => `${host.host}: ${host.error ?? 'sin sincronizar'}`).join('\n') || undefined}>
       <Glyph icon={ACTION_ICON.timer} size={16} />
-      <span>
-        {stale ? 'Estos datos son los últimos buenos conocidos. ' : ''}
-        {failed.map((host) => `${host.host}: ${host.error ?? 'sin sincronizar'}`).join(' · ')}
-        {failed.length ? ' · ' : ''}
-        <Link to="/health" className="tiny">ver qué salto falla →</Link>
-      </span>
+      <span>{failed.length ? `Sin noticias recientes de ${names}. ` : 'Estos datos son los últimos que se conocen. '}
+        <Link to="/health">Ver qué falla</Link></span>
     </p>
   );
 }
@@ -176,34 +148,19 @@ export function ErrorNote({ error, action, onRetry }: {
     copyReport(report);
   };
 
+  const label = copied ? 'Copiado' : 'Copiar diagnóstico';
   return (
     <div className="error-note" role="alert">
-      <strong className="row" style={{ gap: 6 }}>
-        <Glyph icon={ACTION_ICON.error} size={16} />
-        {code}
-      </strong>
-      <p style={{ margin: '4px 0' }}>{typed.message ?? String(error)}</p>
-      {typed.requestId ? (
-        <p className="tiny faint mono" style={{ margin: 0 }}>petición {typed.requestId}</p>
-      ) : null}
-      <div className="row" style={{ marginTop: 9 }}>
+      <p className="error-what"><Glyph icon={ACTION_ICON.error} size={16} /><strong>{typed.message ?? String(error)}</strong></p>
+      <div className="row">
         {onRetry && typed.retryable !== false ? (
-          <button type="button" className="btn small" onClick={onRetry}>
-            <Glyph icon={ACTION_ICON.retry} />
-            Reintentar
-          </button>
+          <button type="button" className="btn small" onClick={onRetry}><Glyph icon={ACTION_ICON.retry} size={15} />Reintentar</button>
         ) : null}
-        {connectivity ? (
-          <Link to="/health" className="btn small">
-            <Glyph icon={NAV_ICON.health} />
-            Ver qué salto falla
-          </Link>
-        ) : null}
-        <button type="button" className="btn small ghost" onClick={copy}>
-          <Glyph icon={copied ? ACTION_ICON.approve : ACTION_ICON.copy} />
-          {copied ? 'Copiado' : 'Copiar diagnóstico'}
-        </button>
+        {connectivity ? <Link to="/health" className="btn small"><Glyph icon={NAV_ICON.health} size={15} />Ver qué salto falla</Link> : null}
         {action}
+        <button type="button" className="btn small ghost" onClick={copy}><Glyph icon={copied ? ACTION_ICON.approve : ACTION_ICON.copy} size={15} />{label}</button>
+        {/* El código es para citarlo al pedir ayuda, no para leerlo: va al final y en pequeño. */}
+        <span className="tiny faint error-code" title={typed.requestId ? `Petición ${typed.requestId}` : undefined}>{code}</span>
       </div>
     </div>
   );
@@ -224,10 +181,10 @@ export function Empty({ title, hint, action, icon, tight }: {
   tight?: boolean;
 }): JSX.Element {
   return (
-    <div className={`card empty ${tight ? 'tight' : ''}`}>
-      <Glyph icon={icon ?? ACTION_ICON.empty} size={tight ? 18 : 28} className="empty-glyph" />
-      <p style={{ margin: 0, fontWeight: 600, color: 'var(--text)' }}>{title}</p>
-      {hint ? <p className="muted small" style={{ margin: 0 }}>{hint}</p> : null}
+    <div className={`empty ${tight ? 'tight' : ''}`}>
+      <Glyph icon={icon ?? ACTION_ICON.empty} size={tight ? 20 : 28} className="empty-glyph" />
+      <p className="empty-title">{title}</p>
+      {hint ? <p className="empty-hint">{hint}</p> : null}
       {action ? <div className="empty-action">{action}</div> : null}
     </div>
   );
@@ -329,7 +286,7 @@ export const relativeTime = (iso: string | null): string => {
   if (!iso) return 'nunca';
   const seconds = Math.round((Date.now() - Date.parse(iso)) / 1000);
   if (Number.isNaN(seconds)) return 'desconocido';
-  if (seconds < 60) return `hace ${seconds}s`;
+  if (seconds < 60) return seconds < 10 ? 'ahora mismo' : `hace ${seconds} s`;
   if (seconds < 3600) return `hace ${Math.round(seconds / 60)} min`;
   if (seconds < 86_400) return `hace ${Math.round(seconds / 3600)} h`;
   return `hace ${Math.round(seconds / 86_400)} d`;

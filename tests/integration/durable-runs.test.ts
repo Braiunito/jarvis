@@ -106,6 +106,38 @@ const eventsOf = async (app: FastifyInstance, runId: string, afterSeq = -1): Pro
   (await app.inject({ method: 'GET', url: `/api/runs/${runId}/events?afterSeq=${afterSeq}` })).json<{ events: RunEvent[] }>().events;
 
 describe('M3 · un run llega hasta el final y deja evidencia', () => {
+  it('Codex enseña cada orden desde que empieza, con lo que tardó, y sus ficheros', async () => {
+    const opened = await harness.app.inject({ method: 'POST', url: '/api/workspaces', payload: { ref: { host: 'bastion', provider: 'codex', sessionId: 'sid-codex' }, cwd: null } });
+    const workspaceId = opened.json<{ workspace: { id: string } }>().workspace.id;
+    const prompt = `mide la consulta ${'y cuéntalo todo '.repeat(60)}`.trim();
+    const { run } = (await createRun(harness.app, workspaceId, prompt)).json<{ run: Run }>();
+    const finished = await waitFor(() => runOf(harness.app, run.id), (value) => ['completed', 'failed'].includes(value.status), { what: 'que Codex termine', timeoutMs: 30_000 });
+    expect(finished.status).toBe('completed');
+
+    const tools = (await eventsOf(harness.app, run.id)).filter((event) => event.type === 'agent.tool')
+      .map((event) => ({ at: Date.parse(event.at), ...(event.payload as { tool: { id: string; name: string; status: string } }).tool }));
+    expect(tools.map((tool) => [tool.id, tool.name, tool.status])).toEqual([['cmd_1', 'shell', 'started'], ['cmd_1', 'shell', 'completed'], ['edit_1', 'edit', 'started'], ['edit_1', 'edit', 'completed']]);
+
+    // El esqueleto conserva el fichero, sin el contenido.
+    const outline = (await harness.app.inject({ method: 'GET', url: `/api/runs/${run.id}/events?view=outline` })).json<{ events: RunEvent[] }>().events;
+    expect(outline.filter((event) => event.type === 'agent.tool').at(-1)?.payload).toMatchObject({ tool: { name: 'edit', input: [{ path: 'src/pedidos.sql' }] } });
+    expect(JSON.stringify(outline)).not.toContain('total 0');
+
+    // La lista lleva el principio de lo que se pidió; el trabajo, entero.
+    const whole = (await harness.app.inject({ method: 'GET', url: `/api/runs/${run.id}` })).json<{ run: Run; prompt: string }>();
+    expect(whole.run.promptPreview.length).toBeLessThan(prompt.length);
+    expect(whole.prompt).toBe(prompt);
+  });
+
+  it('la lista de trabajos nunca se pide entera por un límite raro', async () => {
+    const workspaceId = await openWorkspace(harness.app, 'sid-lista');
+    for (const prompt of ['uno', 'dos']) await createRun(harness.app, workspaceId, prompt);
+    const many = async (limit: string): Promise<number> => (await harness.app.inject({ method: 'GET', url: `/api/runs?limit=${limit}` })).json<{ runs: Run[] }>().runs.length;
+    expect(await many('1')).toBe(1);
+    expect(await many('-1')).toBe(1);
+    expect(await many('nada')).toBeGreaterThan(1);
+  });
+
   it('crea, ejecuta y termina, con el destino exacto que se prometió', async () => {
     const workspaceId = await openWorkspace(harness.app);
 

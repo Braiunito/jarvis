@@ -16,9 +16,9 @@ it('libera la navegación al abrir el teclado y restaura la vista al cerrarlo', 
   try {
     await act(async () => { root.render(<Chat />); });
     await act(async () => { shell.querySelector('textarea')!.focus(); viewport.height = 450; viewport.dispatchEvent(new Event('resize')); });
-    expect(shell.classList.contains('chat-keyboard-open')).toBe(true);
+    expect(shell.hasAttribute('data-keyboard')).toBe(true);
     await act(async () => { viewport.height = 800; viewport.dispatchEvent(new Event('resize')); });
-    expect(shell.classList.contains('chat-keyboard-open')).toBe(false);
+    expect(shell.hasAttribute('data-keyboard')).toBe(false);
   } finally {
     act(() => root.unmount()); shell.remove();
     if (originalViewport) Object.defineProperty(window, 'visualViewport', originalViewport); else Reflect.deleteProperty(window, 'visualViewport');

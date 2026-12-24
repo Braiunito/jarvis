@@ -11,7 +11,7 @@ export function useChatKeyboard(): void {
       const focused = document.activeElement instanceof HTMLElement && document.activeElement.matches('input:not([type="file"]), textarea, [contenteditable="true"]');
       if (!focused) baseline = Math.max(window.innerHeight, viewport.height);
       const open = window.innerWidth <= 1024 && focused && baseline - viewport.height > 120;
-      shell.classList.toggle('chat-keyboard-open', open);
+      shell.toggleAttribute('data-keyboard', open);
       shell.style.setProperty('--chat-keyboard-inset', `${open ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0}px`);
     };
     let blurFrame = 0;
@@ -28,7 +28,7 @@ export function useChatKeyboard(): void {
       document.removeEventListener('focusin', update);
       document.removeEventListener('focusout', afterBlur);
       window.cancelAnimationFrame(blurFrame);
-      shell.classList.remove('chat-keyboard-open');
+      shell.removeAttribute('data-keyboard');
       shell.style.removeProperty('--chat-keyboard-inset');
     };
   }, []);

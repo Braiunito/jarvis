@@ -1,0 +1,55 @@
+/* Lo que escribe un agente. Se lee como un texto, no como una interfaz. */
+.md { display: grid; gap: 0.75em; min-width: 0; line-height: 1.5; }
+.md > * { min-width: 0; }
+.md-text { overflow-wrap: anywhere; }
+.md-heading { margin-top: 0.5em; font-family: var(--font-tight); font-weight: 700; line-height: 1.2; }
+.md > .md-heading:first-child { margin-top: 0; }
+h3.md-heading { font-size: 1.3125rem; }
+h4.md-heading { font-size: 1.1875rem; }
+h5.md-heading { font-size: 1.0625rem; margin-bottom: 0; }
+.md strong { font-weight: 700; }
+.md-link { overflow-wrap: anywhere; }
+.md-code, .md-file { padding: 0.08em 0.34em; border-radius: 4px; background: var(--tint); font-family: var(--font-mono); font-size: 0.86em; overflow-wrap: anywhere; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.md-list { display: grid; gap: 0.35em; padding-left: 1.35em; }
+.md-list .md-list { margin-top: 0.35em; }
+.md-list > li { padding-left: 0.15em; min-width: 0; }
+.md-list > li::marker { color: var(--faint); font-variant-numeric: tabular-nums; }
+.md-list > li > .md-block, .md-list > li > .md-p { margin-top: 0.5em; }
+.md-task { list-style: none; margin-left: -1.35em; }
+.md-task > input { margin: 0 0.5em 0 0; width: 1em; height: 1em; vertical-align: -0.12em; opacity: 1; }
+.md-quote { margin: 0; padding: 0.1em 0 0.1em 0.9em; border-left: 3px solid var(--line-strong); color: var(--soft); }
+.md-rule { width: 100%; height: 1px; border: 0; background: var(--line); margin: 0.4em 0; }
+
+.md-block { border-radius: var(--r-m); background: var(--sunken); overflow: hidden; }
+.md-block-head { display: flex; align-items: center; justify-content: space-between; min-height: 30px; padding: 2px 4px 0 13px; font-family: var(--font-tight); font-size: 0.8125rem; color: var(--soft); }
+.md-block .copy-btn { width: 34px; height: 30px; }
+.md-pre { margin: 0; padding: 2px 13px 12px; overflow-x: auto; overscroll-behavior-x: contain; font-family: var(--font-mono); font-size: 0.8125rem; line-height: 1.5; tab-size: 2; scrollbar-width: thin; }
+.md-raw { max-height: 60svh; padding-top: 12px; border-radius: var(--r-m); background: var(--sunken); white-space: pre-wrap; overflow-wrap: anywhere; }
+.md-pre:focus-visible, .md-table-wrap:focus-visible { outline-offset: -2px; }
+
+.md-table-wrap { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+.md-table { border-collapse: collapse; font-size: 0.9375rem; line-height: 1.35; min-width: min(100%, 420px); }
+.md-table th, .md-table td { padding: 7px 14px 7px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); min-width: 7ch; }
+.md-table th { font-family: var(--font-tight); font-weight: 700; border-bottom-color: var(--line-strong); }
+.md-table tr:last-child td { border-bottom: 0; }
+
+.copy-btn {
+  flex: none; display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; color: var(--faint); vertical-align: middle;
+  transition: background var(--fast), color var(--fast);
+}
+.copy-btn:hover:not(:disabled) { background: var(--tint); color: var(--ink); }
+.copy-btn:disabled { opacity: 0.4; }
+.copy-btn.copied { color: var(--ok); }
+.facts-list .copy-btn { margin: -8px 0 -8px 2px; }
+@media (pointer: coarse) { .copy-btn { width: 44px; height: 40px; } }
+
+.canvas-preview { border-radius: var(--r-m); overflow: hidden; background: var(--sunken); }
+.canvas-toolbar { display: flex; align-items: center; gap: 2px; padding: 4px; }
+.canvas-name { margin-right: auto; }
+.canvas-name[aria-expanded="true"] svg { rotate: 90deg; }
+.canvas-preview iframe { display: block; width: 100%; height: min(68svh, 560px); border: 0; background: #fff; }
+.canvas-preview .canvas-editor { margin: 0 8px; width: calc(100% - 16px); font-family: var(--font-mono); font-size: 0.8125rem; }
+.canvas-preview .canvas-editor + .btn { margin: 8px; }
+
+.boundary { display: grid; gap: 6px; padding: 10px 12px; border-radius: var(--r-m); background: color-mix(in oklab, var(--warn) 11%, var(--sheet)); font-size: 0.9375rem; }
+.boundary-head { display: flex; gap: 8px; }

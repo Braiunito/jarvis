@@ -116,6 +116,11 @@ export class RunService {
     return run;
   }
 
+  /** Lo que se escribió, entero: sin los preámbulos que el core le añade al agente. */
+  promptOf(runId: string): string | null {
+    return this.#deps.repository.row(runId)?.prompt ?? null;
+  }
+
   events(runId: string, afterSeq: number): RunEvent[] {
     return this.#deps.repository.events(runId, { afterSeq });
   }

@@ -18,13 +18,16 @@ export interface TerminalTarget {
   sessionId?: string | null;
   /** El workspace del que se salió: es lo único que permite volver sin usar el atrás. */
   from?: string | null;
+  /** Una terminal que ya existe, por su nombre en la máquina. */
+  open?: string | null;
 }
 
 /** La terminal, ya elegida. Lo que falte se omite en vez de viajar vacío. */
-export function terminalHref({ host, provider, sessionId, from }: TerminalTarget): string {
+export function terminalHref({ host, provider, sessionId, from, open }: TerminalTarget): string {
   const query = new URLSearchParams({ host });
   if (provider) query.set('provider', provider);
   if (sessionId) query.set('sessionId', sessionId);
   if (from) query.set('from', from);
+  if (open) query.set('open', open);
   return `/terminal?${query.toString()}`;
 }

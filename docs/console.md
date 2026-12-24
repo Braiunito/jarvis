@@ -4,57 +4,79 @@ Qué promete la interfaz y con qué reglas está hecha. No es una guía de uso �
 sino el sitio donde viven las decisiones que se tomaron una vez y no conviene volver a discutir
 desde cero, con el porqué de cada una.
 
-## Tres destinos, Sesiones es la portada, y Salud es el escudo
+## Qué se quiere que parezca
+
+Una **sala de control**: se mira de un vistazo, se toca poco y lo que se mueve es lo que importa. El
+color fuerte está reservado —actividad, estados y tus mensajes, en morado—; todo lo demás es verde
+espuma y tinta. Los valores viven en `styles/tokens.css`, claro y oscuro en la misma línea.
+
+**La cinta** es la pieza que se repite: cada trabajo es una tira donde un tramo es una cosa que hizo
+el agente —leer, editar, ejecutar, buscar en la web, encargar a otro agente—, con su color y su ancho
+según lo que tardó, y un rombo donde algo falló. La misma cinta sale en la lista, en la conversación,
+sobre la caja de escribir y en Trabajo: se aprende una vez. Se calcula en `ui/activity.ts` a partir de
+los eventos, y la palabra que la acompaña dice lo mismo que el color.
+
+## Cinco destinos, Sesiones es la portada, y Salud es el escudo
 
 | | |
 |---|---|
-| **Sesiones** | retomar: las conversaciones de las máquinas, agrupadas por carpeta |
+| **Sesiones** | retomar: las conversaciones de las máquinas, lo que está en marcha arriba |
 | **Trabajo** | vigilar lo que se mandó y cómo acabó |
+| **Sala** | varias máquinas trabajando juntas |
 | **Terminal** | intervenir a mano |
-| **Salud** (el escudo de arriba) | diagnosticar cuando algo va raro; también la cuota y los datos del sistema |
+| **Alertas** | lo que pasó mientras no se miraba |
+| **Salud** (el escudo) | diagnosticar cuando algo va raro; también la cuota y los datos del sistema |
 
 Hubo una portada de cifras y una sección de Asistente. Se quitaron el 2026-11-07: la portada
 repetía lo que ya dicen estas pantallas, y el asistente se usaba poco para lo que pesaba.
 
-**Salud no está en el carril: se entra por el escudo de la cabecera**, y es la única entrada (ni
-carril ni paleta; sólo un error de conexión enlaza a ella, porque es justo donde se diagnostica).
-El escudo dice el estado de todo sin abrir nada: verde y callado con todo en orden; tachado si se
-entra sin autenticación o por HTTP; con exclamación si algo falla. Antes eso estaba repartido en
-tres sitios —el destino del carril, un chip de conexión insegura y un «Conectado» al pie del
-carril— para una sola pregunta: ¿va todo bien?
+**A Salud se entra por el escudo**, y es la única entrada (sólo un error de conexión y la paleta
+enlazan a ella). El escudo dice el estado de todo sin abrir nada: callado con todo en orden, tachado
+si se entra por HTTP o sin autenticación, con exclamación si algo falla.
 
-En el teléfono el carril baja a una barra con **Sesiones en el centro**, entre Trabajo y Terminal:
-es la portada y lo que más se toca, y el centro es donde cae el pulgar.
+**En el escritorio**, carril de 68 px, lista de sesiones siempre a la vista desde 1080 px, y el
+contenido. Al abrir una sesión la lista no se va: saltar de una a otra es un toque.
 
-## Menos a la vista, un clic más
+**En el teléfono**, barra abajo con Sesiones en el centro, que es donde cae el pulgar. Dentro de una
+conversación, una sala o una terminal **la barra desaparece**: ahí se escribe, y cada fila cuenta. Se
+vuelve con la flecha o con el gesto del teléfono, y se vuelve a donde se estaba.
 
-La regla del rediseño compacto: se enseña lo mínimo para reconocer algo y el resto está a un clic.
+## Menos a la vista, un toque más
 
-- **Sesiones se agrupan por dónde se ejecutaron**, con el nombre corto de la carpeta —`jarvis`, no
-  `/var/www/jarvis`—. Se agrupa por el nombre y no por la ruta: `jarvis` en zeus y en goro1 es el
-  mismo proyecto para quien mira. La ruta completa aparece al abrir el grupo y al pulsar la sesión.
-  Grupos y sesiones van por lo último que se movió. El grupo abierto vive en la URL (`?g=`).
-- **Una sesión es un hilo de turnos plegados.** Un turno es lo que pediste y lo que hizo el agente
-  hasta contestar; plegado se lee en dos líneas —lo que pediste, lo último que contestó— y el
-  último viene abierto. Desplegado es el turno entero, con el proceso en tarjetas compactas que
-  también se despliegan.
+Se enseña lo mínimo para reconocer algo y el resto está a un toque.
+
+- **Una sesión se abre con un toque**, no con carpeta, sesión y «Abrir». Cada fila dice el título, la
+  carpeta y la máquina, y lo último que se habló; lo demás está en sus tres puntos.
+- **Una conversación se lee entera.** Tus mensajes, completos y en morado; lo que hizo el agente, en
+  su orden: lo que fue diciendo, y entre frase y frase los pasos, agrupados si son muchos. Los turnos
+  viejos se quedan en la cinta y la respuesta; el último viene abierto.
+- **«Trabajando» va siempre al final**, pegado a la caja de escribir, con lo que hace ahora mismo,
+  cuánto lleva, cuántos esperan detrás y «Parar».
 - **Transcript y trabajos van en el mismo hilo**, sin repetirse: un trabajo lanzado desde Jarvis
   también acaba en el transcript de la máquina, y cuando un turno es el de un trabajo gana el
   trabajo, que dice lo mismo y además trae el proceso (`ui/turns.ts`).
-- **Lo que se consulta de vez en cuando va plegado**: los detalles de una sesión, lo que va bien en
-  Salud, el «dónde y cómo» de un trabajo.
+- **Todo lo que se elige o se consulta sale en una hoja** (`ui/sheet.tsx`): desde abajo en el
+  teléfono, junto a lo que la abrió en el escritorio. Es un `<dialog>` de verdad: Escape, el gesto de
+  volver y tocar fuera la cierran, y el foco vuelve a su sitio. No hay otra clase de ventana.
 - **Buscar es por trozos**: «vul» encuentra vultr. Va por dos caminos que se suman —la
   conversación en el índice, con cada palabra como prefijo, y la ficha de cada sesión (máquina,
   títulos, carpeta, modelo, id) como subcadena— porque el índice compara palabras enteras y la
   máquina ni siquiera está en su texto (`apps/core/src/sessions/search.ts`).
-- **El modelo se ve y se elige, pero no compite con el permiso.** La cabecera de una sesión dice
-  con cuál trabajó; el compositor lleva un desplegable discreto al lado del permiso, que sigue a la
-  vista entero. El permiso decide qué puede tocar el agente; el modelo, cómo de bien y cuánto
-  cuesta. El agente no se elige ahí: una sesión es de un agente, y se elige al empezarla.
-- **Cada respuesta del agente se copia de un clic**, con el Markdown tal cual: en su esquina dentro
-  del hilo, y en la tarjeta plegada la última, sin abrirla. Si el core sólo guardó el principio de
-  una respuesta larga (4000 caracteres), la tarjeta plegada no lo ofrece: se copia desde dentro,
-  donde está entera.
+- **El modelo se ve y se elige, pero no compite con el permiso.** Van los dos junto a la caja de
+  escribir. El permiso decide qué puede tocar el agente; el modelo, cómo de bien y cuánto cuesta.
+- **Cada respuesta del agente se copia de un toque**, con el Markdown tal cual, y desde cada una se
+  puede bifurcar la conversación.
+
+## Lo que no escribió nadie no se enseña
+
+Las CLIs y sus herramientas meten texto en la conversación con el papel de la persona: recordatorios
+del sistema, avisos de tareas, instrucciones de una skill, el contexto que añade el propio Jarvis. En
+el transcript de la máquina está todo mezclado; en la consola, no. `packages/contracts/src/human-text.ts`
+es el **único sitio** que lo decide, y lo usan el core —títulos, resúmenes, búsqueda, alertas— y la web.
+
+Quita las envolturas conocidas y, sobre todo, su forma (`<algo-asi>…</algo-asi>` abriendo el mensaje),
+para que una nueva no haga falta conocerla. Lo que alguien escribe **sobre** una etiqueta se respeta:
+un trozo de HTML pegado en medio de una frase es suyo.
 
 ## Sesión y trabajo no son lo mismo
 
@@ -70,7 +92,7 @@ auditar. Una sesión puede tener muchos trabajos; un trabajo pertenece siempre a
 
 ## Lo que el producto promete antes de pulsar
 
-- **El destino y el permiso se ven antes de Send.** Mandar trabajo a la máquina equivocada es el
+- **El destino y el permiso se ven antes de Enviar.** Mandar trabajo a la máquina equivocada es el
   error caro de este producto; que la etiqueta y la ejecución digan lo mismo es media defensa, y la
   otra media es que se vea.
 - **El permiso se dice en castellano y por lo que puede hacer**: «sólo lectura», «puede editar»,
@@ -91,10 +113,21 @@ queda a un clic. Un tipo de evento nuevo no puede romper la pantalla ni obligar 
 rango de horas. Lo distinto no se junta nunca, aunque llegue seguido: dos respuestas son dos cosas
 que el agente dijo, y fundirlas escondería información.
 
-**Dónde contestó la IA se ve sin buscarlo.** La respuesta del agente pesa más que el resto —tipografía
-de lectura, banda violeta— y se lee entera, con su markdown. El resultado con el que Claude cierra
-un turno repite su último mensaje; cuando es idéntico se queda en su línea —«terminado · 3 turnos»—
-y el texto se lee una vez.
+**Dónde contestó la IA se ve sin buscarlo.** La respuesta va sin caja, a todo el ancho y con su
+markdown; lo que hizo, en líneas pequeñas con su icono. El resultado con el que Claude cierra un turno
+repite su último mensaje: el texto se lee una vez.
+
+**Lo que está pasando se ve mientras pasa.** Cada paso aparece al empezar y se cierra al acabar, en
+Claude y en Codex. El trabajo que espera su turno se escucha también, y con algo pendiente se vuelve a
+preguntar: un flujo cortado no puede dejar la conversación diciendo «En cola» con el agente trabajando.
+
+**Un flujo cortado se reabre solo.** `EventSource` no reintenta si el servidor contesta con un error
+—un 502 en pleno despliegue—: se queda cerrado para siempre y la pantalla, quieta. Se reabre con espera
+creciente (`api/run-stream.ts`, `ui/room/use-room-live.ts`).
+
+**Un valor que sale de otros se calcula, no se corrige después.** La máquina elegida al empezar una
+sesión se arreglaba con un efecto; si la lista llegaba justo al abrir la hoja, quedaba sin ninguna y
+sin poder empezar.
 
 **Un estado se distingue por forma, no sólo por color.** Todos los distintivos llevan icono además
 de color, para que «terminado» y «falló» se diferencien sin ver bien el verde y el rojo.
@@ -122,8 +155,9 @@ que el agente va escribiendo, que se leería palabra a palabra.
 
 ## Accesibilidad
 
-Comprobada con axe (WCAG 2.1 AA) en las cuatro pantallas, con un grupo abierto y con un hilo
-plegado, desplegado y con sus detalles, en los dos temas y en escritorio y teléfono: [`tests/e2e/a11y.spec.ts`](../tests/e2e/a11y.spec.ts).
+Comprobada con axe (WCAG 2.1 AA) en todas las pantallas, con una conversación desplegada, con sus hojas
+abiertas y en la sala, en los dos temas, en escritorio y en teléfono: [`tests/e2e/a11y.spec.ts`](../tests/e2e/a11y.spec.ts).
+La misma suite mide que nada se salga por la derecha a 360, 390, 768 y 1080 px.
 
 - «Saltar al contenido» es el primer paso del tabulador;
 - el foco se ve siempre, con una sola regla y no una por componente;
@@ -131,10 +165,13 @@ plegado, desplegado y con sus detalles, en los dos temas y en escritorio y telé
   ancho de pantalla;
 - los distintivos se componen contra la tarjeta y no contra lo que haya detrás, para que su
   contraste no dependa de dónde estén;
-- con el teclado virtual abierto, la terminal encoge y sus teclas siguen alcanzables.
+- con el teclado virtual abierto, la terminal encoge y sus teclas siguen alcanzables, y en una
+  conversación se sigue viendo lo último que se dijo. En iPhone el teclado tapa sin encoger la página:
+  por eso se le añade ese alto (`ui/chat-keyboard.ts`).
 
-Al medir contraste desde `getComputedStyle`, ojo: `color-mix()` se computa como `color(srgb r g b)`
-con componentes de 0 a 1, no como `rgb()` de 0 a 255. Leerlo mal suspende colores que sí cumplen.
+Al medir contraste desde `getComputedStyle`, ojo: `color-mix()` se computa como `color()` u `oklab()`,
+no como `rgb()`. Leerlo mal suspende colores que sí cumplen; las pruebas lo pintan en un lienzo y leen
+el píxel.
 
 ## Nombres
 
@@ -149,20 +186,22 @@ dice nada a nadie. El identificador queda debajo, que es donde hace falta al cit
 ## Dónde está cada cosa
 
 ```
-apps/web/src/app.tsx          el armazón: carril, cabecera, anuncios
-apps/web/src/screens/         una pantalla por destino del carril, más el workspace
+apps/web/src/app.tsx          el armazón: carril o barra, lista de sesiones y contenido
+apps/web/src/router.ts        rutas, volver a donde se estaba y la transición entre pantallas
+apps/web/src/styles/          tokens.css primero; después una hoja por zona
+apps/web/src/screens/         una pantalla por destino
 apps/web/src/ui/              piezas compartidas
-  bits.tsx                    vacíos, cargas y errores, con sus tres reglas
-  primitives.tsx              tarjeta, segmentado, confirmación
-  event-log.tsx               la línea de tiempo de un trabajo y el detalle en crudo
+  sheet.tsx                   la hoja: diálogos, confirmaciones y preguntas, todo sale de aquí
+  activity.ts, ribbon.tsx     de eventos a pasos, y la cinta que los pinta
+  steps.tsx                   los pasos, uno a uno o agrupados
+  composer.tsx                la caja de escribir, la misma en una conversación y en una sala
   turns.ts                    el hilo de una sesión en turnos: transcript y trabajos, sin repetir
   markdown.tsx                las respuestas del agente con formato, sin HTML crudo
-  icons.tsx                   un icono por concepto, en un solo sitio
-  labels.ts                   el vocabulario del producto, en un solo sitio
-  charts.tsx                  el medidor de la cuota
-  new-session.tsx             estrenar una sesión desde cero
-  model-picker.tsx            con qué modelo se manda: alias, lo ya usado y «Otro…»
-  announce.tsx               la única región `aria-live` de la aplicación
+  command-palette.tsx         «Ir a»: buscar una sesión, una terminal o una pantalla (Ctrl+K)
+  bits.tsx                    vacíos, cargas y errores, con sus tres reglas
+  icons.tsx, labels.ts        un icono por concepto y el vocabulario, cada uno en un solo sitio
+  announce.tsx                la única región `aria-live` de la aplicación
+  chat/, room/, terminal/     las piezas de cada una de las tres pantallas donde se escribe
 apps/web/src/api/queries.ts   TanStack Query: los datos del servidor, sin store global
 apps/web/src/api/run-stream.ts   los eventos de un trabajo en directo, por SSE
 ```

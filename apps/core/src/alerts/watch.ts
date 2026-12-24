@@ -8,7 +8,7 @@
  *   · la salud, mirada cada pocos minutos, que avisa cuando algo **cambia** de estado y no cada
  *     vez que se mira: un host apagado una semana es una alerta, no dos mil.
  */
-import type { Health, HealthCheck, Run } from '@jarvis/contracts';
+import { readMessage, type Health, type HealthCheck, type Run } from '@jarvis/contracts';
 import type { AlertService } from './service.js';
 
 const snippet = (text: string | null | undefined, max = 300): string | null => {
@@ -18,14 +18,8 @@ const snippet = (text: string | null | undefined, max = 300): string | null => {
 };
 
 /** Lo que pidió la persona, sin lo que añade Jarvis o el arnés del agente alrededor. */
-export function cleanPrompt(text: string | null | undefined): string {
-  return (text ?? '')
-    .replace(/<system-reminder>[^]*?<\/system-reminder>/gi, '')
-    .replace(/<jarvis_(canvas|room)_instructions>[^]*?<\/jarvis_\1_instructions>/gi, '')
-    .replace(/<environment_context>[^]*?<\/environment_context>/gi, '')
-    .replace(/^\s*\[jarvis attachments\][^\n]*\n(?:[ \t]*-[^\n]*\n|[^\n]*Do not modify[^\n]*\n|[^\n]*They are copies[^\n]*\n)*/i, '')
-    .trim();
-}
+export const cleanPrompt = (text: string | null | undefined): string =>
+  readMessage(text, { preview: true }).parts.map((part) => part.text).join('\n\n');
 
 /** «40 s», «12 min», «1 h 05 min». */
 export function humanDuration(from: string | null, to: string | null): string | null {

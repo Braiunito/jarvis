@@ -172,12 +172,12 @@ export const runModel = (run: { model?: string | null; reportedModel?: string | 
 export const runEffort = (run: { effort?: string | null; reportedEffort?: string | null }): string | null =>
   run.reportedEffort || run.effort || null;
 
-/** «Opus 5.5 · effort alto». Lo que falta se dice que falta, salvo en OpenCode, que no lo tiene. */
+/** «Opus 5.5, razona alto». Lo que falta se dice que falta, salvo en OpenCode, que no lo tiene. */
 export function engineLabel(model: string | null, effort: string | null, provider?: string): string {
   const parts = [model ? modelLabel(model) : 'modelo sin dato'];
-  if (effort) parts.push(`effort ${effortLabel(effort)}`);
-  else if (provider !== 'opencode') parts.push('effort sin dato');
-  return parts.join(' · ');
+  if (effort) parts.push(`razona ${effortLabel(effort)}`);
+  else if (provider !== 'opencode') parts.push('razonamiento sin dato');
+  return parts.join(', ');
 }
 
 /**

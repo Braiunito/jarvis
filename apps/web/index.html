@@ -2,10 +2,11 @@
 <html lang="es">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="color-scheme" content="dark light" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="color-scheme" content="light dark" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="theme-color" content="#090c11" />
+    <meta name="theme-color" content="#e3ece6" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#14231e" media="(prefers-color-scheme: dark)" />
     <!--
       Instalable como aplicación: el manifiesto para Android y escritorio, y las etiquetas de
       Apple porque Safari en iOS sigue sin leer los iconos del manifiesto. Sin instalar, iOS no
@@ -16,8 +17,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Jarvis" />
-    <!-- `black` y no `black-translucent`: la cabecera no reserva sitio para la barra de estado. -->
-    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <title>Jarvis</title>
   </head>
   <body>

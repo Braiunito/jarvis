@@ -69,7 +69,8 @@ export class HealthService {
       for (const host of await this.#deps.fleet.list()) {
         checks[`ssh:${host.host}`] = host.reachable
           ? { status: host.stale ? 'stale' : 'ok', lastOkAt: host.probedAt, detail: { providers: host.providers, tmux: host.tmux } }
-          : { status: 'failed', code: 'HOST_UNREACHABLE', message: host.error ?? undefined, lastOkAt: host.probedAt };
+          // `probedAt` es cuándo falló, no cuándo iba bien: eso aquí no se sabe, y no se dice.
+          : { status: 'failed', code: 'HOST_UNREACHABLE', message: host.error ?? undefined };
       }
     }
 

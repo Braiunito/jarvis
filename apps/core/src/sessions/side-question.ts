@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { isModelId, JarvisError, type RunEvent, type TranscriptMessage, type Workspace } from '@jarvis/contracts';
+import { isModelId, JarvisError, readMessage, type RunEvent, type TranscriptMessage, type Workspace } from '@jarvis/contracts';
 import { remoteScript, sshExec, sshFailureReason } from '@jarvis/agent-adapters';
 import type { CoreServices } from '../services.js';
 
@@ -10,7 +10,7 @@ type Job = { owner: string; workspaceId: string; created: number; status: 'runni
 /** Instantánea acotada: el índice puede ir detrás del trabajo que se está ejecutando. */
 export function sideContext(messages: TranscriptMessage[], events: RunEvent[], activePrompt?: string | null): string {
   const lines = messages.filter((m) => (m.role === 'user' || m.role === 'assistant') && m.kind === 'text')
-    .slice(-30).map((m) => `${m.role === 'user' ? 'Usuario' : 'Agente'}: ${m.text.replace(/<jarvis_canvas_instructions>[^]*?<\/jarvis_canvas_instructions>/g, '').slice(-6000)}`);
+    .slice(-30).map((m) => `${m.role === 'user' ? 'Usuario' : 'Agente'}: ${(m.role === 'user' ? readMessage(m.text).parts.map((part) => part.text).join('\n\n') : m.text).slice(-6000)}`);
   const recent = events.filter((e) => e.type === 'agent.text' || e.type === 'agent.tool').slice(-12).map((event) => {
     const payload = event.payload as { text?: string; tool?: { name?: string; input?: unknown; output?: unknown } } | null;
     return event.type === 'agent.text' ? `Agente (actividad reciente): ${String(payload?.text ?? '').slice(-4000)}`

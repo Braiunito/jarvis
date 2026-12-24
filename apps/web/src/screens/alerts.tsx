@@ -17,40 +17,23 @@ import {
   useAlert, useAlerts, useClearReadAlerts, useDeleteAlert, useMarkAlertsRead, usePushStatus, useRemovePushDevice, useSavePushSubscription,
   useSendTestAlert, type AlertFilter,
 } from '../api/queries.js';
-import { Markdown } from '../ui/markdown.jsx';
 import {
   currentSubscription, deviceIdOf, deviceLabel, notificationPermission, PushPermissionError,
   pushUnavailableReason, subscribeThisDevice, unsubscribeThisDevice, type PushPermission,
 } from '../api/push.js';
+import { navigate } from '../router.js';
+import { alertTarget } from '../ui/alert-target.js';
 import { announce } from '../ui/announce.jsx';
 import { Empty, ErrorNote, Loading, relativeTime } from '../ui/bits.jsx';
-import { navigate } from '../router.js';
+import { ACTION_ICON, ALERT_ORIGIN_ICON, BELL_ICON, Glyph, IMPORTANCE_ICON } from '../ui/icons.jsx';
 import { ALERT_ORIGIN_KIND, IMPORTANCE } from '../ui/labels.js';
-import {
-  ACTION_ICON, ALERT_ORIGIN_ICON, BELL_ICON, Glyph, IMPORTANCE_ICON, NAV_ICON, STATUS_ICON,
-} from '../ui/icons.jsx';
-import { usePageMeta } from '../ui/page-meta.jsx';
-import { Card, Segmented } from '../ui/primitives.jsx';
+import { Markdown } from '../ui/markdown.jsx';
+import { FilterChip, Segmented } from '../ui/primitives.jsx';
+import { askConfirm, Sheet } from '../ui/sheet.jsx';
+import { TopBar } from '../ui/top-bar.jsx';
+import { shortWhen } from './explorer.jsx';
 
-/**
- * Adónde lleva el enlace de una alerta, o `null` si no es algo que se deba abrir.
- *
- * El enlace lo escribe quien manda la alerta, y por la API eso es cualquiera con la clave: sólo se
- * aceptan rutas de esta consola y direcciones http(s). Un `javascript:` pintado como enlace sería
- * código ajeno ejecutándose con la sesión de quien lo toca.
- */
-export function alertTarget(link: string | null): { internal: string } | { external: string } | null {
-  if (!link) return null;
-  if (link.startsWith('/') && !link.startsWith('//')) return { internal: link };
-  try {
-    const url = new URL(link);
-    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
-    if (url.origin === window.location.origin) return { internal: `${url.pathname}${url.search}${url.hash}` };
-    return { external: url.href };
-  } catch {
-    return null;
-  }
-}
+export { alertTarget };
 
 const absoluteTime = (iso: string): string => {
   const date = new Date(iso);
@@ -87,14 +70,13 @@ export function AlertLink({ href, onOpen, className = 'btn small', children }: {
 type KindFilter = 'all' | AlertOriginKind;
 
 export function AlertsScreen({ focusId = null }: { focusId?: string | null } = {}): JSX.Element {
-  usePageMeta({ title: 'Alertas' });
-
   const [importance, setImportance] = useState<AlertImportance[]>([]);
   const [kind, setKind] = useState<KindFilter>('all');
   const [host, setHost] = useState('');
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
+  const [device, setDevice] = useState(false);
   useEffect(() => {
     const timer = window.setTimeout(() => setQuery(search), 250);
     return () => window.clearTimeout(timer);
@@ -132,18 +114,13 @@ export function AlertsScreen({ focusId = null }: { focusId?: string | null } = {
   }
 
   const toggleImportance = (value: AlertImportance): void => {
-    setImportance((current) => (current.includes(value)
-      ? current.filter((item) => item !== value)
-      : [...current, value]));
+    setImportance((current) => (current.includes(value) ? current.filter((item) => item !== value) : [...current, value]));
   };
-
-  const markAll = (): void => {
-    markRead.mutate({ all: true }, {
-      onSuccess: ({ updated }) => announce(updated === 1 ? 'Una alerta marcada como leída' : `${updated} alertas marcadas como leídas`),
-    });
-  };
-  const clearRead = (): void => {
-    if (!window.confirm('¿Borrar todas las alertas ya leídas? Las sin leer se quedan.')) return;
+  const markAll = (): void => markRead.mutate({ all: true }, {
+    onSuccess: ({ updated }) => announce(updated === 1 ? 'Una alerta marcada como leída' : `${updated} alertas marcadas como leídas`),
+  });
+  const clearRead = async (): Promise<void> => {
+    if (!await askConfirm({ title: '¿Borrar las alertas ya leídas?', body: 'Desaparecen del historial y no se pueden recuperar. Las que no has leído se quedan.', confirm: 'Borrar las leídas', danger: true })) return;
     clear.mutate(undefined, { onSuccess: ({ removed }) => announce(removed === 1 ? 'Una alerta borrada' : `${removed} alertas borradas`) });
   };
   const row = (alert: Alert): JSX.Element => (
@@ -153,118 +130,62 @@ export function AlertsScreen({ focusId = null }: { focusId?: string | null } = {
       busy={remove.isPending && remove.variables === alert.id} />
   );
 
-  return (
-    <div className="page narrow">
-      <PushCard />
-
-      <Card
-        title="Alertas"
-        icon={NAV_ICON.alerts}
-        {...(unread > 0 ? { count: `${unread} sin leer`, countTone: 'attention' as const } : {})}
-        actions={<>
-          {unread > 0 ? (
-            <button type="button" className="btn small" onClick={markAll} disabled={markRead.isPending}>
-              <Glyph icon={ACTION_ICON.markRead} />
-              Marcar todo leído
-            </button>
-          ) : null}
-          <button type="button" className="btn small ghost" onClick={clearRead} disabled={clear.isPending} title="Borra las alertas ya leídas">
-            <Glyph icon={ACTION_ICON.remove} />
-            Borrar leídas
-          </button>
-        </>}
-      >
-        <div className="alert-filters" role="group" aria-label="Filtrar alertas">
-          <label className="alert-search">
-            <span className="visually-hidden">Buscar en las alertas</span>
-            <Glyph icon={ACTION_ICON.search} />
-            <input type="search" className="input" placeholder="Buscar en título, texto, detalle, máquina…" value={search}
-              onChange={(event) => setSearch(event.target.value)} />
-          </label>
-          <div className="alert-importance-filter" role="group" aria-label="Importancia">
-            {ALERT_IMPORTANCES.map((value) => (
-              <button key={value} type="button"
-                className={`filter-toggle ${IMPORTANCE[value].tone}`}
-                aria-pressed={importance.includes(value)}
-                title={IMPORTANCE[value].help}
-                onClick={() => toggleImportance(value)}>
-                <Glyph icon={IMPORTANCE_ICON[value]} />
-                {IMPORTANCE[value].name}
-              </button>
-            ))}
-          </div>
-          <Segmented<KindFilter>
-            label="Origen"
-            value={kind}
-            onChange={setKind}
-            options={[
-              { value: 'all', label: 'Todo origen' },
-              { value: 'api', label: ALERT_ORIGIN_KIND.api.name, icon: ALERT_ORIGIN_ICON.api, hint: ALERT_ORIGIN_KIND.api.help },
-              { value: 'jarvis', label: ALERT_ORIGIN_KIND.jarvis.name, icon: ALERT_ORIGIN_ICON.jarvis, hint: ALERT_ORIGIN_KIND.jarvis.help },
-            ]}
-          />
-          <label className="alert-host-filter">
-            <span className="visually-hidden">Máquina</span>
-            <select className="select" value={host} onChange={(event) => setHost(event.target.value)}>
-              <option value="">Todas las máquinas</option>
-              {hosts.map((name) => <option key={name} value={name}>{name}</option>)}
-            </select>
-          </label>
-          <button type="button" className="filter-toggle" aria-pressed={unreadOnly}
-            onClick={() => setUnreadOnly((value) => !value)}>
-            <Glyph icon={BELL_ICON.unread} />
-            Sólo sin leer
-          </button>
-          {filtered ? (
-            <button type="button" className="linklike small" onClick={() => {
-              setImportance([]); setKind('all'); setHost(''); setUnreadOnly(false); setSearch(''); setQuery('');
-            }}>
-              Quitar filtros
-            </button>
-          ) : null}
+  return <>
+    <TopBar title="Alertas" subtitle={unread ? `${unread} sin leer` : null} actions={<>
+      {unread > 0 ? <button type="button" className="btn small ghost phone-icon" aria-label="Marcar todo leído" title="Marcar todo leído" onClick={markAll} disabled={markRead.isPending}><Glyph icon={ACTION_ICON.markRead} size={18} /><span>Marcar todo leído</span></button> : null}
+      <button type="button" className="icon-btn" aria-label="Borrar las leídas" title="Borrar las leídas" onClick={() => void clearRead()} disabled={clear.isPending || !alerts.some((alert) => alert.readAt)}><Glyph icon={ACTION_ICON.remove} size={18} /></button>
+    </>}>
+      <div className="alerts-tools" role="group" aria-label="Filtrar alertas">
+        <div className="search-row">
+          <Glyph icon={ACTION_ICON.search} size={16} className="search-glyph" />
+          <input type="search" className="input" placeholder="Título, detalle, máquina…" aria-label="Buscar en las alertas" value={search} onChange={(event) => setSearch(event.target.value)} />
         </div>
+        <div className="chips">
+          <FilterChip active={unreadOnly} icon={BELL_ICON.unread} onClick={() => setUnreadOnly((value) => !value)}>Sin leer</FilterChip>
+          {[...ALERT_IMPORTANCES].reverse().map((value) => (
+            <FilterChip key={value} active={importance.includes(value)} icon={IMPORTANCE_ICON[value]} title={IMPORTANCE[value].help} onClick={() => toggleImportance(value)}>{IMPORTANCE[value].name}</FilterChip>
+          ))}
+          {(['jarvis', 'api'] as const).map((value) => (
+            <FilterChip key={value} active={kind === value} icon={ALERT_ORIGIN_ICON[value]} title={ALERT_ORIGIN_KIND[value].help} onClick={() => setKind(kind === value ? 'all' : value)}>De {ALERT_ORIGIN_KIND[value].name === 'API' ? 'la API' : ALERT_ORIGIN_KIND[value].name}</FilterChip>
+          ))}
+          {hosts.length > 1 ? hosts.map((name) => <FilterChip key={name} active={host === name} onClick={() => setHost(host === name ? '' : name)}>{name}</FilterChip>) : null}
+        </div>
+      </div>
+    </TopBar>
 
-        {linked ? (
-          <section className="alert-linked" aria-label="Alerta enlazada">
-            <ul className="alert-list">{row(linked)}</ul>
-          </section>
-        ) : null}
-        {focusId && focused.isError && !alerts.some((alert) => alert.id === focusId) ? (
-          <p className="note"><Glyph icon={ACTION_ICON.info} size={16} /><span>La alerta enlazada ya no existe: se borró o caducó.</span></p>
-        ) : null}
+    <div className="page narrow alerts">
+      <PushCard open={device} onOpen={() => setDevice(true)} onClose={() => setDevice(false)} />
 
-        {list.isLoading ? <Loading rows={4} shape="list" label="Cargando alertas…" /> : null}
-        <ErrorNote error={list.error} onRetry={() => void list.refetch()} />
+      {linked ? <section aria-label="Alerta enlazada"><ul className="alert-list">{row(linked)}</ul></section> : null}
+      {focusId && focused.isError && !alerts.some((alert) => alert.id === focusId) ? (
+        <p className="notice"><Glyph icon={ACTION_ICON.info} size={16} /><span>La alerta enlazada ya no existe: se borró o caducó.</span></p>
+      ) : null}
 
-        {!list.isLoading && !list.error && alerts.length === 0 ? (
-          <Empty tight
-            icon={BELL_ICON.idle}
-            title={filtered ? 'Ninguna alerta con estos filtros' : 'Todavía no hay alertas'}
-            hint={filtered
-              ? 'Quita algún filtro para ver el resto.'
-              : 'Aparecen aquí cuando termina o falla un trabajo, cuando una IA de una sala necesita tu OK, cuando algo de la flota deja de responder, o cuando alguien las manda por la API con la clave.'}
-          />
-        ) : null}
+      {list.isLoading ? <Loading rows={4} label="Cargando alertas…" /> : null}
+      <ErrorNote error={list.error} onRetry={() => void list.refetch()} />
+      <ErrorNote error={markRead.error ?? remove.error ?? clear.error} />
 
-        {groups.map((group) => (
-          <section key={group.day} className="alert-day" aria-label={group.day}>
-            <h3 className="alert-day-title">{group.day}</h3>
-            <ul className="alert-list">{group.items.map(row)}</ul>
-          </section>
-        ))}
+      {!list.isLoading && !list.error && alerts.length === 0 ? (
+        <Empty icon={BELL_ICON.idle}
+          title={filtered ? 'Ninguna alerta con estos filtros' : 'Todavía no hay alertas'}
+          hint={filtered ? 'Quita algún filtro para ver el resto.' : 'Aparecen cuando termina o falla un trabajo, cuando alguien de una sala necesita tu visto bueno, cuando una máquina deja de responder o cuando alguien las manda por la API.'}
+          action={filtered ? <button type="button" className="btn" onClick={() => { setImportance([]); setKind('all'); setHost(''); setUnreadOnly(false); setSearch(''); setQuery(''); }}>Quitar filtros</button> : null} />
+      ) : null}
 
-        <ErrorNote error={markRead.error ?? remove.error ?? clear.error} />
+      {groups.map((group) => (
+        <section key={group.day} aria-label={group.day}>
+          <h2 className="band alert-day">{group.day}</h2>
+          <ul className="alert-list">{group.items.map(row)}</ul>
+        </section>
+      ))}
 
-        {list.hasNextPage ? (
-          <button type="button" className="btn small rows-more" onClick={() => void list.fetchNextPage()}
-            disabled={list.isFetchingNextPage}>
-            <Glyph icon={STATUS_ICON.clock} />
-            {list.isFetchingNextPage ? 'Cargando…' : 'Ver más antiguas'}
-          </button>
-        ) : null}
-      </Card>
+      {list.hasNextPage ? (
+        <button type="button" className="list-note linklike" onClick={() => void list.fetchNextPage()} disabled={list.isFetchingNextPage}>
+          {list.isFetchingNextPage ? 'Cargando…' : 'Ver más antiguas'}
+        </button>
+      ) : null}
     </div>
-  );
+  </>;
 }
 
 /**
@@ -279,14 +200,14 @@ function AlertRow({ alert, onRead, onRemove, busy, focused = false }: {
   focused?: boolean;
 }): JSX.Element {
   const label = IMPORTANCE[alert.importance];
-  const kind = ALERT_ORIGIN_KIND[alert.origin.kind];
   const target = alertTarget(alert.link);
   const unread = alert.readAt === null;
   const [open, setOpen] = useState(focused);
   const ref = useRef<HTMLLIElement>(null);
   const read = (): void => { if (unread) onRead(); };
   const actions = (alert.actions ?? []).filter((action) => action.href !== alert.link || (alert.actions ?? []).length > 1);
-  const moved = alert.updatedAt && alert.updatedAt !== alert.createdAt;
+  const when = alert.updatedAt ?? alert.createdAt;
+  const more = Boolean(alert.detail) || actions.length > 0 || (alert.body?.length ?? 0) > 120;
 
   useEffect(() => {
     if (!focused) return;
@@ -303,86 +224,44 @@ function AlertRow({ alert, onRead, onRemove, busy, focused = false }: {
 
   return (
     <li ref={ref} className={`alert-row ${label.tone} ${unread ? 'unread' : ''} ${focused ? 'focused' : ''}`}>
-      <span className={`alert-mark ${label.tone}`} title={`${label.name}: ${label.help}`}>
-        <Glyph icon={IMPORTANCE_ICON[alert.importance]} size={16} />
-      </span>
+      <span className="alert-mark" title={label.help}><Glyph icon={IMPORTANCE_ICON[alert.importance]} size={17} /></span>
       <div className="alert-main">
         <p className="alert-title">
           {unread ? <span className="visually-hidden">Sin leer: </span> : null}
           {target ? <AlertLink href={alert.link!} onOpen={read} className="alert-title-link">{alert.title}</AlertLink> : alert.title}
-          {alert.count > 1 ? <span className="badge neutral alert-count" title={`Llegó ${alert.count} veces y se agrupó aquí`}>×{alert.count}</span> : null}
+          {alert.count > 1 ? <span className="badge" title={`Llegó ${alert.count} veces y se agrupó aquí`}>×{alert.count}</span> : null}
         </p>
         {alert.body ? <p className={`alert-body ${open ? 'full' : ''}`}>{alert.body}</p> : null}
         {open && alert.detail ? <div className="alert-detail"><Markdown source={alert.detail} /></div> : null}
         {open && actions.length > 0 ? (
-          <div className="alert-buttons">
-            {actions.map((action) => <AlertLink key={`${action.label}${action.href}`} href={action.href} onOpen={read}><Glyph icon={ACTION_ICON.go} />{action.label}</AlertLink>)}
-          </div>
+          <div className="row">{actions.map((action) => <AlertLink key={`${action.label}${action.href}`} href={action.href} onOpen={read}>{action.label}</AlertLink>)}</div>
         ) : null}
-        <div className="alert-meta">
-          <span className={`badge ${label.tone}`}>
-            <Glyph icon={IMPORTANCE_ICON[alert.importance]} />
-            {label.name}
+        <div className="alert-foot">
+          <p className={`row-meta ${open ? '' : 'truncate'}`}>
+            {/* La importancia ya la dicen la forma y el color de la marca; en palabras, para quien no las ve. */}
+            <span className={open ? '' : 'visually-hidden'}>Importancia {label.name.toLowerCase()}, </span>
+            <span title={ALERT_ORIGIN_KIND[alert.origin.kind].help}>{alert.origin.app ?? (alert.origin.kind === 'api' ? 'la API' : 'Jarvis')}</span> en {alert.origin.host}
+            {open && alert.pushedTo > 0 ? <span>. Llegó como notificación a {alert.pushedTo} {alert.pushedTo === 1 ? 'dispositivo' : 'dispositivos'}</span> : null}
+          </p>
+          <span className="alert-actions">
+            {more ? <button type="button" className="btn small ghost" aria-expanded={open} onClick={toggle}>{open ? 'Menos' : 'Detalle'}</button> : null}
+            {unread ? <button type="button" className="icon-btn" onClick={onRead} aria-label={`Marcar como leída: ${alert.title}`} title="Marcar como leída"><Glyph icon={ACTION_ICON.approve} size={17} /></button> : null}
+            <button type="button" className="icon-btn" onClick={onRemove} disabled={busy} aria-label={`Borrar: ${alert.title}`} title="Borrar"><Glyph icon={ACTION_ICON.remove} size={17} /></button>
           </span>
-          <span className="badge neutral" title={kind.help}>
-            <Glyph icon={ALERT_ORIGIN_ICON[alert.origin.kind]} />
-            {kind.name}
-          </span>
-          <span className="badge neutral mono" title="La máquina donde nació">
-            <Glyph icon={STATUS_ICON.host} />
-            {alert.origin.host}
-          </span>
-          {alert.origin.app ? (
-            <span className="badge neutral mono" title="Quién la mandó">{alert.origin.app}</span>
-          ) : null}
-          <time className="tiny faint nowrap" dateTime={alert.createdAt} title={absoluteTime(alert.createdAt)}>
-            {relativeTime(alert.createdAt)}
-          </time>
-          {moved ? (
-            <span className="tiny faint nowrap" title={`Actualizada ${absoluteTime(alert.updatedAt)}`}>· actualizada {relativeTime(alert.updatedAt)}</span>
-          ) : null}
-          {alert.pushedTo > 0 ? (
-            <span className="tiny faint nowrap" title="Llegó como notificación a estos dispositivos">
-              · a {alert.pushedTo} {alert.pushedTo === 1 ? 'dispositivo' : 'dispositivos'}
-            </span>
-          ) : null}
         </div>
       </div>
-      <div className="alert-actions">
-        {alert.detail || actions.length > 0 || (alert.body?.length ?? 0) > 160 ? (
-          <button type="button" className="btn small ghost" aria-expanded={open} onClick={toggle}>
-            <Glyph icon={open ? ACTION_ICON.collapse : ACTION_ICON.expand} />
-            {open ? 'Menos' : 'Detalle'}
-          </button>
-        ) : null}
-        {target ? (
-          <AlertLink href={alert.link!} onOpen={read}>
-            <Glyph icon={'external' in target ? ACTION_ICON.external : ACTION_ICON.go} />
-            Abrir
-          </AlertLink>
-        ) : null}
-        {unread ? (
-          <button type="button" className="btn small icon ghost" onClick={onRead}
-            aria-label={`Marcar como leída: ${alert.title}`} title="Marcar como leída">
-            <Glyph icon={ACTION_ICON.approve} />
-          </button>
-        ) : null}
-        <button type="button" className="btn small icon ghost" onClick={onRemove} disabled={busy}
-          aria-label={`Borrar: ${alert.title}`} title="Borrar">
-          <Glyph icon={ACTION_ICON.remove} />
-        </button>
-      </div>
+      <time className="alert-when" dateTime={when} title={absoluteTime(when)}>{shortWhen(when)}</time>
     </li>
   );
 }
 
 const UNAVAILABLE: Record<string, string> = {
   insecure: 'Esta página no viaja cifrada (HTTPS), y sin cifrado el navegador no permite notificaciones push. Las alertas siguen apareciendo aquí.',
-  'ios-not-installed': 'En iPhone y iPad las notificaciones sólo llegan a la aplicación instalada. Añádela a la pantalla de inicio desde Compartir → «Añadir a pantalla de inicio», ábrela desde ahí y vuelve a esta pantalla.',
-  unsupported: 'Este navegador no admite notificaciones push. Las alertas siguen apareciendo aquí y en el contador de arriba.',
+  'ios-not-installed': 'En iPhone y iPad las notificaciones sólo llegan a la aplicación instalada. Añádela a la pantalla de inicio desde el menú Compartir, con «Añadir a pantalla de inicio», ábrela desde ahí y vuelve a esta pantalla.',
+  unsupported: 'Este navegador no admite notificaciones push. Las alertas siguen apareciendo aquí y en el contador del menú.',
 };
 
-const DENIED = 'Las notificaciones de este sitio están bloqueadas en el navegador. Desbloquéalas en los ajustes del sitio —el candado de la barra de direcciones, o Ajustes → Notificaciones en el móvil— y vuelve a activarlas aquí.';
+const DENIED = 'Las notificaciones de este sitio están bloqueadas en el navegador. Desbloquéalas en los ajustes del sitio —el candado de la barra de direcciones, o las notificaciones de Ajustes en el móvil— y vuelve a activarlas aquí.';
 
 /** Desde qué importancia suena un dispositivo. `low` no está: ésa no suena nunca, en ninguno. */
 const MIN_IMPORTANCE_OPTIONS = (['normal', 'high', 'critical'] as const).map((value) => ({
@@ -401,7 +280,7 @@ const MIN_IMPORTANCE_OPTIONS = (['normal', 'high', 'critical'] as const).map((va
  * no coincidir: una suscripción que el core borró al rebotar sigue viva en el navegador, y ahí lo
  * honesto es decir «no suena» y ofrecer activarla otra vez.
  */
-function PushCard(): JSX.Element {
+function PushCard({ open, onOpen, onClose }: { open: boolean; onOpen: () => void; onClose: () => void }): JSX.Element {
   const reason = useMemo(() => pushUnavailableReason(), []);
   const status = usePushStatus();
   const save = useSavePushSubscription();
@@ -414,7 +293,6 @@ function PushCard(): JSX.Element {
   const [thisId, setThisId] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [showDevices, setShowDevices] = useState(false);
 
   useEffect(() => {
     if (reason) return;
@@ -507,98 +385,50 @@ function PushCard(): JSX.Element {
           ? ['ok', BELL_ICON.ringing, 'Este dispositivo recibe las alertas'] as const
           : ['neutral', BELL_ICON.off, 'Las alertas no suenan en este dispositivo'] as const;
 
-  return (
-    <section className={`card push-card ${tone}`} aria-labelledby="push-card-title">
-      <div className="push-head">
-        <Glyph icon={icon} size={20} />
-        <div className="grow">
-          <h2 id="push-card-title">{headline}</h2>
-          <span className="small muted">
-            {reason || permission === 'denied'
-              ? 'Las alertas se siguen viendo aquí y en el contador de arriba.'
-              : active
-                ? `Como «${mine?.label ?? 'este dispositivo'}». ${MIN_IMPORTANCE_OPTIONS.find((option) => option.value === minImportance)?.hint ?? ''}`
-                : 'Actívalas para enterarte con la consola cerrada: un trabajo que termina, una máquina que cae.'}
-          </span>
-        </div>
-        {!reason && permission !== 'denied' && endpoint !== undefined ? (
-          active ? (
-            <button type="button" className="btn small" onClick={deactivate} disabled={working}>
-              <Glyph icon={BELL_ICON.off} />
-              Desactivar
-            </button>
-          ) : (
-            <button type="button" className="btn small primary" onClick={activate}
-              disabled={working || !status.data?.publicKey}>
-              <Glyph icon={BELL_ICON.ringing} />
-              {working ? 'Activando…' : 'Activar'}
-            </button>
-          )
-        ) : null}
-      </div>
+  const canSwitch = !reason && permission !== 'denied' && endpoint !== undefined;
+  return <>
+    <div className={`push-line ${tone}`}>
+      <Glyph icon={icon} size={18} />
+      <p>{headline}{active ? <span className="faint">{minImportance === 'normal' ? '' : minImportance === 'high' ? ', desde importancia alta' : ', sólo las críticas'}</span> : null}</p>
+      {canSwitch && !active ? <button type="button" className="btn small primary" onClick={activate} disabled={working || !status.data?.publicKey}>{working ? 'Activando…' : 'Activar'}</button> : null}
+      <button type="button" className="btn small ghost" onClick={onOpen}>Ajustes</button>
+    </div>
+    {problem && !open ? <p className="notice danger" role="alert"><Glyph icon={ACTION_ICON.error} size={16} /><span>{problem}</span></p> : null}
 
-      {reason ? <p className="note"><Glyph icon={ACTION_ICON.info} size={16} /><span>{UNAVAILABLE[reason]}</span></p> : null}
-      {!reason && permission === 'denied' ? (
-        <p className="note warn"><Glyph icon={ACTION_ICON.error} size={16} /><span>{DENIED}</span></p>
-      ) : null}
-      {problem && problem !== DENIED ? (
-        <p className="note danger" role="alert"><Glyph icon={ACTION_ICON.error} size={16} /><span>{problem}</span></p>
-      ) : null}
+    <Sheet open={open} onClose={onClose} title="Notificaciones" description={headline}>
+      {reason ? <p className="notice"><Glyph icon={ACTION_ICON.info} size={16} /><span>{UNAVAILABLE[reason]}</span></p> : null}
+      {!reason && permission === 'denied' ? <p className="notice warn"><Glyph icon={ACTION_ICON.error} size={16} /><span>{DENIED}</span></p> : null}
+      {problem && problem !== DENIED ? <p className="notice danger" role="alert"><Glyph icon={ACTION_ICON.error} size={16} /><span>{problem}</span></p> : null}
       <ErrorNote error={status.error ?? save.error ?? test.error} onRetry={() => void status.refetch()} />
 
       {active ? (
-        <div className="push-settings">
-          <span className="small muted">Avisar desde</span>
-          <Segmented<AlertImportance>
-            label="Importancia mínima que suena en este dispositivo"
-            value={minImportance}
-            onChange={changeMin}
-            options={MIN_IMPORTANCE_OPTIONS}
-          />
+        <div className="stack push-min">
+          <p className="field-label">Avisar en este dispositivo desde</p>
+          <Segmented<AlertImportance> label="Importancia mínima que suena en este dispositivo" value={minImportance} onChange={changeMin} options={MIN_IMPORTANCE_OPTIONS} />
+          <p className="field-help">{MIN_IMPORTANCE_OPTIONS.find((option) => option.value === minImportance)?.hint}</p>
         </div>
-      ) : null}
+      ) : canSwitch ? <p className="muted">Actívalas para enterarte con la consola cerrada: un trabajo que termina, una máquina que cae.</p> : null}
 
-      <div className="push-foot">
-        <button type="button" className="btn small" onClick={sendTest} disabled={test.isPending || devices.length === 0}
-          title={devices.length === 0 ? 'No hay ningún dispositivo que la reciba' : 'Crea una alerta de prueba y la manda a todos los dispositivos'}>
-          <Glyph icon={ACTION_ICON.test} />
-          {test.isPending ? 'Enviando…' : 'Enviar una prueba'}
-        </button>
-        {devices.length > 0 ? (
-          <button type="button" className="linklike small" aria-expanded={showDevices}
-            onClick={() => setShowDevices((value) => !value)}>
-            {showDevices ? 'Ocultar dispositivos' : `${devices.length} ${devices.length === 1 ? 'dispositivo recibe' : 'dispositivos reciben'} alertas`}
-          </button>
-        ) : (
-          <span className="small muted">Ningún dispositivo recibe alertas todavía.</span>
-        )}
+      <div className="row">
+        {canSwitch ? active
+          ? <button type="button" className="btn" onClick={deactivate} disabled={working}><Glyph icon={BELL_ICON.off} size={16} />Desactivar aquí</button>
+          : <button type="button" className="btn primary" onClick={activate} disabled={working || !status.data?.publicKey}><Glyph icon={BELL_ICON.ringing} size={16} />{working ? 'Activando…' : 'Activar aquí'}</button> : null}
+        <button type="button" className="btn" onClick={sendTest} disabled={test.isPending || devices.length === 0}><Glyph icon={ACTION_ICON.test} size={16} />{test.isPending ? 'Enviando…' : 'Enviar una prueba'}</button>
       </div>
 
-      {showDevices && devices.length > 0 ? (
-        <div className="rows push-devices">
+      <section>
+        <h2 className="field-label">{devices.length ? 'Dispositivos que reciben alertas' : 'Ningún dispositivo recibe alertas todavía'}</h2>
+        <ul className="lines">
           {devices.map((device) => (
-            <div key={device.id} className={`line-row ${device.lastError ? 'bad' : ''}`}>
-              <span className={`badge ${device.lastError ? 'warn' : 'neutral'}`}>
-                <Glyph icon={ACTION_ICON.device} />
-                {device.id === thisId ? 'este' : IMPORTANCE[device.minImportance].name}
-              </span>
-              <span className="line-main">
-                <span className="truncate">{device.label ?? 'Sin nombre'}</span>
-                <span className="tiny faint truncate">
-                  {device.service}
-                  {` · desde ${IMPORTANCE[device.minImportance].name.toLowerCase()}`}
-                  {device.lastOkAt ? ` · última entrega ${relativeTime(device.lastOkAt)}` : ' · sin entregas todavía'}
-                  {device.lastError ? ` · ${device.lastError}` : ''}
-                </span>
-              </span>
-              <button type="button" className="btn small icon ghost" onClick={() => forget(device)} disabled={working}
-                aria-label={`Quitar ${device.label ?? device.service}`} title="Dejar de mandar alertas a este dispositivo">
-                <Glyph icon={ACTION_ICON.remove} />
-              </button>
-            </div>
+            <li key={device.id} className={`line ${device.lastError ? 'warn' : ''}`}>
+              <Glyph icon={ACTION_ICON.device} size={18} />
+              <span className="line-text"><strong>{device.label ?? 'Sin nombre'}{device.id === thisId ? <span className="faint"> éste</span> : null}</strong>
+                <small>{device.lastError ?? `${device.minImportance === 'normal' ? 'Todas' : `Desde ${IMPORTANCE[device.minImportance].name.toLowerCase()}`}, ${device.lastOkAt ? `última entrega ${relativeTime(device.lastOkAt)}` : 'sin entregas todavía'}`}</small></span>
+              <button type="button" className="icon-btn" onClick={() => forget(device)} disabled={working} aria-label={`Quitar ${device.label ?? device.service}`} title="Dejar de mandar alertas a este dispositivo"><Glyph icon={ACTION_ICON.remove} size={17} /></button>
+            </li>
           ))}
-        </div>
-      ) : null}
-    </section>
-  );
+        </ul>
+      </section>
+    </Sheet>
+  </>;
 }

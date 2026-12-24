@@ -19,6 +19,7 @@
  */
 import type { Database as Db } from 'better-sqlite3';
 import type { Clock } from '../platform/clock.js';
+import { readMessage } from '@jarvis/contracts';
 import { isSubstantive } from '../sessions/message-kind.js';
 
 export interface TitleModel {
@@ -157,12 +158,8 @@ export function looksAutomatic(title: string | null | undefined, sessionId?: str
  * tras quitar todo eso: un workspace llamado «You are running on the bastion» no le sirve a nadie.
  */
 export function titleFromPrompt(prompt: string): string {
-  const withoutPreamble = prompt
-    .replace(/<environment_context>[\s\S]*?<\/environment_context>/gi, ' ')
-    // Los comandos de la CLI se quitan enteros, con su contenido: dejar sólo las etiquetas fuera
-    // producía nombres como «/model model», que es lo que se veía en la lista.
-    .replace(/<command-(name|message|args)>[\s\S]*?<\/command-\1>/gi, ' ')
-    .replace(/<local-command-[a-z]+>[\s\S]*?<\/local-command-[a-z]+>/gi, ' ')
+  const message = readMessage(prompt);
+  const withoutPreamble = (message.text || message.parts.map((part) => part.text).join('\n\n'))
     .replace(/<[^>]{1,120}>/g, ' ');
   const blocks = withoutPreamble.split(/\n\s*\n/).map((block) => block.trim()).filter(Boolean);
   const last = blocks.at(-1) ?? withoutPreamble;
@@ -278,8 +275,10 @@ export class TitleService {
       // mejor que cualquiera por separado, y es lo que una persona recordaría del hilo.
       // Nada que venga de la CLI en vez de una persona: un `/model` no dice de qué va la sesión.
       const useful = material.userMessages
-        .map((message) => message.trim())
-        .filter((message) => message && isSubstantive(message));
+        .filter((message) => isSubstantive(message))
+        // Lo que ve el modelo es lo que escribió la persona, no lo que la CLI le puso alrededor.
+        .map((message) => readMessage(message).parts.map((part) => part.text).join('\n\n').trim())
+        .filter(Boolean);
       const first = useful[0] ?? '';
       const last = useful.at(-1) ?? '';
       const prompt = first === last ? first : `${first}\n\n${last}`;
@@ -306,7 +305,7 @@ export class TitleService {
     this.#inFlight.add(workspaceId);
     try {
       const generated = this.#deps.model && this.#limit.take(this.#deps.clock.nowMs())
-        ? await this.#deps.model.summarize({ prompt: run.prompt, result: run.resultSummary })
+        ? await this.#deps.model.summarize({ prompt: readMessage(run.prompt).parts.map((part) => part.text).join('\n\n') || run.prompt, result: run.resultSummary })
         : null;
       return this.#write(workspaceId, generated ?? titleFromPrompt(run.prompt));
     } finally {

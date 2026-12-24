@@ -22,7 +22,7 @@ const ORIGIN_KIND = { api: 'API', jarvis: 'Jarvis' };
 /** «API · braian · claude-code»: quién la mandó, para cuando no trae cuerpo. */
 function originLine(origin) {
   if (!origin) return '';
-  return [ORIGIN_KIND[origin.kind] || origin.kind, origin.host, origin.app].filter(Boolean).join(' · ');
+  return [ORIGIN_KIND[origin.kind] || origin.kind, origin.host, origin.app].filter(Boolean).join(', ');
 }
 
 self.addEventListener('install', () => {

@@ -73,6 +73,13 @@ export interface CompactedPayload {
   digest: string;
   originalBytes: number;
   summary: string | null;
+  /**
+   * Qué herramienta era y cómo acabó, sin su entrada ni su salida.
+   *
+   * Es lo que deja contar un trabajo viejo —leyó, editó, ejecutó, falló una vez— con el mismo
+   * dibujo que uno de hoy. Ocupa unas decenas de bytes; lo que pesa es lo que se va.
+   */
+  tool?: { id?: string; name?: string; status?: string; hint?: string };
 }
 
 export interface RetentionReport {
@@ -86,6 +93,38 @@ export interface RetentionReport {
 
 const clip = (text: string, max: number): string =>
   (text.length <= max ? text : `${text.slice(0, max)}…`);
+
+const asRecord = (value: unknown): Record<string, unknown> | null =>
+  (value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null);
+
+const asText = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value.trim() : null);
+
+/** Lo que una persona reconocería de la entrada de una herramienta: el fichero, el comando, la búsqueda. */
+function toolHint(input: unknown): string | null {
+  if (Array.isArray(input)) return asText(input.filter((part) => typeof part === 'string').join(' '));
+  const record = asRecord(input);
+  if (!record) return asText(input);
+  for (const key of ['description', 'file_path', 'path', 'command', 'query', 'url', 'pattern']) {
+    const value = asText(record[key]);
+    if (value) return value;
+  }
+  return null;
+}
+
+function toolFacts(payload: unknown): CompactedPayload['tool'] | null {
+  const tool = asRecord(asRecord(payload)?.['tool']);
+  if (!tool) return null;
+  const facts: NonNullable<CompactedPayload['tool']> = {};
+  const id = asText(tool['id']);
+  const name = asText(tool['name']);
+  const status = asText(tool['status']);
+  const hint = toolHint(tool['input'])?.replace(/\s+/g, ' ') ?? null;
+  if (id) facts.id = clip(id, 80);
+  if (name) facts.name = clip(name, 80);
+  if (status) facts.status = clip(status, 20);
+  if (hint) facts.hint = clip(hint, 120);
+  return Object.keys(facts).length ? facts : null;
+}
 
 /**
  * Una línea que diga de qué iba el payload que ya no está.
@@ -104,6 +143,10 @@ export function summarize(payload: unknown, maxChars: number): string | null {
     const value = record[key];
     if (typeof value === 'string' && value.trim()) return clip(value.trim(), maxChars);
   }
+  // Las herramientas llegan dentro de `tool`: sin mirar ahí, el resumen decía «2 campos: sessionId, tool».
+  const tool = toolFacts(payload);
+  if (tool?.name) return clip(tool.hint ? `${tool.name}: ${tool.hint}` : tool.name, maxChars);
+  if (tool?.status) return clip(tool.status, maxChars);
   const keys = Object.keys(record);
   if (!keys.length) return null;
   return clip(`${keys.length} campos: ${keys.slice(0, 8).join(', ')}`, maxChars);
@@ -119,11 +162,13 @@ export function compactPayload(json: string, summaryChars: number): CompactedPay
     // huella y el tamaño siguen valiendo, y perder la fila por un dato malo sería peor.
     parsed = null;
   }
+  const tool = toolFacts(parsed);
   return {
     compacted: true,
     digest: `sha256:${createHash('sha256').update(json, 'utf8').digest('hex')}`,
     originalBytes: Buffer.byteLength(json, 'utf8'),
     summary: summarize(parsed, summaryChars),
+    ...(tool ? { tool } : {}),
   };
 }
 

@@ -1,0 +1,65 @@
+/* La cinta y los pasos: lo que hizo el agente. */
+
+.ribbon { position: relative; display: flex; align-items: center; gap: 2px; width: 100%; height: 12px; }
+.ribbon.thin { height: 6px; }
+.ribbon i { flex: 1 1 0; min-width: 3px; height: 100%; border-radius: 2px; background: var(--act-other); position: relative; transition: flex-grow 900ms linear; }
+.ribbon i:first-child { border-start-start-radius: 4px; border-end-start-radius: 4px; }
+.ribbon i:last-of-type { border-start-end-radius: 4px; border-end-end-radius: 4px; }
+.ribbon i.read, .step-mark.read, .legend-item.read { --act: var(--act-read); }
+.ribbon i.edit, .step-mark.edit, .legend-item.edit { --act: var(--act-edit); }
+.ribbon i.run, .step-mark.run, .legend-item.run { --act: var(--act-run); }
+.ribbon i.web, .step-mark.web, .legend-item.web { --act: var(--act-web); }
+.ribbon i.agent, .step-mark.agent, .legend-item.agent { --act: var(--act-agent); }
+.ribbon i.other, .step-mark.other, .legend-item.other { --act: var(--act-other); }
+.ribbon i:not(.think) { background: var(--act); }
+/* Pensar no es un paso: es el tiempo entre ellos. Ocupa su ancho, no su alto. */
+.ribbon i.think { height: 3px; min-width: 2px; background: var(--act-think); }
+.ribbon.thin i.think { height: 2px; }
+/* Falló: una muesca en rojo que corta el tramo por arriba. */
+.ribbon i.failed::after { content: ""; position: absolute; left: 50%; top: -4px; translate: -50% 0; width: 8px; height: 8px; rotate: 45deg; border-radius: 1px; background: var(--danger); box-shadow: 0 0 0 2px var(--sheet); }
+.ribbon.thin i.failed::after { width: 6px; height: 6px; top: -3px; }
+/* El tramo que está pasando ahora late, y es lo único que se mueve en la pantalla. */
+.ribbon.live i:last-of-type { animation: pulse 1.1s ease-in-out infinite alternate; }
+.ribbon.live i.think:last-of-type { background: var(--act-other); }
+@keyframes pulse { from { opacity: 0.45; } to { opacity: 1; } }
+
+.ribbon-tip {
+  position: absolute; bottom: calc(100% + 7px); z-index: 5; pointer-events: none; width: max-content; max-width: min(360px, 70vw);
+  padding: 4px 9px; border-radius: var(--r-s); background: var(--ink); color: var(--ground); font-size: 0.8125rem; font-weight: 500; line-height: 1.3;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.ribbon-legend { display: flex; flex-wrap: wrap; gap: 0 11px; font-family: var(--font-tight); font-size: 0.875rem; color: var(--soft); }
+.legend-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.legend-item::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--act); }
+.legend-item.failed { color: var(--danger); }
+.legend-item.failed::before { background: var(--danger); rotate: 45deg; border-radius: 1px; scale: 0.85; }
+
+/* ---- pasos ---- */
+.steps { list-style: none; display: grid; }
+.step-line { display: flex; align-items: flex-start; gap: 9px; width: 100%; min-height: 32px; padding: 5px 6px; border-radius: var(--r-s); font-size: 0.9375rem; line-height: 1.35; }
+@media (pointer: coarse) { button.step-line { min-height: 40px; padding-block: 9px; } }
+button.step-line:hover { background: var(--tint); }
+.step-mark { flex: none; display: grid; place-items: center; width: 21px; height: 21px; border-radius: 5px; background: var(--act); color: var(--sheet); }
+.step-mark.think { background: none; color: var(--faint); }
+.step.error .step-mark { background: var(--danger); color: var(--on-danger); }
+.step.running .step-mark { animation: pulse 1.1s ease-in-out infinite alternate; }
+.step-text { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--soft); }
+.step-verb { color: var(--ink); font-weight: 600; }
+.step:not(.open) .step-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.step-failed { color: var(--danger); font-weight: 600; }
+.step-progress { display: block; color: var(--faint); font-size: 0.875rem; }
+.step-time { flex: none; font-family: var(--font-tight); font-size: 0.8125rem; line-height: 21px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.steps-more { width: 100%; min-height: 32px; padding: 4px 6px 4px 36px; border-radius: var(--r-s); color: var(--soft); font-size: 0.875rem; font-weight: 600; }
+.steps-more:hover { background: var(--tint); color: var(--ink); }
+@media (pointer: coarse) { .steps-more { min-height: 44px; } }
+.step-detail { display: grid; gap: 8px; padding: 2px 6px 10px 36px; }
+.raw figcaption { display: flex; align-items: center; justify-content: space-between; font-size: 0.8125rem; font-weight: 600; color: var(--soft); }
+.raw pre { margin: 0; max-height: 280px; overflow: auto; padding: 9px 11px; border-radius: var(--r-s); background: var(--sunken); font-family: var(--font-mono); font-size: 0.8125rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; overscroll-behavior: contain; }
+
+/* La marca lleva los mismos colores que la cinta. */
+.brand-mark .read { fill: var(--act-read); }
+.brand-mark .edit { fill: var(--act-edit); }
+.brand-mark .run { fill: var(--act-run); }
+.brand-mark .web { fill: var(--act-web); }
+.brand-mark .agent { fill: var(--act-agent); }

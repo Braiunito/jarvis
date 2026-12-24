@@ -5,7 +5,7 @@ import type { Turn } from '../src/ui/turns.js';
 
 const msg = (role: 'user' | 'assistant', text: string): TranscriptMessage => ({ role, text, at: null, kind: 'text', label: null, provenance: 'remote-transcript' });
 const transcript = (key: string, prompt: string, answers: string[]): Turn => ({
-  kind: 'transcript', key, at: null, prompt, answer: answers.at(-1) ?? null, attachments: [],
+  kind: 'transcript', key, at: null, prompt, answer: answers.at(-1) ?? null, attachments: [], parts: [{ kind: 'text', text: prompt }],
   messages: [msg('user', prompt), ...answers.map((answer) => msg('assistant', answer))],
 });
 

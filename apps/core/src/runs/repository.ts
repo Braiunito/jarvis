@@ -6,7 +6,7 @@
  *   · `remote_cursor_bytes` (cómo lee el core) y `seq` (identidad pública) son cosas distintas.
  */
 import type { Database as Db } from 'better-sqlite3';
-import type { Run, RunEvent, RunEventType, RunStatus } from '@jarvis/contracts';
+import { humanLine, type Run, type RunEvent, type RunEventType, type RunStatus } from '@jarvis/contracts';
 
 export interface RunRow {
   id: string;
@@ -52,21 +52,10 @@ export interface RunRow {
 }
 
 /**
- * El prompt, listo para una lista.
- *
- * Quita el preámbulo que añade Jarvis y el que arrastran las CLIs —el `<environment_context>` de
- * Codex es lo primero que ve el agente y lo último que le importa a nadie—, junta los saltos de
- * línea y recorta. Lo que queda es la frase que la persona escribió.
+ * El prompt, listo para una lista: la frase que escribió la persona, en una línea y recortada, sin
+ * nada de lo que Jarvis o la CLI le ponen alrededor.
  */
-export function promptPreview(prompt: string | null | undefined): string | null {
-  const text = (prompt ?? '')
-    .replace(/<environment_context>[\s\S]*?<\/environment_context>/gi, ' ')
-    .replace(/\[jarvis[^\]]*\][^\n]*/gi, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!text) return null;
-  return text.length > 500 ? `${text.slice(0, 499)}…` : text;
-}
+export const promptPreview = (prompt: string | null | undefined): string | null => humanLine(prompt, 500);
 
 export const toRun = (row: RunRow): Run => ({
   id: row.id,

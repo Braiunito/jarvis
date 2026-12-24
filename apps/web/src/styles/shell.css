@@ -1,0 +1,110 @@
+/* El armazón: el carril (o la barra de abajo), la lista que acompaña y la pantalla. */
+
+.shell { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); min-height: 100dvh; }
+.shell.with-pane { grid-template-columns: var(--rail) var(--pane) minmax(0, 1fr); }
+main { grid-column: -2 / -1; min-width: 0; min-height: 100dvh; display: flex; flex-direction: column; }
+
+.boot { min-height: 100dvh; display: grid; place-items: center; color: var(--faint); }
+.boot svg { animation: spin 5s linear infinite; }
+
+/* ---- carril ---- */
+.rail {
+  position: sticky; top: 0; z-index: 30; height: 100dvh; width: var(--rail);
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: calc(8px + var(--safe-t)) 0 calc(10px + var(--safe-b)); padding-left: var(--safe-l);
+  background: var(--ground); overflow-y: auto; scrollbar-width: none;
+}
+.rail-brand { display: grid; place-items: center; width: 44px; height: 44px; margin-bottom: 4px; color: var(--ink); border-radius: var(--r-s); }
+.rail-item {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  width: 60px; min-height: 52px; padding: 5px 0 4px;
+  border-radius: var(--r-m); color: var(--soft); text-decoration: none; text-align: center;
+  font-family: var(--font-tight); font-size: 0.8125rem; font-weight: 600; line-height: 1;
+}
+.rail-icon { position: relative; display: grid; place-items: center; width: 44px; height: 26px; border-radius: 13px; transition: background var(--fast); }
+.rail-item:hover { color: var(--ink); }
+.rail-item:hover .rail-icon { background: var(--tint); }
+.rail-item[aria-current="page"] { color: var(--ink); }
+.rail-item[aria-current="page"] .rail-icon { background: var(--key); color: var(--on-key); }
+.rail-item[aria-current="page"].health-shield svg { color: var(--ink); }
+.rail-count {
+  position: absolute; top: -4px; left: calc(50% + 6px); min-width: 17px; height: 17px; padding: 1px 4px 0;
+  display: grid; place-items: center; border-radius: 9px; font-size: 0.6875rem; font-weight: 700; font-variant-numeric: tabular-nums;
+  background: var(--ink); color: var(--ground); box-shadow: 0 0 0 2px var(--ground);
+}
+.rail-count.danger { background: var(--danger); color: var(--on-danger); }
+.rail-count.live { background: var(--live-tint); color: var(--live); }
+.rail-gap { flex: 1; min-height: 12px; }
+.health-shield.warn, .health-shield.warn svg { color: var(--warn); }
+.health-shield.danger, .health-shield.danger svg { color: var(--danger); }
+.rail-item.health-shield span { max-width: 60px; }
+.avatar {
+  flex: none; width: 34px; height: 34px; margin-top: 8px; display: grid; place-items: center; border-radius: 50%;
+  background: var(--mine); color: var(--on-mine); font-weight: 700; font-size: 0.9375rem;
+}
+
+/* ---- cabecera de pantalla ---- */
+.topbar {
+  position: sticky; top: 0; z-index: 20;
+  padding: var(--safe-t) max(8px, var(--safe-r)) 0 max(16px, var(--safe-l));
+  background: var(--ground);
+}
+.topbar-row { display: flex; align-items: center; gap: 4px; min-height: var(--bar); }
+.topbar-title { flex: 1; min-width: 0; }
+.topbar h1 { font-size: 1.375rem; }
+.topbar-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.8125rem; line-height: 1.25; color: var(--soft); }
+.topbar-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.topbar-actions .btn { margin-right: 6px; }
+@media (pointer: coarse) {
+  .topbar-actions .btn.small { position: relative; min-height: 36px; }
+  .topbar-actions .btn.small::after { content: ""; position: absolute; inset: -4px 0; }
+}
+.topbar .back { margin-left: -10px; }
+.topbar > .chips, .topbar > .search-row { margin-bottom: 8px; }
+
+/* ---- la lista que acompaña al chat, en ancho ---- */
+.pane {
+  position: sticky; top: 0; height: 100dvh; display: flex; flex-direction: column; min-width: 0;
+  background: var(--ground);
+}
+.pane .topbar { position: static; padding-left: 10px; }
+.pane-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 20px; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+
+@media (max-width: 759px) {
+  .shell { display: block; }
+  main { padding-bottom: calc(var(--tabs) + var(--safe-b)); }
+  .shell.in-chat main { padding-bottom: 0; }
+  .shell.in-chat { --tabs: 0px; }
+
+  .rail {
+    position: fixed; inset: auto 0 0 0; width: 100%; height: calc(var(--tabs) + var(--safe-b));
+    flex-direction: row; justify-content: space-around; gap: 0; padding: 0 4px var(--safe-b); overflow: visible;
+    border-top: 1px solid var(--line);
+  }
+  .rail-item { flex: 1 1 0; width: auto; max-width: 92px; min-height: var(--tabs); }
+  [data-keyboard] .rail { display: none; }
+  .topbar { padding-right: max(4px, var(--safe-r)); }
+  .topbar .search-row { margin-right: 12px; }
+  /* Los filtros llegan hasta el borde: se ve que siguen. */
+  .topbar .chips { margin-inline: -16px -4px; padding-inline: 16px; }
+  .topbar .runs-tools, .topbar .alerts-tools { padding-right: 0; }
+  .phone-icon { width: var(--touch); padding: 0; margin: 0 !important; }
+  .phone-icon > span { display: none; }
+  .topbar .avatar { margin: 0 6px 0 4px; width: 32px; height: 32px; position: relative; }
+  .topbar .avatar::after { content: ""; position: absolute; inset: -6px; }
+}
+
+/* ---- entrar y salir de una conversación ---- */
+@keyframes slide-in { from { translate: 100% 0; } }
+@keyframes slide-out { to { translate: 100% 0; } }
+@keyframes recede { to { translate: -22% 0; opacity: 0.6; } }
+@keyframes return { from { translate: -22% 0; opacity: 0.6; } }
+::view-transition-group(root) { animation-duration: var(--move); }
+:root[data-nav]::view-transition-old(root), :root[data-nav]::view-transition-new(root) { mix-blend-mode: normal; animation-duration: var(--move); animation-timing-function: var(--ease); animation-fill-mode: both; }
+:root[data-nav="forward"]::view-transition-new(root) { animation-name: slide-in; }
+:root[data-nav="forward"]::view-transition-old(root) { animation-name: recede; }
+:root[data-nav="back"]::view-transition-old(root) { animation-name: slide-out; z-index: 1; }
+:root[data-nav="back"]::view-transition-new(root) { animation-name: return; }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}

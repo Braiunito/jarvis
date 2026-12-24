@@ -4,15 +4,37 @@ const argv = process.argv.slice(2);
 const emit = (record) => process.stdout.write(`${JSON.stringify(record)}\n`);
 
 /**
- * `codex app-server --stdio`: el canal JSON-RPC por el que el core pregunta cuenta y cuotas.
+ * `codex app-server --stdio`: el canal JSON-RPC por el que el core pregunta cuenta y cuotas, y por el
+ * que el puente manda cada trabajo.
  *
- * Responde sólo lo que el sondeo pide y se queda escuchando: quien llama cierra stdin cuando ya
- * tiene lo suyo. Sin esto, el consumo de la cuenta no se puede ver funcionando en local, y el
- * hueco en la consola parece un fallo del producto cuando es que aquí no hay CLI de verdad.
+ * Responde sólo lo que se le pide y se queda escuchando: quien llama cierra stdin cuando ya tiene lo
+ * suyo. Un trabajo es un hilo con un turno: una orden que tarda un poco, una edición y la respuesta,
+ * cada una con su principio y su final, como el de verdad. `@@slow:<n>` da `n` órdenes y `@@fail` falla.
  */
 function appServer() {
   const now = () => Math.floor(Date.now() / 1000);
   let pending = '';
+  let threadId = 'thread-new';
+  const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+  const notify = (method, params) => emit({ method, params: { threadId, turnId: 'turn-1', ...params } });
+  const step = async (item, end, ms) => {
+    notify('item/started', { startedAtMs: Date.now(), item: { ...item, status: 'inProgress' } });
+    await wait(ms);
+    notify('item/completed', { completedAtMs: Date.now(), item: { ...item, status: 'completed', ...end } });
+  };
+  const turn = async (prompt) => {
+    if (prompt.includes('@@fail')) {
+      notify('turn/completed', { turn: { id: 'turn-1', status: 'failed', error: { message: 'sandbox denied the write' } } });
+      return;
+    }
+    const many = Number(/@@slow:(\d+)/.exec(prompt)?.[1] ?? 1);
+    for (let i = 1; i <= many; i += 1) {
+      await step({ id: `cmd_${i}`, type: 'commandExecution', command: many > 1 ? `make paso-${i}` : 'ls -la', aggregatedOutput: null, exitCode: null }, { aggregatedOutput: 'total 0', exitCode: 0 }, 250);
+    }
+    await step({ id: 'edit_1', type: 'fileChange', changes: [{ path: 'src/pedidos.sql', kind: { type: 'update' }, diff: '' }] }, {}, 60);
+    notify('item/completed', { completedAtMs: Date.now(), item: { id: 'say_1', type: 'agentMessage', text: `listo: ${prompt.slice(0, 120)}` } });
+    notify('turn/completed', { turn: { id: 'turn-1', status: 'completed', error: null } });
+  };
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (chunk) => {
     pending += chunk;
@@ -24,6 +46,14 @@ function appServer() {
       try { message = JSON.parse(line); } catch { continue; }
       if (message.method === 'initialize') {
         emit({ id: message.id, result: { userAgent: 'codex-cli/0.149 (falso)' } });
+      } else if (message.method === 'thread/start' || message.method === 'thread/resume') {
+        threadId = message.params?.threadId ?? threadId;
+        emit({ id: message.id, result: { thread: { id: threadId }, model: message.params?.model ?? 'gpt-5-codex', reasoningEffort: 'medium' } });
+      } else if (message.method === 'turn/start') {
+        emit({ id: message.id, result: { turn: { id: 'turn-1', status: 'inProgress' } } });
+        void turn(message.params?.input?.[0]?.text ?? '');
+      } else if (message.method === 'turn/steer') {
+        emit({ id: message.id, result: { turnId: 'turn-1' } });
       } else if (message.method === 'account/read') {
         emit({ id: message.id, result: { account: {
           email: 'operador@ejemplo.dev', planType: 'pro', type: 'chatgpt',

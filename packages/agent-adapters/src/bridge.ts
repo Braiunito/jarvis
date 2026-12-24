@@ -254,7 +254,12 @@ def run_codex():
             return
         if body.get('threadId') not in (None, state['thread']):
             return      # un subagente: su actividad no es la respuesta de este trabajo
-        if method == 'item/completed':
+        if method == 'item/started':
+            item = body.get('item') or {}
+            # Sólo lo que dura y se quiere ver mientras corre; un mensaje llega entero al completarse.
+            if item.get('type') in ('commandExecution', 'fileChange', 'webSearch', 'mcpToolCall', 'dynamicToolCall', 'collabAgentToolCall'):
+                emit({'type': 'item.started', 'item': codex_item(item)})
+        elif method == 'item/completed':
             item = codex_item(body.get('item') or {})
             if item:
                 emit({'type': 'item.completed', 'item': item})

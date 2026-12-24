@@ -7,7 +7,7 @@ import type { Run } from '@jarvis/contracts';
 
 const RANK: Readonly<Record<string, number>> = { safe: 0, auto: 1, yolo: 2 };
 
-export function canInject(message: Run, target: Run): boolean {
+export function canInject(message: Pick<Run, 'provider' | 'executionHost' | 'permissionProfile'>, target: Run): boolean {
   return Boolean(target.injectable)
     && (target.status === 'running' || target.status === 'waiting')
     && message.provider === target.provider

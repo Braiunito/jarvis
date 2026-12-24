@@ -1,9 +1,8 @@
-import { useEffect, useRef, useState, type JSX } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { get } from '../../api/client.js';
 import { useRoomLive } from './use-room-live.js';
 import type { Room, RoomList } from './types.js';
 
-export const roomName = (room: Room): string => room.name?.trim() || `Sala ${room.id.slice(0, 8)}`;
 const CLOSED_PAGE = 20;
 const readCursor = (id: string): number => { try { const v = window.localStorage.getItem(`jarvis.room.last-read.${id}`); return v && /^\d+$/.test(v) ? Number(v) : 0; } catch { return 0; } };
 
@@ -23,8 +22,9 @@ export function roomBadges(room: Room): { unread: boolean; important: boolean } 
  * ordenadas por última actividad significativa (no cuentan consultas, latidos ni recibos).
  * Se actualiza en vivo con el flujo del operador y, sin él, por sondeo.
  */
-export function useRoomList(query: string): { list: RoomList; error: string; reload: () => void; remove: (id: string) => void; moreClosed: () => void; loadingMore: boolean; live: string } {
+export function useRoomList(query: string): { list: RoomList; loaded: boolean; error: string; reload: () => void; remove: (id: string) => void; moreClosed: () => void; loadingMore: boolean; live: string } {
   const [list, setList] = useState<RoomList>({ open: [], closed: [], openTotal: 0, closedTotal: 0 });
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
   const [loadingMore, setLoadingMore] = useState(false);
   const closedLoaded = useRef(CLOSED_PAGE);
@@ -39,6 +39,7 @@ export function useRoomList(query: string): { list: RoomList; error: string; rel
       const closed = r.closed ?? all.filter((room) => room.closed_at);
       setList({ open, closed, openTotal: r.open_total ?? open.length, closedTotal: r.closed_total ?? closed.length });
       setError('');
+      setLoaded(true);
     }).catch(() => setError('No se pudo cargar la lista de salas.'));
   };
   const reloadRef = useRef(reload); reloadRef.current = reload;
@@ -55,9 +56,5 @@ export function useRoomList(query: string): { list: RoomList; error: string; rel
       setList((previous) => ({ ...previous, closed: [...previous.closed, ...(r.closed ?? []).filter((room) => !previous.closed.some((known) => known.id === room.id))], closedTotal: r.closed_total ?? previous.closedTotal }));
     }).catch(() => setError('No se pudo cargar más salas cerradas.')).finally(() => setLoadingMore(false));
   };
-  return { list, error, reload, remove, moreClosed, loadingMore, live: state };
-}
-
-export function GroupHeader({ title, count, total }: { title: string; count: number; total: number }): JSX.Element {
-  return <div className="machine-section-head"><div><h3>{title}</h3></div><span className="machine-counter" aria-label={`${total} ${title.toLowerCase()}`}>{total}{count < total ? ` · ${count} a la vista` : ''}</span></div>;
+  return { list, loaded, error, reload, remove, moreClosed, loadingMore, live: state };
 }

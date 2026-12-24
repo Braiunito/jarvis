@@ -1,4 +1,5 @@
 import { act } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { WorkspaceScreen } from '../src/screens/workspace.jsx';
@@ -24,6 +25,8 @@ vi.mock('../src/api/queries.js', async (importOriginal) => {
   };
 });
 
+const screen = <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><WorkspaceScreen workspaceId="origin" /></QueryClientProvider>;
+
 it('crea otra sesión y guarda solo el contexto hasta la respuesta elegida', async () => {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -40,7 +43,7 @@ it('crea otra sesión y guarda solo el contexto hasta la respuesta elegida', asy
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => { root.render(<WorkspaceScreen workspaceId="origin" />); });
+    await act(async () => { root.render(screen); });
     const buttons = host.querySelectorAll<HTMLButtonElement>('button[aria-label="Bifurcar desde aquí"]');
     expect(buttons.length).toBeGreaterThanOrEqual(2);
     await act(async () => { buttons[1]!.click(); await new Promise((resolve) => setTimeout(resolve, 20)); });
@@ -59,7 +62,7 @@ it('crea otra sesión y guarda solo el contexto hasta la respuesta elegida', asy
   } finally { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); window.history.replaceState({}, '', '/'); }
 });
 
-it('muestra completa la respuesta histórica y permite contraerla sin abrir el flujo', async () => {
+it('muestra completa la respuesta histórica y permite contraerla', async () => {
   const previous = messages[1]!.text;
   messages[1]!.text = `Inicio ${'contenido '.repeat(80)} FIN DE RESPUESTA`;
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
@@ -67,16 +70,16 @@ it('muestra completa la respuesta histórica y permite contraerla sin abrir el f
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => { root.render(<WorkspaceScreen workspaceId="origin" />); });
-    const historical = host.querySelector<HTMLElement>('.chat-turn.historical')!;
-    expect(historical.querySelector('.active-bubble')?.textContent).toContain('FIN DE RESPUESTA');
+    await act(async () => { root.render(screen); });
+    const historical = host.querySelector<HTMLElement>('.turn.past')!;
+    expect(historical.querySelector('.answer')?.textContent).toContain('FIN DE RESPUESTA');
     const toggle = [...historical.querySelectorAll('button')].find((button) => button.textContent === 'Contraer respuesta')!;
+    // Contraída se recorta a la vista, no del documento: buscar en la página la sigue encontrando.
     await act(async () => { toggle.click(); });
-    expect(historical.textContent).not.toContain('FIN DE RESPUESTA');
-    expect(historical.querySelector('.chat-flow')).toBeNull();
+    expect(historical.querySelector('.answer-folded')?.textContent).toContain('FIN DE RESPUESTA');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
     await act(async () => { toggle.click(); });
-    expect(historical.textContent).toContain('FIN DE RESPUESTA');
-    expect(historical.textContent).toContain('Ver flujo del turno');
+    expect(historical.querySelector('.answer-folded')).toBeNull();
   } finally { messages[1]!.text = previous; act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
 });
 
@@ -89,7 +92,7 @@ it('avisa si el navegador bloquea la pestaña sin crear la conversación', async
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => { root.render(<WorkspaceScreen workspaceId="origin" />); });
+    await act(async () => { root.render(screen); });
     const button = host.querySelector<HTMLButtonElement>('button[aria-label="Bifurcar desde aquí"]')!;
     await act(async () => { button.click(); });
     expect(host.textContent).toContain('El navegador bloqueó la pestaña nueva');

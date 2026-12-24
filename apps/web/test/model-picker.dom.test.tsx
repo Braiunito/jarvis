@@ -45,17 +45,10 @@ const render = (provider: Provider, initial = ''): void => {
   });
 };
 
-const select = (): HTMLSelectElement => host.querySelector('select[aria-label="Modelo"]') as HTMLSelectElement;
-const labels = (): string[] => [...select().options].map((option) => option.textContent ?? '');
-
-const choose = (value: string): void => {
-  act(() => {
-    const element = select();
-    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
-    setter.call(element, value);
-    element.dispatchEvent(new Event('change', { bubbles: true }));
-  });
-};
+const radios = (): HTMLInputElement[] => [...host.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+const labels = (): string[] => radios().map((radio) => radio.closest('label')?.querySelector('strong')?.textContent ?? '');
+const chosen = (): string | undefined => radios().find((radio) => radio.checked)?.closest('label')?.querySelector('strong')?.textContent ?? undefined;
+const choose = (label: string): void => { act(() => { radios()[labels().indexOf(label)]!.click(); }); };
 
 const type = (text: string): void => {
   act(() => {
@@ -82,31 +75,30 @@ describe('el selector de modelo', () => {
   it('cada agente ofrece lo suyo, con el de la máquina primero', () => {
     render('claude');
     expect(labels()).toEqual([
-      'Modelo por defecto', 'Opus, el más reciente', 'Sonnet, el más reciente', 'Haiku, el más reciente',
+      'El de la máquina', 'Opus, el más reciente', 'Sonnet, el más reciente', 'Haiku, el más reciente',
       'Opus 5.5', 'Otro…',
     ]);
-    expect(select().value).toBe('');
+    expect(chosen()).toBe('El de la máquina');
 
     render('codex');
-    expect(labels()).toEqual(['Modelo por defecto', 'gpt-5.6-sol', 'Otro…']);
+    expect(labels()).toEqual(['El de la máquina', 'gpt-5.6-sol', 'Otro…']);
   });
 
   it('elegir uno lo devuelve tal cual, que es lo que va a la CLI', () => {
     render('claude');
-    choose('claude-opus-5-5');
+    choose('Opus 5.5');
     expect(picked).toBe('claude-opus-5-5');
   });
 
   it('lo elegido antes que el catálogo no trae se sigue viendo', () => {
     render('codex', 'gpt-5.7-terra');
-    expect(select().value).toBe('gpt-5.7-terra');
-    expect(labels()).toContain('gpt-5.7-terra');
-    expect(host.querySelector('input')).toBeNull();
+    expect(chosen()).toBe('gpt-5.7-terra');
+    expect(host.querySelector('input[aria-label="Nombre del modelo"]')).toBeNull();
   });
 
   it('«Otro…» deja escribir, y lo que no es un nombre de modelo se marca', () => {
     render('opencode');
-    choose('\u0000otro');
+    choose('Otro…');
     const input = host.querySelector('input[aria-label="Nombre del modelo"]') as HTMLInputElement;
     expect(input).not.toBeNull();
     expect(input.placeholder).toBe('proveedor/modelo');

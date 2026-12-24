@@ -22,6 +22,8 @@ const tsSources = (): Plugin => ({
 });
 
 const alias = {
+  // Antes que el paquete: un alias por texto también casa con lo que empieza igual.
+  '@jarvis/contracts/human-text': resolve(root, 'packages/contracts/src/human-text.ts'),
   '@jarvis/contracts': resolve(root, 'packages/contracts/src/index.ts'),
   '@jarvis/agent-adapters': resolve(root, 'packages/agent-adapters/src/index.ts'),
   '@jarvis/testkit': resolve(root, 'packages/testkit/src/index.ts'),

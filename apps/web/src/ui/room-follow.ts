@@ -33,7 +33,8 @@ export function useRoomFollow(roomId: string, messages: RoomMessage[], historyRe
 
   const markVisible = useCallback((): void => {
     const panel = messagesRef.current;
-    if (!panel || panel.clientHeight <= 0 || document.visibilityState === 'hidden') return;
+    // Detrás de otra cosa no se está leyendo: ni con la pestaña escondida ni con los participantes delante.
+    if (!panel || panel.clientHeight <= 0 || document.visibilityState === 'hidden' || panel.closest('[hidden]')) return;
     const bounds = panel.getBoundingClientRect();
     let last = lastRead.current ?? 0;
     for (const element of panel.querySelectorAll<HTMLElement>('[data-room-seq]')) {

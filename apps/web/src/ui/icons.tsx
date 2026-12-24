@@ -17,19 +17,19 @@
  */
 import type { JSX } from 'react';
 import {
-  Activity, Ban, Bell, BellDot, BellOff, BellRing, Boxes, Cable, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Cpu,
-  ChevronsDown, Check, CircleCheck,
-  CircleHelp, CircleSlash, CircleStop, CircleX, Clock, Copy, CornerDownLeft, Database,
-  Download, ExternalLink, Eye, Filter, FolderOpen, Gauge, GitFork, Hexagon, History,
-  Hourglass, Inbox, ListChecks, LoaderCircle, LogOut, Maximize2, MessageSquare,
-  Minimize2, Paperclip, Pencil,
-  Plus, RotateCcw, Search, SendHorizontal, Server, Settings2, Shield, ShieldAlert, ShieldCheck,
-  ShieldOff, Sparkles,
-  SlidersHorizontal, SquareTerminal, Timer, TimerOff, TriangleAlert, Wrench, X, Zap, Braces,
-  Code, Folder, Folders, Info, OctagonAlert, Trash2, CheckCheck, Smartphone, Webhook, Bot,
-  type LucideIcon,
+  AtSign, Fingerprint, Handshake, KeyRound, Lock, NotebookPen, Reply, ScrollText, UserPlus,
+  Activity, Ban, Bell, BellDot, BellOff, BellRing, Boxes, Cable, ChevronDown, ChevronLeft,
+  ChevronRight, ChevronUp, Cpu, ChevronsDown, Check, CircleCheck, CircleHelp, CircleSlash,
+  CircleStop, CircleX, Clock, Copy, Download, ExternalLink, Eye, FolderOpen, Gauge, GitFork,
+  History, Hourglass, Inbox, ListChecks, LoaderCircle, LogOut, Maximize2, MessageSquare,
+  Minimize2, Paperclip, Pencil, Plus, RotateCcw, Search, SendHorizontal, Server, Shield,
+  ShieldAlert, ShieldCheck, ShieldOff, Sparkles, SquareTerminal, Timer, TimerOff, TriangleAlert,
+  Wrench, X, Zap, Braces, Folder, Info, OctagonAlert, Trash2, CheckCheck, Smartphone, Webhook,
+  Bot, ArrowDown, ArrowLeft, ArrowUp, Ellipsis, FileText, Globe, Image, MessagesSquare, Monitor,
+  Moon, Quote, Square, Sun, Users, type LucideIcon,
 } from 'lucide-react';
 import type { AlertImportance, AlertOriginKind, PermissionProfile, RunStatus } from '@jarvis/contracts';
+import type { StepClass } from './activity.js';
 
 export type { LucideIcon };
 
@@ -83,15 +83,25 @@ export const HEALTH_ICON: Record<string, LucideIcon> = {
   unknown: CircleHelp,
 };
 
+/** Qué clase de paso dio el agente. La misma forma en la cinta, en la lista y en su leyenda. */
+export const STEP_ICON: Record<StepClass, LucideIcon> = {
+  read: FileText,
+  edit: Pencil,
+  run: SquareTerminal,
+  web: Globe,
+  agent: Bot,
+  other: Wrench,
+  think: Ellipsis,
+};
+
 /** Las secciones. En el móvil son lo único que se ve antes que el texto. */
 export const NAV_ICON = {
-  brand: Hexagon,
-  sessions: Folders,
+  sessions: MessageSquare,
   runs: ListChecks,
+  room: Users,
   terminal: SquareTerminal,
   health: Shield,
   alerts: Bell,
-  settings: Settings2,
 } as const;
 
 /**
@@ -172,27 +182,17 @@ export const ACTION_ICON = {
   logout: LogOut,
   attach: Paperclip,
   open: FolderOpen,
-  go: CornerDownLeft,
   session: History,
   timer: Timer,
   empty: Inbox,
   error: TriangleAlert,
   insecure: ShieldOff,
-  secure: ShieldCheck,
   chevron: ChevronRight,
   collapse: ChevronLeft,
-  expand: ChevronRight,
   external: ExternalLink,
-  filter: Filter,
-  filters: SlidersHorizontal,
   new: Plus,
-  hosts: Boxes,
-  database: Database,
-  node: Hexagon,
-  settings: Settings2,
   message: MessageSquare,
   rename: Pencil,
-  expandJson: Code,
   fullscreen: Maximize2,
   exitFullscreen: Minimize2,
   scrollUp: ChevronUp,
@@ -203,5 +203,25 @@ export const ACTION_ICON = {
   remove: Trash2,
   markRead: CheckCheck,
   device: Smartphone,
+  fingerprint: Fingerprint,
   test: SendHorizontal,
+  back: ArrowLeft,
+  more: Ellipsis,
+  submit: ArrowUp,
+  latest: ArrowDown,
+  halt: Square,
+  image: Image,
+  phrases: Quote,
+  reply: Reply,
+  mention: AtSign,
+  addMember: UserPlus,
+  key: KeyRound,
+  private: Lock,
+  rules: ScrollText,
+  context: NotebookPen,
+  agreements: Handshake,
+  aside: MessagesSquare,
+  themeAuto: Monitor,
+  themeLight: Sun,
+  themeDark: Moon,
 } as const;

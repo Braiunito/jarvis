@@ -4,6 +4,34 @@ Todas las entradas describen **qué cambió para quien usa esto**, no qué fiche
 
 ## [0.1.0] — en curso · migración desde LiteChat
 
+### Cambiado — la consola, rehecha para el teléfono y para ver lo que pasa (2026-12-24)
+
+- **Se ve lo que hace el agente.** Cada trabajo es una cinta: un tramo por cada cosa que hizo, con su
+  color y su duración, y un rombo donde algo falló. Sale igual en la lista, en la conversación, en
+  Trabajo y pegada a la caja de escribir, con lo que está haciendo ahora mismo.
+- **El teléfono, de primera.** Barra abajo con los cinco destinos, que desaparece al entrar en una
+  conversación, una sala o una terminal. Todo lo que se elige sale en una hoja desde abajo, se cierra
+  con el gesto de volver y se vuelve a donde se estaba. El teclado ya no tapa lo último que se dijo.
+- **Menos pasos.** Una sesión se abre con un toque. En el escritorio la lista se queda a la vista
+  mientras trabajas. Empezar una sesión recuerda máquina, agente y carpetas de siempre.
+- **Ya no se cuelan textos que nadie escribió**: recordatorios del sistema, avisos de tareas,
+  instrucciones de herramientas y el contexto que añade Jarvis no salen en mensajes, títulos,
+  resúmenes, búsquedas ni alertas. *(Un solo sitio decide qué es de una persona.)*
+- **Codex se ve en vivo.** Sus órdenes aparecen al empezar y no al acabar, con lo que tardaron; las
+  búsquedas web y las herramientas MCP tienen nombre.
+- **«Ir a» lleva a donde dice.** Escribir «trabajo» y Enter abre Trabajo.
+- **Aspecto nuevo** en claro y oscuro, tipografía propia y marca nueva.
+
+### Arreglado (2026-12-24)
+
+- Tras enviar, la conversación podía quedarse en «En cola» con el agente ya trabajando.
+- Un corte del servidor —un despliegue— dejaba quieta para siempre la pantalla abierta: ahora se
+  vuelve a conectar sola, en un trabajo y en una sala.
+- «Nueva sesión» podía abrirse sin máquina elegida y sin poder empezar.
+- Salud decía «bien ahora mismo» de una máquina que no contestaba.
+- El detalle de un trabajo cortaba lo que pediste si era largo: ahora sale entero.
+- `GET /api/runs?limit=` con un número absurdo ya no devuelve la tabla entera.
+
 ### Cambiado — tareas y contexto que las IAs sí usan (2026-12-16)
 
 - **Por qué**: en todas las salas había 0 tareas, 0 propuestas y el contexto vacío, mientras los

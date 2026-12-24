@@ -14,6 +14,8 @@ import { useEffect, useRef, useState } from 'react';
 export type LiveState = 'live' | 'connecting' | 'polling';
 const WATCHED = ['sync', 'hello', 'resync', 'closed', 'revoked'] as const;
 const SLOW_MS = 30_000;
+/** Cerrado del todo, cada cuánto se prueba otra vez: mientras tanto se sondea. */
+const RETRY_MS = 15_000;
 export const FAST_MS = 3000;
 
 export function useRoomLive(streamUrl: string | null, onChange: () => void, onPoll: () => void): { state: LiveState; pollMs: number } {
@@ -28,18 +30,23 @@ export function useRoomLive(streamUrl: string | null, onChange: () => void, onPo
     let giveUp: number | undefined;
     // Un cambio rara vez llega solo: se agrupan los avisos seguidos en una sola lectura.
     const schedule = (): void => { if (timer === undefined) timer = window.setTimeout(() => { timer = undefined; change.current(); }, 40); };
-    try {
-      source = new EventSource(streamUrl);
-    } catch { setState('polling'); return undefined; }
-    setState('connecting');
-    source.onopen = () => { window.clearTimeout(giveUp); setState('live'); };
-    source.onerror = () => {
-      setState(source?.readyState === 2 ? 'polling' : 'connecting');
-      window.clearTimeout(giveUp);
-      giveUp = window.setTimeout(() => setState((current) => (current === 'live' ? current : 'polling')), 10_000);
+    let retry: number | undefined;
+    const connect = (): void => {
+      try { source = new EventSource(streamUrl); } catch { setState('polling'); return; }
+      const own = source;
+      own.onopen = () => { window.clearTimeout(giveUp); setState('live'); };
+      own.onerror = () => {
+        window.clearTimeout(giveUp);
+        // Con una respuesta de error el navegador cierra el flujo y no insiste: hay que abrir otro.
+        if (own.readyState === 2) { setState('polling'); window.clearTimeout(retry); retry = window.setTimeout(connect, RETRY_MS); return; }
+        setState('connecting');
+        giveUp = window.setTimeout(() => setState((current) => (current === 'live' ? current : 'polling')), 10_000);
+      };
+      for (const name of WATCHED) own.addEventListener(name, schedule);
     };
-    for (const name of WATCHED) source.addEventListener(name, schedule);
-    return () => { window.clearTimeout(timer); window.clearTimeout(giveUp); source?.close(); };
+    setState('connecting');
+    connect();
+    return () => { window.clearTimeout(timer); window.clearTimeout(giveUp); window.clearTimeout(retry); source?.close(); };
   }, [streamUrl]);
 
   return { state, pollMs: state === 'live' ? SLOW_MS : FAST_MS };

@@ -3,6 +3,7 @@ import { JarvisError, type CreateRunRequest } from '@jarvis/contracts';
 import { identityOf } from '../app.js';
 import type { CoreServices } from '../services.js';
 import { streamRunEvents } from './sse.js';
+import { outline } from './outline.js';
 
 export function registerRunRoutes(app: FastifyInstance, services: CoreServices): void {
   /**
@@ -26,20 +27,31 @@ export function registerRunRoutes(app: FastifyInstance, services: CoreServices):
   });
 
   app.get('/api/runs', async (request, reply) => {
-    const limit = Number((request.query as { limit?: string } | undefined)?.limit ?? 50) || 50;
+    const asked = Number((request.query as { limit?: string } | undefined)?.limit ?? 50) || 50;
+    // Un límite negativo en SQLite significa «todos», y uno enorme hace lo mismo más despacio.
+    const limit = Math.min(Math.max(Math.trunc(asked), 1), 1000);
     return reply.send({ runs: services.runs.listRecent(limit) });
   });
 
+  /**
+   * Un trabajo, con lo que se pidió entero.
+   *
+   * `promptPreview` sale recortado a 500 caracteres para que las listas no pesen; quien abre un
+   * mensaje largo lo quiere completo, y aquí es donde lo pide.
+   */
   app.get('/api/runs/:id', async (request, reply) => {
     const { id } = request.params as { id: string };
-    return reply.send({ run: services.runs.require(id) });
+    return reply.send({ run: services.runs.require(id), prompt: services.runs.promptOf(id) });
   });
 
+  /** El registro de un trabajo; con `view=outline`, sólo sus pasos y sus horas (ver `outline.ts`). */
   app.get('/api/runs/:id/events', async (request, reply) => {
     const { id } = request.params as { id: string };
-    const afterSeq = Number((request.query as { afterSeq?: string } | undefined)?.afterSeq ?? -1);
+    const query = (request.query ?? {}) as { afterSeq?: string; view?: string };
+    const afterSeq = Number(query.afterSeq ?? -1);
     services.runs.require(id);
-    return reply.send({ events: services.runs.events(id, Number.isFinite(afterSeq) ? afterSeq : -1) });
+    const events = services.runs.events(id, Number.isFinite(afterSeq) ? afterSeq : -1);
+    return reply.send({ events: query.view === 'outline' ? outline(events) : events });
   });
 
   app.post('/api/runs/:id/cancel', async (request, reply) => {

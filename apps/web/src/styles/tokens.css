@@ -1,0 +1,114 @@
+/*
+ * El sistema visual de Jarvis: una sala de control.
+ *
+ * El color de fondo es el verde espuma de los paneles de las salas de control de verdad, elegido
+ * allí para mirar durante horas sin cansarse. Todo el armazón se hace con ese verde y con tinta;
+ * el color fuerte se guarda para tres cosas que lo necesitan:
+ *
+ *   · lo que hace el agente —leer, editar, ejecutar, web, otros agentes—: `--act-*`, la cinta;
+ *   · el estado —bien, aviso, fallo—, que además siempre lleva su forma;
+ *   · lo que escribe la persona, en morado, para encontrarse a una misma al repasar un hilo.
+ *
+ * Los dos temas salen de `light-dark()`: cada valor se escribe una vez con sus dos caras y no hay
+ * un segundo bloque que se quede atrás. Los contrastes están medidos contra las cuatro superficies.
+ */
+@font-face {
+  font-family: "Sofia Sans";
+  src: url("../fonts/sofia-sans.woff2") format("woff2");
+  font-weight: 1 1000;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Sofia Sans Semi Condensed";
+  src: url("../fonts/sofia-sans-semi-condensed.woff2") format("woff2");
+  font-weight: 1 1000;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light dark;
+
+  /* Superficies: el panel, la hoja donde se lee, lo que flota encima y lo hundido. */
+  --ground: light-dark(#e3ece6, #14231e);
+  --sheet: light-dark(#f7faf8, #1b2e27);
+  --raised: light-dark(#ffffff, #243b32);
+  --sunken: light-dark(#d5e2da, #10201a);
+  /* Un paso sobre lo que haya debajo: filas al pasar por encima, controles en reposo. */
+  --tint: light-dark(rgb(19 60 44 / 0.07), rgb(206 234 219 / 0.08));
+  --tint-strong: light-dark(rgb(19 60 44 / 0.13), rgb(206 234 219 / 0.15));
+
+  --ink: light-dark(#13261f, #e6f0ea);
+  --soft: light-dark(#435850, #aec3b8);
+  --faint: light-dark(#52665d, #a3b8ac);
+  --line: light-dark(#c9d8cf, #2c453b);
+  --line-strong: light-dark(#8fa79a, #537564);
+
+  /* El botón que hace: tinta sobre papel, o papel sobre tinta. */
+  --key: light-dark(#17352a, #cfeadb);
+  --key-hover: light-dark(#0c2219, #e6f6ed);
+  --on-key: light-dark(#ffffff, #10211a);
+
+  --mine: light-dark(#5a3fa8, #5b46a3);
+  --on-mine: light-dark(#ffffff, #f4f0ff);
+
+  --ok: light-dark(#0b6b40, #74d6a4);
+  --warn: light-dark(#855000, #ecb953);
+  --danger: light-dark(#b3241b, #ff9a90);
+  --on-danger: light-dark(#ffffff, #2a0b08);
+  --live: light-dark(#0b3d29, #c4f0d8);
+  --live-tint: light-dark(#c4e6d3, #23503d);
+  --link: light-dark(#1455d0, #9fc0ff);
+  --focus: light-dark(#1455d0, #9fc0ff);
+
+  /* Clases de actividad. Validadas entre sí, por parejas, para las tres formas de daltonismo. */
+  --act-read: light-dark(#1455d0, #5f86cf);
+  --act-edit: light-dark(#ab6b14, #c78d0e);
+  --act-run: light-dark(#0f2a20, #dbe9e1);
+  --act-web: light-dark(#089fa5, #25b4b0);
+  --act-agent: light-dark(#85395f, #ba5264);
+  --act-other: light-dark(#7f9589, #7d9889);
+  --act-think: light-dark(#c3d3ca, #38574a);
+
+  --shadow: 0 1px 2px light-dark(rgb(19 60 44 / 0.12), rgb(0 0 0 / 0.35));
+  --shadow-pop: 0 2px 6px light-dark(rgb(19 60 44 / 0.12), rgb(0 0 0 / 0.35)), 0 18px 48px light-dark(rgb(19 60 44 / 0.22), rgb(0 0 0 / 0.5));
+
+  --r-s: 6px;
+  --r-m: 10px;
+  --r-l: 18px;
+
+  --touch: 36px;
+  --rail: 68px;
+  --pane: 344px;
+  --bar: 52px;
+  --tabs: 0px;
+  --measure: 780px;
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --fast: 140ms;
+  --move: 220ms;
+
+  --font: "Sofia Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-tight: "Sofia Sans Semi Condensed", "Sofia Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.45;
+  font-synthesis: none;
+}
+
+/* La elección de tema a mano gana a la del sistema: basta con cambiar el esquema. */
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+/* Con el dedo, todo lo que se toca mide lo que mide un dedo. */
+@media (pointer: coarse) { :root { --touch: 44px; } }
+
+/* El armazón de teléfono: la barra de secciones baja y ocupa sitio. */
+@media (max-width: 759px) {
+  :root { --rail: 0px; --tabs: 56px; --bar: 50px; }
+}

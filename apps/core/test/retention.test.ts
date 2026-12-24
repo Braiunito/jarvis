@@ -100,6 +100,22 @@ describe('resumen de un payload que se va', () => {
     expect(summarize({ text: 'z'.repeat(500) }, 10)).toBe(`${'z'.repeat(10)}…`);
   });
 
+  it('de una herramienta conserva cuál era, cómo acabó y una pista, y nada de su salida', () => {
+    const start = compactPayload(JSON.stringify({
+      sessionId: 's', tool: { id: 't1', name: 'Bash', status: 'started', input: { command: 'npm test', description: 'Pasar  las pruebas' } },
+    }), 200);
+    expect(start.summary).toBe('Bash: Pasar las pruebas');
+    expect(start.tool).toEqual({ id: 't1', name: 'Bash', status: 'started', hint: 'Pasar las pruebas' });
+
+    // El cierre de Claude no repite el nombre: se empareja por el id, así que el id no se puede perder.
+    const end = compactPayload(JSON.stringify({ tool: { id: 't1', status: 'error', output: 'x'.repeat(5000) } }), 200);
+    expect(end.tool).toEqual({ id: 't1', status: 'error' });
+    expect(JSON.stringify(end)).not.toContain('xxx');
+
+    // Codex manda la orden como lista de argumentos.
+    expect(summarize({ tool: { name: 'shell', input: ['bash', '-lc', 'ls'] } }, 200)).toBe('shell: bash -lc ls');
+  });
+
   it('no pierde la huella aunque el payload guardado no sea JSON válido', () => {
     const compacted = compactPayload('{roto', 200);
     expect(compacted.digest).toMatch(/^sha256:[0-9a-f]{64}$/);

@@ -80,6 +80,24 @@ describe('dentro de una línea', () => {
     expect(parseSpans('*suave*')[0]).toMatchObject({ kind: 'em' });
   });
 
+  it('un asterisco suelto no es cursiva, ni un guion bajo dentro de un nombre', () => {
+    expect(flat(parseSpans('2 * 3 * 4'))).toBe('2 * 3 * 4');
+    expect(parseSpans('usa mi_var_larga').every((span) => span.kind === 'text')).toBe(true);
+    expect(parseSpans('**con *énfasis* dentro**')[0]).toMatchObject({ kind: 'strong' });
+  });
+
+  it('lo tachado y las direcciones sueltas', () => {
+    expect(parseSpans('~~no~~')[0]).toMatchObject({ kind: 'strike' });
+    const link = parseSpans('mira https://ejemplo.test/a?b=1.').find((span) => span.kind === 'link');
+    expect(link).toMatchObject({ href: 'https://ejemplo.test/a?b=1', internal: false });
+  });
+
+  it('la ruta de un fichero no es una pantalla de la casa', () => {
+    expect(parseSpans('[app.tsx](/srv/web/app.tsx:12)')[0]).toMatchObject({ kind: 'file', path: '/srv/web/app.tsx:12' });
+    expect(classifyHref('/srv/web/app.tsx')).toBeNull();
+    expect(classifyHref('/w/abc')).toEqual({ href: '/w/abc', internal: true });
+  });
+
   it('un salto de línea dentro del párrafo es un salto duro', () => {
     const spans = parseSpans('una\notra');
     expect(spans.map((span) => span.kind)).toEqual(['text', 'break', 'text']);
@@ -106,8 +124,38 @@ describe('bloques', () => {
     expect(first(parseMarkdown('### tres'))).toMatchObject({ kind: 'heading', level: 3 });
   });
 
-  it('cuatro almohadillas no son un encabezado: quedan fuera del subconjunto', () => {
-    expect(first(parseMarkdown('#### cuatro'))).toMatchObject({ kind: 'paragraph' });
+  it('del cuarto nivel en adelante se pinta como el tercero, no como texto con almohadillas', () => {
+    expect(first(parseMarkdown('#### cuatro'))).toMatchObject({ kind: 'heading', level: 3 });
+    expect(first(parseMarkdown('###### seis'))).toMatchObject({ kind: 'heading', level: 3 });
+  });
+
+  it('una línea en blanco entre puntos no reinicia la numeración', () => {
+    const blocks = parseMarkdown('1. uno\n\n2. dos\n\n3. tres\n\nY sigue.');
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]).toMatchObject({ kind: 'list', ordered: true, start: 1 });
+    expect((blocks[0] as Extract<Block, { kind: 'list' }>).items).toHaveLength(3);
+    expect(first(parseMarkdown('4. sigue por aquí'))).toMatchObject({ start: 4 });
+  });
+
+  it('lo sangrado bajo un punto es suyo: otra lista, código o un párrafo', () => {
+    const list = first(parseMarkdown('- uno\n  - dentro\n    - más dentro\n- dos\n\n  ```sh\n  npm test\n  ```\n- tres\n  sigue la frase')) as Extract<Block, { kind: 'list' }>;
+    expect(list.items).toHaveLength(3);
+    const inner = list.items[0]!.children[0] as Extract<Block, { kind: 'list' }>;
+    expect(inner.kind).toBe('list');
+    expect(inner.items[0]!.children[0]).toMatchObject({ kind: 'list' });
+    expect(list.items[1]!.children[0]).toEqual({ kind: 'code', lang: 'sh', text: 'npm test' });
+    expect(flat(list.items[2]!.spans)).toBe('tres\nsigue la frase');
+  });
+
+  it('las casillas se reconocen y no enseñan sus corchetes', () => {
+    const list = first(parseMarkdown('- [x] hecho\n- [ ] pendiente\n- normal')) as Extract<Block, { kind: 'list' }>;
+    expect(list.items.map((item) => item.checked)).toEqual([true, false, null]);
+    expect(flat(list.items[0]!.spans)).toBe('hecho');
+  });
+
+  it('la valla admite más datos tras el lenguaje y vallas más largas por fuera', () => {
+    expect(first(parseMarkdown('```ts title="a.ts"\nx\n```'))).toEqual({ kind: 'code', lang: 'ts', text: 'x' });
+    expect(first(parseMarkdown('````md\n```\nx\n```\n````'))).toEqual({ kind: 'code', lang: 'md', text: '```\nx\n```' });
   });
 
   it('la valla guarda su lenguaje y no toca su contenido', () => {
@@ -123,7 +171,7 @@ describe('bloques', () => {
   it('listas con guion y numeradas, un nivel', () => {
     const lista = first(parseMarkdown('- uno\n- dos'));
     expect(lista).toMatchObject({ kind: 'list', ordered: false });
-    expect((lista as { items: Span[][] }).items).toHaveLength(2);
+    expect((lista as Extract<Block, { kind: 'list' }>).items).toHaveLength(2);
     expect(first(parseMarkdown('1. uno\n2. dos'))).toMatchObject({ kind: 'list', ordered: true });
   });
 

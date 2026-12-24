@@ -79,7 +79,10 @@ const TRANSCRIPTS = {
     { role: 'assistant', at: iso(3_000), text: 'Hecho con `CREATE INDEX CONCURRENTLY`; la consulta baja de 4 s a 30 ms.' },
   ],
   'sid-cache': [
-    { role: 'user', at: iso(20_000), text: 'Las sesiones caducan antes de tiempo.' },
+    // Lo que las herramientas meten por su cuenta con el papel de la persona: no debe leerse nunca.
+    { role: 'user', at: iso(20_002), text: '<system-reminder>\nThe following skills are available for use with the Skill tool.\n</system-reminder>' },
+    { role: 'user', at: iso(20_000), text: 'Las sesiones caducan antes de tiempo.\n\n<system-reminder>\nAs you answer the user\'s questions, you can use the following context.\n</system-reminder>' },
+    { role: 'user', at: iso(19_990), text: '<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n<summary>Agent finished</summary>\n</task-notification>' },
     { role: 'assistant', at: iso(8_000), text: 'El TTL de redis se fijaba en segundos y el código lo pasaba en minutos.' },
   ],
   'sid-nginx': [

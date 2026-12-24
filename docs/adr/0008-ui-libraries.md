@@ -1,6 +1,6 @@
 # ADR-008 · Qué librerías de interfaz entran, y cuáles no
 
-Fecha: 2026-09-02 · Estado: aceptado
+Fecha: 2026-09-02 · Estado: aceptado · Revisado el 2026-12-24: Radix y cmdk ya no están
 
 ## Contexto
 
@@ -15,8 +15,9 @@ navegador. Ahí una dependencia buena vale su peso.
 
 El presupuesto es el del ADR-007: **400 KiB gzip**.
 
-**Dónde estamos: 221 KiB gzip** (medido el 2026-09-05 sobre `apps/web/dist`: 211 de JS y
-10 de CSS). Quedan unos 179.
+**Dónde estamos: 278 KiB gzip** (medido el 2026-12-24 sobre `apps/web/dist`: 261 de JS y
+17 de CSS). Quedan unos 122. De eso, entrar a la portada baja 150: la terminal (76), la sala (22) y las
+alertas (20) sólo viajan al abrirlas. Aparte van las dos fuentes, 82 KiB que se guardan para siempre.
 
 La cifra va en **KiB de 1024**, como el presupuesto del ADR-007. Contarla en miles da unos seis de
 más y la diferencia se nota cuando el margen aprieta, así que conviene medir siempre igual.
@@ -85,6 +86,17 @@ No entran:
 | 2026-09-02 | `@axe-core/playwright` | 4.13.0 | 0 (sólo desarrollo) | UX-07, auditoría de accesibilidad |
 | 2026-09-05 | *(ninguno)* — `ui/markdown.tsx` propio | — | 217 → 219 KiB gzip (**+1,8 KiB**) | F1, formato en la burbuja |
 | 2026-09-05 | *(ninguno)* — `ui/artifact.tsx` propio | — | 219 → 221 KiB gzip (**+2.1 KiB**) | F2, artifacts en el hilo |
+
+| 2026-12-24 | **fuera** `@radix-ui/*` (siete paquetes) | — | sustituido por `<dialog>` y `ui/sheet.tsx` | rediseño |
+| 2026-12-24 | **fuera** `cmdk` | — | sustituido por `ui/command-palette.tsx` y `ui/palette-rank.ts` | rediseño |
+| 2026-12-24 | *(ningún paquete)* — Sofia Sans y Sofia Sans Semi Condensed en `apps/web/src/fonts/` | — | 82 KiB de fuente, 0 de JS | rediseño |
+
+**Por qué salieron Radix y cmdk.** Radix se eligió por lo que cuesta hacer bien a mano: foco atrapado,
+`Escape`, `aria-modal`, devolver el foco. Hoy lo hace el navegador con `<dialog>` y `showModal()`, en
+todos los que usamos, y sin una capa que haya que convencer para que sea una hoja en el teléfono.
+`cmdk` ordenaba por letras sueltas en orden, y en uso real fallaba en lo único que tiene que hacer:
+escribir «trabajo» y pulsar Enter abría otra cosa, y justo después de escribir no había nada marcado. Lo
+nuevo son 170 líneas con su prueba (`apps/web/test/palette.dom.test.tsx`).
 
 El coste de los iconos es de 4 KiB para cuarenta siluetas porque se importan por nombre y el
 paquete es ESM: sólo viaja lo que se usa. Importar `import * as icons` costaría el paquete entero,

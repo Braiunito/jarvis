@@ -1,197 +1,144 @@
 /**
  * Salud: dónde duele y desde cuándo.
  *
- * Una frase arriba —todo bien o qué no— y debajo, en filas cortas, cada comprobación y cada
- * máquina. Aquí vive también lo que antes ocupaba la portada y la barra de abajo: la cuota de las
- * cuentas y los datos del sistema. Se miran cuando algo va raro, no cada vez que se entra.
+ * Una frase arriba —todo bien, o qué no— y debajo cada máquina y lo que falla. Lo que va bien se
+ * cuenta y se puede abrir: diez filas verdes para encontrar la roja era justo lo que esta pantalla
+ * no debe obligar a hacer. Aquí vive también la cuota de las cuentas.
  *
- * El diagnóstico se puede copiar y no lleva prompts, salida del agente ni secretos: sólo
- * versiones, estados por salto y códigos de error, así que se puede pegar en cualquier chat.
+ * El diagnóstico se puede copiar y no lleva prompts, salida del agente ni secretos: sólo versiones,
+ * estados por salto y códigos de error, así que se puede pegar en cualquier chat.
  */
 import type { JSX } from 'react';
 import { useState } from 'react';
 import { useHealth, useHosts, useMetrics } from '../api/queries.js';
-import { ErrorNote, Loading, relativeTime, useCopy } from '../ui/bits.jsx';
-import { Meter } from '../ui/charts.jsx';
+import { clock } from '../ui/activity.js';
+import { Empty, ErrorNote, Loading, relativeTime, useCopy } from '../ui/bits.jsx';
+import { ACTION_ICON, Glyph, HEALTH_ICON, PROVIDER_ICON, NAV_ICON, type LucideIcon } from '../ui/icons.jsx';
 import { checkName, HEALTH, USAGE_LOW_PERCENT, usageWindowName } from '../ui/labels.js';
-import { ACTION_ICON, Glyph, HEALTH_ICON, NAV_ICON, PROVIDER_ICON } from '../ui/icons.jsx';
-import { usePageMeta } from '../ui/page-meta.jsx';
-import { Card, formatDuration } from '../ui/primitives.jsx';
+import { TopBar } from '../ui/top-bar.jsx';
 
-const SUMMARY: Record<string, string> = {
-  ok: 'Todo bien',
-  degraded: 'Algo va a medias',
-  failed: 'Algo está caído',
-};
+const icon = (status: string): LucideIcon => HEALTH_ICON[status] ?? HEALTH_ICON['unknown']!;
 
 export function HealthScreen(): JSX.Element {
-  usePageMeta({ title: 'Salud' });
-
   const health = useHealth();
-  // Aquí sí interesa el estado real de cada máquina, aunque cueste una conexión por host.
+  // Aquí sí interesa el estado real de cada máquina, aunque cueste una conexión por cada una.
   const hosts = useHosts({ probe: true });
   const metrics = useMetrics(24);
   const [copied, copy] = useCopy(2500);
-  const [showAllChecks, setShowAllChecks] = useState(false);
+  const [all, setAll] = useState(false);
 
   const checks = Object.entries(health.data?.checks ?? {});
-  const okCount = checks.filter(([, check]) => check.status === 'ok').length;
+  const bad = checks.filter(([, check]) => check.status !== 'ok');
+  const good = checks.length - bad.length;
   const fleet = hosts.data?.hosts ?? [];
+  const silent = fleet.filter((host) => !host.reachable);
   const usage = metrics.data?.usage ?? [];
   const system = health.data?.system;
-  const insecure = window.location.protocol !== 'https:';
   const status = health.data?.status;
-  const tone = status === 'ok' ? 'ok' : status === 'degraded' ? 'warn' : status ? 'danger' : 'neutral';
+  const tone = status === 'ok' && !silent.length ? 'ok' : status === 'failed' ? 'danger' : status ? 'warn' : 'neutral';
+  const headline = !status ? (health.isError ? 'El core no responde' : 'Comprobando…')
+    : status === 'failed' ? 'Algo está caído'
+      : silent.length ? `${silent.map((host) => host.host).join(' y ')} no ${silent.length === 1 ? 'responde' : 'responden'}`
+        : status === 'ok' ? 'Todo en orden' : 'Algo va a medias';
 
-  function copyDiagnostics(): void {
-    const report = {
-      at: new Date().toISOString(),
-      core: health.data ? { version: health.data.version, status: health.data.status } : null,
-      checks: health.data?.checks ?? {},
-      hosts: fleet.map((host) => ({
-        host: host.host,
-        reachable: host.reachable,
-        providers: host.providers,
-        tmux: host.tmux,
-        probedAt: host.probedAt,
-        error: host.error ?? null,
-      })),
-    };
-    copy(JSON.stringify(report, null, 2));
-  }
+  const copyDiagnostics = (): void => copy(JSON.stringify({
+    at: new Date().toISOString(),
+    core: health.data ? { version: health.data.version, status: health.data.status } : null,
+    checks: health.data?.checks ?? {},
+    hosts: fleet.map((host) => ({
+      host: host.host, reachable: host.reachable, providers: host.providers, tmux: host.tmux, probedAt: host.probedAt, error: host.error ?? null,
+    })),
+  }, null, 2));
 
-  return (
-    <div className="page narrow">
-      {insecure ? (
-        <p className="note warn" role="status">
-          <Glyph icon={ACTION_ICON.insecure} size={16} />
-          <span>
-            Esta página no viaja cifrada: las passkeys no funcionan y la entrada por contraseña queda
-            abierta. Con certificado, se apaga.
-          </span>
-        </p>
+  return <>
+    <TopBar title="Salud" actions={
+      <button type="button" className="btn small ghost" onClick={copyDiagnostics} title="Sin prompts, sin salida del agente y sin credenciales: se puede pegar donde haga falta">
+        <Glyph icon={copied ? ACTION_ICON.approve : ACTION_ICON.copy} size={15} />{copied ? 'Copiado' : 'Copiar diagnóstico'}
+      </button>} />
+    <div className="page narrow health">
+      <section className={`health-head ${tone}`}>
+        <Glyph icon={icon(tone === 'ok' ? 'ok' : tone === 'danger' ? 'failed' : tone === 'warn' ? 'degraded' : 'unknown')} size={34} />
+        <div><h2>{headline}</h2>
+          <p>{checks.length ? `${good} de ${checks.length} comprobaciones bien` : 'Preguntando al core'}{fleet.length ? `, ${fleet.length - silent.length} de ${fleet.length} máquinas responden` : ''}</p></div>
+      </section>
+      {window.location.protocol !== 'https:' ? (
+        <p className="notice warn" role="status"><Glyph icon={ACTION_ICON.insecure} size={16} />
+          <span>Esta página no viaja cifrada: las passkeys no funcionan y la entrada por contraseña queda abierta. Con certificado, se apaga.</span></p>
       ) : null}
 
-      <div className={`health-summary ${tone}`}>
-        <Glyph icon={HEALTH_ICON[status ?? 'unknown'] ?? HEALTH_ICON['unknown'] as never} size={22} />
-        <div className="grow">
-          <strong>{status ? SUMMARY[status] ?? status : 'Comprobando…'}</strong>
-          <span className="small muted">
-            {okCount} de {checks.length} comprobaciones bien
-            {' · '}
-            {fleet.filter((host) => host.reachable).length} de {fleet.length} máquinas responden
-          </span>
-        </div>
-        <button type="button" className="btn small" onClick={copyDiagnostics}
-          title="Sin prompts, sin salida de agente y sin credenciales: se puede pegar donde haga falta">
-          <Glyph icon={copied ? ACTION_ICON.approve : ACTION_ICON.copy} />
-          {copied ? 'Copiado' : 'Copiar diagnóstico'}
-        </button>
-      </div>
+      <ErrorNote error={health.error} onRetry={() => void health.refetch()} />
+      {bad.length ? (
+        <section className="block">
+          <h2 className="band">Lo que falla</h2>
+          <ul className="lines">{bad.map(([name, check]) => <CheckLine key={name} name={name} check={check} />)}</ul>
+        </section>
+      ) : null}
 
-      <Card title="Comprobaciones" icon={NAV_ICON.health}>
-        {health.isLoading ? <Loading rows={4} shape="list" label="Sondeando el core…" /> : null}
-        <ErrorNote error={health.error} onRetry={() => void health.refetch()} />
-        <div className="rows">
-          {(showAllChecks ? checks : checks.filter(([, check]) => check.status !== 'ok')).map(([name, check]) => (
-            <div key={name} className={`line-row ${check.status === 'ok' ? '' : 'bad'}`}>
-              <span className={`badge ${HEALTH[check.status]?.tone ?? 'neutral'}`}>
-                <Glyph icon={HEALTH_ICON[check.status] ?? HEALTH_ICON['unknown'] as never} />
-                {HEALTH[check.status]?.name ?? check.status}
-              </span>
-              <span className="line-main">
-                <span className="truncate">{checkName(name).title}</span>
-                <span className="tiny faint mono truncate">
-                  {name}
-                  {check.code ? ` · ${check.code}` : ''}
-                  {check.message ? ` · ${check.message}` : ''}
-                </span>
-              </span>
-              <span className="tiny faint nowrap">
-                {check.lastOkAt ? `ok ${relativeTime(check.lastOkAt)}` : 'sin ok conocido'}
-              </span>
-            </div>
-          ))}
-          {/*
-            * Lo que va bien, plegado: se cuenta y se puede abrir. Diez filas verdes para encontrar
-            * la roja era justo lo que esta pantalla no debería obligar a hacer.
-            */}
-          {okCount > 0 ? (
-            <button type="button" className="linklike small rows-more" onClick={() => setShowAllChecks((value) => !value)}>
-              {showAllChecks ? 'Ocultar las que van bien' : `Ver las ${okCount} que van bien`}
-            </button>
-          ) : null}
-        </div>
-      </Card>
-
-      <Card title="Máquinas" icon={ACTION_ICON.hosts}>
-        {hosts.isLoading ? <Loading rows={3} shape="list" label="Sondeando las máquinas…" /> : null}
+      <section className="block">
+        <h2 className="band">Máquinas</h2>
+        {hosts.isLoading ? <Loading rows={3} label="Sondeando las máquinas…" /> : null}
         <ErrorNote error={hosts.error} onRetry={() => void hosts.refetch()} />
-        <div className="rows">
-          {fleet.map((host) => (
-            <div key={host.host} className={`line-row ${host.reachable ? '' : 'bad'}`}>
-              <span className={`badge ${host.reachable ? (host.stale ? 'warn' : 'ok') : 'danger'}`}>
-                <Glyph icon={host.reachable
-                  ? (host.stale ? HEALTH_ICON['stale'] as never : HEALTH_ICON['ok'] as never)
-                  : HEALTH_ICON['failed'] as never} />
-                {host.reachable ? (host.stale ? 'sin refrescar' : 'responde') : 'no responde'}
-              </span>
-              <span className="line-main">
-                <span className="mono truncate">
-                  {host.host}
-                  {host.host === hosts.data?.bastionHost ? <span className="faint"> · bastión</span> : null}
+        {!hosts.isLoading && !hosts.error && fleet.length === 0 ? <Empty tight title="No hay máquinas declaradas" hint="Se añaden en la configuración del core (JARVIS_HOSTS)." /> : null}
+        <ul className="lines">
+          {fleet.map((host) => {
+            const state = !host.reachable ? 'failed' : host.stale ? 'stale' : 'ok';
+            return (
+              <li key={host.host} className={`line ${HEALTH[state]!.tone}`}>
+                <Glyph icon={icon(state)} size={19} />
+                <span className="line-text">
+                  <strong>{host.host}{host.host === hosts.data?.bastionHost ? <span className="faint"> bastión</span> : null}</strong>
+                  <small>{host.error ? host.error : `${host.providers.length ? host.providers.join(', ') : 'Sin agentes'}${host.tmux ? '' : '. Le falta tmux'}`}</small>
                 </span>
-                <span className="tiny faint truncate">
-                  {host.error ? host.error.slice(0, 80) : (
-                    `${host.providers.length ? host.providers.join(', ') : 'sin agentes'}${host.tmux ? ' · tmux' : ' · sin tmux'}`
-                  )}
-                </span>
-              </span>
-              <span className="tiny faint nowrap">{relativeTime(host.probedAt)}</span>
-            </div>
-          ))}
-          {!hosts.isLoading && fleet.length === 0 ? (
-            <p className="small muted" style={{ margin: 0 }}>
-              No hay máquinas declaradas: se añaden en la configuración del core (JARVIS_HOSTS).
-            </p>
-          ) : null}
-        </div>
-      </Card>
+                <span className="line-when">{!host.reachable ? 'No responde' : host.stale ? 'Sin refrescar' : 'Responde'}<small>{relativeTime(host.probedAt)}</small></span>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
 
-      {/*
-        * La cuota de cada cuenta: la ventana más apretada, que es la que va a molestar primero.
-        * El detalle por ventana sigue en la cabecera de cada sesión, que es donde se manda trabajo.
-        */}
+      {/* La ventana más apretada de cada cuenta, que es la que va a molestar primero. */}
       {usage.length ? (
-        <Card title="Cuota de las cuentas" icon={ACTION_ICON.filters}>
-          <div className="rows">
-            {usage.map((account) => {
-              const low = account.remainingPercent <= USAGE_LOW_PERCENT;
-              return (
-                <div key={`${account.provider}:${account.executionHost}`} className="quota-row">
-                  <span className="row tight nowrap small" style={{ minWidth: 0 }}>
-                    <Glyph icon={PROVIDER_ICON[account.provider] ?? NAV_ICON.runs} size={13} />
-                    <span>{account.provider}</span>
-                    <span className="faint truncate">{account.executionHost}</span>
-                  </span>
-                  <Meter value={account.remainingPercent} max={100} tone={low ? 'danger' : 'ok'} />
-                  <span className={`tiny nowrap ${low ? 'danger-text' : 'faint'}`}>
-                    {account.remainingPercent}% de {usageWindowName(account.label)}
-                    {account.stale ? ' · viejo' : ''}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </Card>
+        <section className="block">
+          <h2 className="band">Cuota que queda</h2>
+          <ul className="quotas">
+            {usage.map((account) => (
+              <li key={`${account.provider}:${account.executionHost}`} className={`usage-row ${account.remainingPercent <= USAGE_LOW_PERCENT ? 'low' : ''}`}>
+                <span className="truncate"><Glyph icon={PROVIDER_ICON[account.provider] ?? NAV_ICON.runs} size={14} /> {account.provider} en {account.executionHost}</span>
+                <strong>{account.remainingPercent}%</strong>
+                <span className="usage-bar" aria-hidden="true"><i style={{ width: `${account.remainingPercent}%` }} /></span>
+                <small>{usageWindowName(account.label)}{account.stale ? ', dato antiguo' : ''}</small>
+              </li>
+            ))}
+          </ul>
+        </section>
       ) : null}
+
+      <section className="block">
+        {good > 0 ? <button type="button" className="btn small ghost" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Ocultar las que van bien' : `Ver las ${good} que van bien`}<Glyph icon={ACTION_ICON.scrollDown} size={15} className="chevron" /></button> : null}
+        {health.isLoading ? <Loading rows={4} label="Sondeando el core…" /> : null}
+        {all ? <ul className="lines">{checks.filter(([, check]) => check.status === 'ok').map(([name, check]) => <CheckLine key={name} name={name} check={check} />)}</ul> : null}
+      </section>
 
       {system ? (
-        <p className="tiny faint system-line">
-          core {health.data?.version} · en pie {formatDuration(system.uptimeSeconds * 1000)}
-          {' · '}bastión {system.bastionHost} · {system.hosts} máquinas · SQLite {system.sqlite} · Node {system.node}
-        </p>
+        <dl className="facts-list system">
+          <dt>Core</dt><dd>{health.data?.version}, en pie desde hace {clock(system.uptimeSeconds * 1000)}</dd>
+          <dt>Bastión</dt><dd>{system.bastionHost}, {system.hosts} {system.hosts === 1 ? 'máquina' : 'máquinas'}</dd>
+          <dt>Versiones</dt><dd>SQLite {system.sqlite}, Node {system.node}</dd>
+        </dl>
       ) : null}
     </div>
+  </>;
+}
+
+function CheckLine({ name, check }: { name: string; check: { status: string; code?: string | null; message?: string | null; lastOkAt?: string | null } }): JSX.Element {
+  const label = HEALTH[check.status] ?? HEALTH['unknown']!;
+  const known = checkName(name);
+  return (
+    <li className={`line ${label.tone}`}>
+      <Glyph icon={icon(check.status)} size={19} />
+      <span className="line-text"><strong>{known.title}</strong>
+        <small>{check.message ?? (check.code ? '' : <span className="mono">{known.id}</span>)}{check.code ? <span className="mono faint"> {check.code}</span> : null}</small></span>
+      <span className="line-when">{label.name.charAt(0).toUpperCase() + label.name.slice(1)}{check.lastOkAt ? <small>bien {relativeTime(check.lastOkAt)}</small> : check.lastOkAt === null ? <small>desde que arrancó</small> : null}</span>
+    </li>
   );
 }

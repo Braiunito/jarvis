@@ -100,3 +100,26 @@ describe.each([
     }
   });
 });
+
+describe('codex: herramientas con principio y final', () => {
+  const adapter = getAdapter('codex');
+  const tool = (record: unknown): unknown => (flatten(adapter.normalize(record))[0] as { tool?: unknown } | undefined)?.tool;
+
+  it('una orden empieza y acaba con el mismo id, y rechazada cuenta como fallo', () => {
+    expect(tool({ type: 'item.started', item: { id: 'c1', type: 'command_execution', command: 'npm test' } })).toEqual({ id: 'c1', name: 'shell', input: 'npm test', status: 'started' });
+    expect(tool({ type: 'item.completed', item: { id: 'c1', type: 'command_execution', command: 'npm test', aggregated_output: 'ok', exit_code: 0 } }))
+      .toEqual({ id: 'c1', name: 'shell', input: 'npm test', output: 'ok', status: 'completed' });
+    expect(tool({ type: 'item.completed', item: { id: 'c2', type: 'command_execution', command: 'rm x', status: 'declined' } })).toMatchObject({ status: 'error' });
+  });
+
+  it('lo que no es una orden también tiene nombre: web, MCP, otro agente', () => {
+    expect(tool({ type: 'item.completed', item: { id: 'w', type: 'webSearch', query: 'sse retry' } })).toMatchObject({ name: 'WebSearch', input: { query: 'sse retry' }, status: 'completed' });
+    expect(tool({ type: 'item.started', item: { id: 'm', type: 'mcpToolCall', server: 'context7', tool: 'query-docs', arguments: { q: 'x' }, status: 'inProgress' } })).toEqual({ id: 'm', name: 'mcp__context7__query-docs', input: { q: 'x' }, status: 'started' });
+    expect(tool({ type: 'item.completed', item: { id: 'm', type: 'mcpToolCall', server: 'context7', tool: 'query-docs', error: { message: 'sin red' }, status: 'failed' } })).toMatchObject({ output: 'sin red', status: 'error' });
+    expect(tool({ type: 'item.completed', item: { id: 'a', type: 'collabAgentToolCall', prompt: 'revisa el diff', status: 'completed' } })).toMatchObject({ name: 'Agent', input: { description: 'revisa el diff' } });
+  });
+
+  it('un mensaje que empieza no se cuenta hasta que está entero', () => {
+    expect(adapter.normalize({ type: 'item.started', item: { id: 't', type: 'agent_message', text: '' } })).toBeNull();
+  });
+});

@@ -6,6 +6,7 @@
  * forma que la suite no dependa de lo que haya quedado de una sesión anterior.
  */
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,7 +43,19 @@ if (existsSync(fuentes) && masReciente(fuentes) > bundleAl) {
     process.exit(1);
   }
 }
-const state = join(root, '.e2e');
+// Un puerto distinto es un stack distinto: puertos, base y tmux propios, para correr varios a la vez.
+const port = Number(process.env.JARVIS_E2E_PORT ?? 8099);
+const corePort = port - 2;
+const indexPort = port - 1;
+const state = join(root, '.e2e', String(port));
+/** Los tmux de los hosts falsos de este stack: sin apagarlos, cada pasada deja los suyos vivos. */
+const fakeRoot = join(state, 'fake-ssh');
+const stopTmux = () => {
+  for (const host of ['bastion', 'serverB']) {
+    spawnSync('tmux', ['-L', `jarvis-${host}-${createHash('sha1').update(fakeRoot).digest('hex').slice(0, 8)}`, 'kill-server'], { stdio: 'ignore' });
+  }
+};
+stopTmux();
 rmSync(state, { recursive: true, force: true });
 mkdirSync(state, { recursive: true });
 for (const demo of ['app', 'deploy', 'edge']) mkdirSync(join('/tmp/jarvis-demo', demo), { recursive: true });
@@ -87,36 +100,37 @@ const start = (name, args, env) => {
   children.push(child);
 };
 
-start('index', [join(root, 'packages/testkit/bin/fake-index.mjs')], { ...shared, JARVIS_FAKE_INDEX_PORT: '8098' });
+start('index', [join(root, 'packages/testkit/bin/fake-index.mjs')], { ...shared, JARVIS_FAKE_INDEX_PORT: String(indexPort) });
 start('core', [join(root, 'apps/core/dist/main.js')], {
   ...shared,
   JARVIS_CORE_DB: join(state, 'core', 'core.db'),
   JARVIS_CORE_BIND: '127.0.0.1',
-  JARVIS_CORE_PORT: '8097',
+  JARVIS_CORE_PORT: String(corePort),
   JARVIS_HOSTS: 'bastion,serverB,serverC,deadhost',
   JARVIS_BASTION_HOST: 'bastion',
   JARVIS_SSH_COMMAND: join(root, 'packages/testkit/bin/fake-ssh.mjs'),
   JARVIS_KNOWN_HOSTS_FILE: '',
-  JARVIS_FAKE_SSH_ROOT: join(state, 'fake-ssh'),
+  JARVIS_FAKE_SSH_ROOT: fakeRoot,
   JARVIS_SPOOL_ROOT: join(state, 'spool'),
   JARVIS_ATTACHMENT_ROOT: join(state, 'attachments'),
-  JARVIS_INDEX_URL: 'http://127.0.0.1:8098',
+  JARVIS_INDEX_URL: `http://127.0.0.1:${indexPort}`,
   JARVIS_POLL_INTERVAL_MS: '300',
 });
 start('gateway', [join(root, 'apps/gateway/dist/src/main.js')], {
   ...shared,
-  JARVIS_PORT: '8099',
+  JARVIS_PORT: String(port),
   JARVIS_BIND: '127.0.0.1',
-  JARVIS_CORE_URL: 'http://127.0.0.1:8097',
+  JARVIS_CORE_URL: `http://127.0.0.1:${corePort}`,
   JARVIS_STATIC_DIR: join(root, 'apps/web/dist'),
   JARVIS_RP_ID: 'localhost',
-  JARVIS_ORIGINS: 'http://127.0.0.1:8099,http://localhost:8099',
+  JARVIS_ORIGINS: `http://127.0.0.1:${port},http://localhost:${port}`,
   JARVIS_INSECURE_LOGIN: 'true',
   JARVIS_INSECURE_COOKIES: 'true',
 });
 
 const stop = () => {
   for (const child of children) if (!child.killed) child.kill('SIGTERM');
+  stopTmux();
 };
 process.on('SIGINT', () => { stop(); process.exit(0); });
 process.on('SIGTERM', () => { stop(); process.exit(0); });

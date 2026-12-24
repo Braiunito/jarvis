@@ -1,6 +1,10 @@
 /** El borrador guarda la bifurcación junto al texto sin mezclarla con el campo editable. */
+import { FORK_PROMPT_PREFIX, stripForkContext, stripForkPreview } from '@jarvis/contracts/human-text';
+
+// Quitar el contexto es la misma regla que usa el core: vive en contracts y aquí sólo se reexporta.
+export { stripForkContext, stripForkPreview };
+
 const DRAFT_PREFIX = '[jarvis-fork-draft-v1]\n';
-const PROMPT_PREFIX = '[jarvis-fork-context-v1 length=';
 const LEGACY_PREFIX = 'Contexto de una conversación anterior hasta el mensaje elegido.';
 const LEGACY_END = '\n\n---\nMi nueva tarea:\n';
 
@@ -30,27 +34,5 @@ export function decodeForkDraft(value: string): ForkDraft | null {
 }
 
 export function attachForkContext(body: string, context: string): string {
-  return `${body}\n\n${PROMPT_PREFIX}${context.length}]\n${context}`;
-}
-
-/** El texto queda registrado en la sesión del agente, pero se oculta en la conversación de Jarvis. */
-export function stripForkContext(value: string): string {
-  const marker = `\n\n${PROMPT_PREFIX}`;
-  let from = 0;
-  while (true) {
-    const index = value.indexOf(marker, from);
-    if (index < 0) return value;
-    const header = value.slice(index + 2).match(/^\[jarvis-fork-context-v1 length=(\d+)\]\n/);
-    if (header) {
-      const start = index + 2 + header[0].length;
-      if (value.length - start === Number(header[1])) return value.slice(0, index);
-    }
-    from = index + marker.length;
-  }
-}
-
-/** El core aplana y recorta la vista previa; puede quedar sin el contenido completo. */
-export function stripForkPreview(value: string): string {
-  const marker = value.indexOf(` ${PROMPT_PREFIX}`);
-  return marker < 0 ? value : value.slice(0, marker).trimEnd();
+  return `${body}\n\n${FORK_PROMPT_PREFIX}${context.length}]\n${context}`;
 }

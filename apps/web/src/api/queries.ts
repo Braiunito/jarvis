@@ -9,11 +9,11 @@ import {
   useInfiniteQuery, useMutation, useQuery, useQueryClient, type UseQueryResult,
 } from '@tanstack/react-query';
 import type {
-  Alert, AlertImportance, AlertList, AlertOriginKind, PushDevice, PushStatus, PushSubscriptionRequest,
-  Attachment, Draft, Health, HostCapabilities, ModelCatalog, Run, RunEvent, SessionSearchResult,
-  TargetPlan, TerminalSession, TranscriptMessage, UsageSnapshot, Workspace,
+  Alert, AlertImportance, AlertList, AlertOriginKind, Attachment, Draft, Health, HostCapabilities, ModelCatalog, PushDevice, PushStatus, PushSubscriptionRequest, Run, RunEvent, SessionSearchResult, SessionSummary, TargetPlan, TerminalSession, TranscriptMessage, UsageSnapshot, Workspace,
 } from '@jarvis/contracts';
+import { isRunLive } from '../ui/labels.js';
 import { api, ApiError, get, post, put } from './client.js';
+import { uploadAttachment } from './upload.js';
 
 export interface MetricsSnapshot {
   window: { hours: number; from: string; to: string };
@@ -125,13 +125,14 @@ export const useMetrics = (hours = 24): UseQueryResult<MetricsSnapshot> => useQu
 });
 
 export const useHosts = (
-  { probe = false }: { probe?: boolean } = {},
+  { probe = false, enabled = true }: { probe?: boolean; enabled?: boolean } = {},
 ): UseQueryResult<{ hosts: HostCapabilities[]; bastionHost: string; probed: boolean }> => useQuery({
   queryKey: [...keys.hosts, probe] as const,
   queryFn: () => get<{ hosts: HostCapabilities[]; bastionHost: string; probed: boolean }>(
     `/api/hosts${probe ? '?probe=1' : ''}`,
   ),
   staleTime: probe ? 30_000 : 5 * 60_000,
+  enabled,
 });
 
 /**
@@ -176,7 +177,13 @@ export const useWorkspace = (id: string | null): UseQueryResult<WorkspaceDetail>
   queryFn: () => get<WorkspaceDetail>(`/api/workspaces/${id as string}`),
   enabled: Boolean(id),
   staleTime: 5_000,
-  refetchInterval: (query) => (query.state.data?.titlePending ? 4_000 : false),
+  // Con trabajo pendiente se vuelve a preguntar: el flujo en vivo lo cuenta antes, pero si se corta
+  // o el trabajo cambia mientras espera su turno, la conversación no puede quedarse en lo de antes.
+  refetchInterval: (query) => {
+    const live = query.state.data?.runs.filter((run) => isRunLive(run.status)) ?? [];
+    if (live.some((run) => run.status !== 'running')) return 2_000;
+    return query.state.data?.titlePending ? 4_000 : live.length ? 10_000 : false;
+  },
 });
 
 /** Cuántos mensajes finales se piden. La cabecera lo dice cuando la sesión tiene más. */
@@ -192,10 +199,13 @@ export function awaitingTranscriptIndex(workspace: Workspace | undefined, runs: 
   return age >= 0 && age < 5 * 60_000;
 }
 
-export const useTranscript = (workspace: Workspace | undefined, runs: Run[] = []) => useQuery({
+export const useTranscript = (workspace: Workspace | undefined, runs: Run[] = [], last = TRANSCRIPT_PAGE) => useQuery({
   queryKey: workspace
-    ? keys.transcript(workspace.ref.host, workspace.ref.provider, workspace.ref.sessionId)
+    ? [...keys.transcript(workspace.ref.host, workspace.ref.provider, workspace.ref.sessionId), last]
     : ['transcript', 'none'],
+  // Al pedir más historia se sigue leyendo la que ya estaba; al cambiar de sesión, no.
+  placeholderData: (previous, query) => (workspace && query?.queryKey[3] === workspace.ref.sessionId
+    && query.queryKey[1] === workspace.ref.host ? previous : undefined),
   queryFn: () => get<{
     // El tipo del contrato, no una copia a mano: cuando el core añadió `kind` y `label` para
     // distinguir un comando de la CLI de algo que escribió una persona, la copia se quedó vieja.
@@ -216,7 +226,7 @@ export const useTranscript = (workspace: Workspace | undefined, runs: Run[] = []
     effort?: string | null;
   }>(
     `/api/sessions/transcript?host=${encodeURIComponent(workspace!.ref.host)}`
-    + `&provider=${workspace!.ref.provider}&sessionId=${encodeURIComponent(workspace!.ref.sessionId)}&last=${TRANSCRIPT_PAGE}`,
+    + `&provider=${workspace!.ref.provider}&sessionId=${encodeURIComponent(workspace!.ref.sessionId)}&last=${last}`,
   ),
   enabled: Boolean(workspace),
   staleTime: 60_000,
@@ -240,9 +250,24 @@ export const useRuns = (): UseQueryResult<{ runs: Run[] }> => useQuery({
   refetchInterval: 10_000,
 });
 
-export const useRun = (runId: string | null): UseQueryResult<{ run: Run }> => useQuery({
+/**
+ * El historial de Trabajo, tan largo como se haya pedido.
+ *
+ * Va bajo la misma clave que la lista corta para refrescarse con ella: lo que cambia un trabajo los
+ * cambia a los dos.
+ */
+export const useRunHistory = (limit: number): UseQueryResult<{ runs: Run[] }> => useQuery({
+  queryKey: [...keys.runs, 'history', limit] as const,
+  queryFn: () => get<{ runs: Run[] }>(`/api/runs?limit=${limit}`),
+  staleTime: 3_000,
+  refetchInterval: 10_000,
+  placeholderData: (previous) => previous,
+});
+
+/** Un trabajo con lo que se pidió entero: en las listas `promptPreview` llega recortado. */
+export const useRun = (runId: string | null): UseQueryResult<{ run: Run; prompt?: string | null }> => useQuery({
   queryKey: keys.run(runId ?? 'none'),
-  queryFn: () => get<{ run: Run }>(`/api/runs/${runId as string}`),
+  queryFn: () => get<{ run: Run; prompt?: string | null }>(`/api/runs/${encodeURIComponent(runId as string)}`),
   enabled: Boolean(runId),
   staleTime: 2_000,
 });
@@ -353,8 +378,14 @@ export function useOpenWorkspace() {
   return useMutation({
     mutationFn: (input: { ref: { host: string; provider: string; sessionId: string }; cwd?: string | null; title?: string | null }) =>
       post<{ workspace: Workspace; created: boolean }>('/api/workspaces', input),
-    onSuccess: () => {
+    onSuccess: ({ workspace }) => {
       void client.invalidateQueries({ queryKey: keys.workspaces });
+      // La lista ya pintada aprende que esta sesión se conoce, sin esperar a pedirla otra vez.
+      client.setQueriesData<{ sessions: SessionSummary[] }>({ queryKey: ['sessions'] }, (known) => known && {
+        ...known,
+        sessions: known.sessions.map((session) => (session.workspaceId || session.ref.sessionId !== workspace.ref.sessionId || session.ref.host !== workspace.ref.host || session.ref.provider !== workspace.ref.provider
+          ? session : { ...session, workspaceId: workspace.id })),
+      });
     },
   });
 }
@@ -381,40 +412,22 @@ export function useSaveDraft(workspaceId: string | null) {
       client.setQueryData(keys.workspace(workspaceId ?? 'none'), (previous: WorkspaceDetail | undefined) =>
         previous ? { ...previous, draft } : previous);
     },
+    // Escrito también en otro sitio: se pregunta por la versión de allí para que el próximo guardado valga.
+    onError: () => { void client.invalidateQueries({ queryKey: keys.workspace(workspaceId ?? 'none') }); },
   });
 }
 
-/**
- * Subir un fichero para que el agente lo lea.
- *
- * Va en crudo y no como JSON: el core lo transmite directo a la máquina donde el agente lo va a
- * leer, sin acumularlo en memoria. El navegador pone el `Content-Length`, que es lo que el core
- * necesita para reservar cuota **antes** de empezar a recibir.
- */
+/** Subir un fichero para que el agente lo lea. Va en crudo, directo a la máquina que lo va a usar. */
 export function useUploadAttachment(workspaceId: string | null) {
   const client = useQueryClient();
   return useMutation({
     retry: 0,
-    mutationFn: (file: File) => api<{ attachment: Attachment }>(
-      `/api/attachments?workspaceId=${encodeURIComponent(workspaceId as string)}`
-      + `&name=${encodeURIComponent(file.name)}`
-      + `&type=${encodeURIComponent(file.type || 'application/octet-stream')}`,
-      {
-        method: 'POST',
-        body: file,
-        /*
-         * El cuerpo va siempre como octetos, y el tipo real en la URL.
-         *
-         * El `Content-Type` decide cómo se parsea el cuerpo por el camino, y aquí no queremos que
-         * lo parsee nadie: si un `.json` viajara como `application/json`, lo que llegaría al otro
-         * lado sería el resultado de parsear y volver a serializar, que no es el fichero que la
-         * persona eligió. El tipo de verdad viaja en `type=` y es el que el core guarda.
-         */
-        headers: { 'content-type': 'application/octet-stream' },
-      },
-    ),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: keys.workspace(workspaceId ?? 'none') });
+    mutationFn: (input: { file: File; onProgress?: (fraction: number) => void; signal?: AbortSignal }) =>
+      uploadAttachment(workspaceId as string, input.file, input.onProgress, input.signal),
+    onSuccess: ({ attachment }) => {
+      client.setQueryData(keys.workspace(workspaceId ?? 'none'), (previous: WorkspaceDetail | undefined) =>
+        (previous && !previous.attachments.some((other) => other.id === attachment.id)
+          ? { ...previous, attachments: [...previous.attachments, attachment] } : previous));
     },
   });
 }
@@ -427,7 +440,11 @@ export function useCreateRun(workspaceId: string | null) {
     retry: 0,
     mutationFn: (input: { prompt: string; permissionProfile: string; idempotencyKey: string; attachmentIds?: string[]; model?: string; effort?: string }) =>
       post<{ run: Run; target: TargetPlan; replayed: boolean }>('/api/runs', { workspaceId, ...input }),
-    onSuccess: (_data, variables) => {
+    onSuccess: (data, variables) => {
+      // El mensaje se ve en el hilo en cuanto el servidor lo tiene, sin esperar a volver a pedirlo.
+      client.setQueryData(keys.workspace(workspaceId ?? 'none'), (previous: WorkspaceDetail | undefined) =>
+        (previous && data?.run && !previous.runs.some((other) => other.id === data.run.id)
+          ? { ...previous, runs: [data.run, ...previous.runs] } : previous));
       void client.invalidateQueries({ queryKey: keys.runs });
       // Un modelo escrito a mano pasa a ser de los usados: que aparezca la próxima vez.
       if (variables.model) void client.invalidateQueries({ queryKey: keys.models });

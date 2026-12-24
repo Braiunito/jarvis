@@ -1,10 +1,7 @@
 /**
  * Con qué modelo trabaja el agente.
  *
- * Es opcional y va en un desplegable, no a la vista como el permiso: el permiso decide qué puede
- * tocar el agente en una máquina de verdad, y el modelo sólo cómo de bien y cuánto cuesta. Sin
- * elegir, la CLI usa el que tenga configurado esa máquina, que es lo que pasaba siempre.
- *
+ * Sin elegir, la CLI usa el que tenga configurado esa máquina, que es lo que casi siempre se quiere.
  * Qué se ofrece lo dice el core (`/api/models`): los alias de la CLI, que no caducan, y lo que la
  * flota ya ha usado, que si se usó existe. Lo que no esté se escribe en «Otro…».
  */
@@ -12,8 +9,8 @@ import type { JSX } from 'react';
 import { useState } from 'react';
 import type { Provider } from '@jarvis/contracts';
 import { useModels } from '../api/queries.js';
-import { Glyph, STATUS_ICON } from './icons.jsx';
-import { MODEL_ID, modelLabel } from './labels.js';
+import { ChipChoices, Choices } from './choices.jsx';
+import { EFFORT_CHOICES, effortLabel, MODEL_ID, modelLabel } from './labels.js';
 
 const OTHER = '\u0000otro';
 
@@ -26,73 +23,56 @@ const EXAMPLE: Record<Provider, string> = {
 /** Vacío es «el de la máquina»; cualquier otra cosa tiene que parecer un nombre de modelo. */
 export const isUsableModel = (value: string): boolean => value === '' || MODEL_ID.test(value);
 
-export function ModelPicker({ provider, value, onChange, className = '', current = null }: {
-  /** El que está usando la sesión: se enseña mientras no se elija otro. */
-  current?: string | null;
+export function ModelPicker({ provider, value, onChange, current = null }: {
   provider: Provider;
   /** `''` es el modelo por defecto de la máquina. */
   value: string;
   onChange: (value: string) => void;
-  className?: string;
+  /** El que está usando la sesión: es lo que significa «por defecto» aquí. */
+  current?: string | null;
 }): JSX.Element {
   const models = useModels();
   const [typing, setTyping] = useState(false);
 
   const options = (models.data?.models ?? []).filter((option) => option.provider === provider);
-  const aliases = options.filter((option) => option.kind === 'alias');
-  const used = options.filter((option) => option.kind === 'seen');
-  // Lo elegido que el catálogo no trae —escrito a mano antes, o el catálogo aún no ha llegado—
-  // se sigue viendo como una opción más, en vez de saltar a «Otro…».
-  const unlisted = !typing && value !== '' && !options.some((option) => option.id === value) ? value : null;
+  // Lo elegido que el catálogo no trae —escrito a mano antes, o el catálogo aún no ha llegado— se
+  // sigue viendo como una opción más, en vez de saltar a «Otro…».
+  const unlisted = !typing && value !== '' && !options.some((option) => option.id === value) ? [value] : [];
+  const ids = [
+    ...unlisted,
+    ...options.filter((option) => option.kind === 'alias').map((option) => option.id),
+    ...options.filter((option) => option.kind === 'seen').map((option) => option.id),
+  ];
   const invalid = !isUsableModel(value);
 
   return (
-    <span className={`model-picker ${className}`}>
-      <Glyph icon={STATUS_ICON.model} size={14} />
-      <span className="model-current" aria-hidden="true">{value ? modelLabel(value) : current ? `Auto · ${modelLabel(current)}` : 'Auto'}</span>
-      <select
-        className="select"
-        aria-label="Modelo"
-        value={typing ? OTHER : value}
-        title={value ? value : 'El que tenga configurado la máquina'}
-        onChange={(event) => {
-          const next = event.target.value;
-          if (next === OTHER) {
-            setTyping(true);
-            onChange('');
-            return;
-          }
-          setTyping(false);
-          onChange(next);
-        }}
-      >
-        <option value="">{current ? `Por defecto (ahora ${modelLabel(current)})` : 'Modelo por defecto'}</option>
-        {unlisted ? <option value={unlisted}>{modelLabel(unlisted)}</option> : null}
-        {aliases.length ? (
-          <optgroup label="El más reciente de cada familia">
-            {aliases.map((option) => <option key={option.id} value={option.id}>{modelLabel(option.id)}</option>)}
-          </optgroup>
-        ) : null}
-        {used.length ? (
-          <optgroup label="Ya usados en la flota">
-            {used.map((option) => <option key={option.id} value={option.id}>{modelLabel(option.id)}</option>)}
-          </optgroup>
-        ) : null}
-        <option value={OTHER}>Otro…</option>
-      </select>
+    <Choices legend="Modelo" value={typing ? OTHER : value}
+      onChange={(next) => { setTyping(next === OTHER); onChange(next === OTHER ? '' : next); }}
+      options={[
+        { value: '', label: 'El de la máquina', help: current ? `Ahora usa ${modelLabel(current)}` : undefined },
+        ...ids.map((id) => ({ value: id, label: modelLabel(id) })),
+        { value: OTHER, label: 'Otro…' },
+      ]}>
       {typing ? (
-        <input
-          className="input mono"
-          aria-label="Nombre del modelo"
-          aria-invalid={invalid || undefined}
-          placeholder={EXAMPLE[provider]}
-          value={value}
-          autoFocus
-          spellCheck={false}
-          autoCapitalize="off"
-          onChange={(event) => onChange(event.target.value.trim())}
-        />
+        <div className="field other-model">
+          <input className="input mono" aria-label="Nombre del modelo" aria-invalid={invalid || undefined} placeholder={EXAMPLE[provider]}
+            value={value} autoFocus spellCheck={false} autoCapitalize="off" autoCorrect="off" onChange={(event) => onChange(event.target.value.trim())} />
+          {invalid ? <span className="field-help" role="status">Eso no parece un modelo: letras, cifras y . _ : / @ -, sin espacios.</span> : null}
+        </div>
       ) : null}
-    </span>
+    </Choices>
   );
+}
+
+/** Cuánto razona el agente. Vacío es lo que tenga configurado la máquina. OpenCode no lo tiene. */
+export function EffortPicker({ provider, value, onChange, current = null }: {
+  provider: Provider;
+  value: string;
+  onChange: (value: string) => void;
+  current?: string | null;
+}): JSX.Element | null {
+  const choices = EFFORT_CHOICES[provider] ?? [];
+  if (!choices.length) return null;
+  return <ChipChoices legend="Cuánto razona" value={value} onChange={onChange}
+    options={[{ value: '', label: current ? `Normal (${effortLabel(current)})` : 'Normal' }, ...choices.map((choice) => ({ value: choice, label: effortLabel(choice) }))]} />;
 }

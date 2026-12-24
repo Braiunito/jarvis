@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Run, SessionSummary, Workspace } from '@jarvis/contracts';
-import { liveFor, liveSessions } from '../src/ui/live-sessions.jsx';
+import { liveFor, liveSessions } from '../src/ui/live-sessions.js';
 
 const run = (id: string, workspaceId: string, status: Run['status'], at: string): Run =>
   ({ id, workspaceId, status, createdAt: `2026-11-30T${at}:00.000Z` } as Run);

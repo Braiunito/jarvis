@@ -7,24 +7,21 @@
  * silencio, que lo dirigido no se filtre, que sólo lo importante llegue al teléfono y que la
  * pantalla se pueda usar con el teclado y el dedo.
  */
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type APIRequestContext, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { a11y, closeSheet, login, overflow, sheet } from './consola.js';
 
-const PASSWORD = 'e2e-password-de-pruebas';
-
-async function login(page: Page): Promise<void> {
-  await page.goto('/');
-  await page.getByLabel('Usuario').fill('braian');
-  await page.getByLabel('Contraseña').fill(PASSWORD);
-  await page.getByRole('button', { name: 'Entrar' }).click();
-  await expect(page.locator('.rail').getByRole('link', { name: 'Sala' })).toBeVisible();
+/** En una pantalla estrecha las máquinas van aparte de la conversación; en una ancha, al lado. */
+const machines = (page: Page) => page.getByRole('complementary', { name: 'Máquinas y acuerdos' });
+async function showMachines(page: Page): Promise<void> {
+  if (!await machines(page).isVisible()) await page.getByRole('button', { name: /^Máquinas y acuerdos/ }).click();
+  await expect(machines(page)).toBeVisible();
 }
-
-/** En móvil las secciones se ven de una en una; en escritorio ya están todas. */
-async function section(page: Page, name: string): Promise<void> {
-  const tab = page.getByRole('navigation', { name: 'Secciones de la sala' }).getByRole('button', { name, exact: true });
-  if (await tab.isVisible()) await tab.click();
+async function showChat(page: Page): Promise<void> {
+  const chat = page.getByRole('region', { name: 'Conversación' });
+  if (!await chat.isVisible()) await page.getByRole('link', { name: 'Volver a la conversación' }).click();
+  await expect(chat).toBeVisible();
 }
+const live = (page: Page) => page.locator('.room-live[role="status"]').filter({ hasText: 'En vivo' });
 
 type Agent = { id: string; name: string; token: string; api: APIRequestContext };
 
@@ -62,38 +59,38 @@ test('dos salas, tres agentes y dos navegadores: todo en vivo, nada filtrado, un
   await login(other);
   await page.goto(`/machine-room/${roomId}`);
   await other.goto(`/machine-room/${roomId}`);
-  await expect(page.getByRole('status').filter({ hasText: 'En vivo' })).toBeVisible({ timeout: 15_000 });
-  await expect(other.getByRole('status').filter({ hasText: 'En vivo' })).toBeVisible({ timeout: 15_000 });
+  await expect(live(page)).toBeVisible({ timeout: 15_000 });
+  await expect(live(other)).toBeVisible({ timeout: 15_000 });
 
   // 1 · Lo que llega con el chat en silencio: rol, reglas y contexto, sin un solo mensaje del operador.
   const alertsBefore = ((await (await operator.get('/api/alerts')).json()) as { alerts: unknown[] }).alerts.length;
-  await section(page, 'Participantes');
-  await page.getByRole('button', { name: 'Detalles de Agente B' }).click();
-  await page.locator('.machine-card', { hasText: 'Agente B' }).getByRole('button', { name: 'Editar rol' }).click();
+  await showMachines(page);
+  await page.locator(`[data-member="${b.id}"]`).click();
+  await sheet(page).getByRole('button', { name: /^Editar el rol/ }).click();
   await page.getByLabel('Nombre del rol').fill('Revisor');
   await page.getByLabel('Responsabilidad').fill('Revisar cada cambio antes de integrarlo');
-  await page.getByRole('button', { name: 'Guardar rol' }).click();
-  await page.locator('dialog[open]').getByRole('button', { name: 'Cerrar', exact: true }).click();
-  await section(other, 'Participantes');
-  await other.getByRole('button', { name: 'Detalles de Agente B' }).click();
-  await expect(other.locator('.machine-card', { hasText: 'Agente B' })).toContainText('Rol rev. 1: … pendiente de confirmar', { timeout: 3000 });
+  await page.getByRole('button', { name: 'Guardar el rol' }).click();
+  await expect(sheet(page)).toContainText('Revisión 1, pendiente de confirmar');
+  await closeSheet(page);
+  await showMachines(other);
+  await expect(other.locator(`[data-member="${b.id}"]`)).toContainText('Rol sin confirmar', { timeout: 3000 });
+  await other.locator(`[data-member="${b.id}"]`).click();
   // El afectado lo recibe sin que nadie le escriba, y los otros agentes también.
   for (const agent of [a, b, c]) expect((await poll(agent)).messages.some((m) => m.body.includes('[Rol · revisión 1]'))).toBe(true);
   expect((await b.api.post('/api/machine-room/agent/ack', { data: { role_version: 1 } })).ok()).toBe(true);
-  await expect(other.locator('.machine-card', { hasText: 'Agente B' })).toContainText('✓ confirmada por el agente', { timeout: 3000 });
+  await expect(sheet(other)).toContainText('Revisión 1, confirmada por el agente', { timeout: 3000 });
   expect(((await (await operator.get('/api/alerts')).json()) as { alerts: unknown[] }).alerts.length).toBe(alertsBefore); // cero avisos al teléfono
-  await other.locator('dialog[open]').getByRole('button', { name: 'Cerrar', exact: true }).click();
+  await closeSheet(other);
 
   // 2 · Tres IA acuerdan una modificación y se ve en las dos pantallas, sin permiso humano.
   const state = await (await a.api.get('/api/machine-room/agent/state')).json() as { context: { version: number } };
   const made = await (await a.api.post('/api/machine-room/agent/proposals', { data: { doc: 'context', base_version: state.context.version, content: 'Objetivo: cerrar la migración', reason: 'Fijar objetivo' } })).json() as { proposal: { id: string; content_hash: string } };
   for (const agent of [b, c]) expect((await agent.api.post(`/api/machine-room/agent/proposals/${made.proposal.id}/vote`, { data: { vote: 'approve', content_hash: made.proposal.content_hash } })).ok()).toBe(true);
-  await page.locator('[data-section="context"]').click();
-  await expect(page.getByRole('textbox', { name: 'Contexto temporal' })).toHaveValue('Objetivo: cerrar la migración', { timeout: 3000 });
-  await other.locator('[data-section="context"]').click();
-  await expect(other.getByRole('textbox', { name: 'Contexto temporal' })).toHaveValue('Objetivo: cerrar la migración', { timeout: 3000 });
-
-  for (const screen of [page, other]) await screen.locator('dialog[open]').getByRole('button', { name: 'Cerrar', exact: true }).click();
+  for (const screen of [page, other]) {
+    await screen.locator('[data-section="context"]').click();
+    await expect(screen.getByRole('textbox', { name: 'Contexto de la sala' })).toHaveValue('Objetivo: cerrar la migración', { timeout: 3000 });
+    await closeSheet(screen);
+  }
 
   // 3 · Lo dirigido no se filtra, y la respuesta conserva el destino.
   const directed = await (await a.api.post('/api/machine-room/agent/messages', { data: { body: 'secreto de A para B', recipient: b.id } })).json() as { seq: number };
@@ -102,8 +99,8 @@ test('dos salas, tres agentes y dos navegadores: todo en vivo, nada filtrado, un
   expect(JSON.stringify(await poll(c))).not.toContain('secreto');
   expect(JSON.stringify(await (await c.api.get('/api/machine-room/agent/history?scope=all')).json())).not.toContain('respuesta privada');
   expect(JSON.stringify(await (await c.api.get('/api/machine-room/agent/state?since=0')).json())).not.toContain(`"entity":"${directed.seq}"`);
-  await section(page, 'Conversación');
-  await expect(page.locator('.machine-messages')).toContainText('respuesta privada de B');
+  await showChat(page);
+  await expect(page.locator('.room-messages')).toContainText('respuesta privada de B');
 
   // 4 · 20 mensajes normales y un permiso reenviado tres veces: una sola alerta, con el enlace correcto.
   for (let i = 0; i < 20; i++) await a.api.post('/api/machine-room/agent/messages', { data: { body: `avance ${i}` } });
@@ -115,8 +112,8 @@ test('dos salas, tres agentes y dos navegadores: todo en vivo, nada filtrado, un
   const raised = alerts.find((x) => x.title.endsWith(': Terminal detenida esperando permiso'))!;
   expect(raised.link).toBe(`/machine-room/${roomId}?message=${first.seq}`);
   await other.goto(raised.link);
-  await expect(other.locator(`[data-room-seq="${first.seq}"]`)).toHaveClass(/machine-highlight/, { timeout: 8000 });
-  await expect(other.locator(`[data-room-seq="${first.seq}"]`)).toContainText('Importante: Terminal detenida esperando permiso');
+  await expect(other.locator(`[data-room-seq="${first.seq}"]`)).toHaveClass(/\bhighlight\b/, { timeout: 8000 });
+  await expect(other.locator(`[data-room-seq="${first.seq}"]`)).toContainText('Terminal detenida esperando permiso');
 
   // 5 · Dos salas: editar la reglas de una deja intacta la otra, y la global alcanza exactamente lo elegido.
   const rulesOf = async (id: string) => ((await (await operator.get(`/api/machine-room/${id}`)).json()) as { room: { rules: string } }).room.rules;
@@ -137,9 +134,8 @@ test('dos salas, tres agentes y dos navegadores: todo en vivo, nada filtrado, un
   // 6 · Latencia medida de punta a punta (servidor → flujo → proxy → navegador) en los dos navegadores.
   await page.goto(`/machine-room/${roomId}`);
   await other.goto(`/machine-room/${roomId}`);
-  await expect(page.getByRole('status').filter({ hasText: 'En vivo' })).toBeVisible({ timeout: 15_000 });
-  await expect(other.getByRole('status').filter({ hasText: 'En vivo' })).toBeVisible({ timeout: 15_000 });
-  await section(page, 'Conversación'); await section(other, 'Conversación');
+  await expect(live(page)).toBeVisible({ timeout: 15_000 });
+  await expect(live(other)).toBeVisible({ timeout: 15_000 });
   const toScreen: number[] = []; const toAgent: number[] = [];
   const stream = await fetch(`${origin}/api/machine-room/agent/stream`, { headers: { authorization: `Bearer ${c.token}` } });
   expect(stream.status).toBe(200);
@@ -153,8 +149,8 @@ test('dos salas, tres agentes y dos navegadores: todo en vivo, nada filtrado, un
     // Dos emisores, para no chocar con el límite de 30 mensajes por minuto de cada uno.
     const sent = await (await (i % 2 ? b : a).api.post('/api/machine-room/agent/messages', { data: { body: text } })).json() as { seq: number };
     const results = await Promise.allSettled([
-      page.locator('.machine-messages', { hasText: text }).waitFor({ timeout: 5000 }).then(() => toScreen.push(Date.now() - t0)),
-      other.locator('.machine-messages', { hasText: text }).waitFor({ timeout: 5000 }).then(() => toScreen.push(Date.now() - t0)),
+      page.locator('.room-messages', { hasText: text }).waitFor({ timeout: 5000 }).then(() => toScreen.push(Date.now() - t0)),
+      other.locator('.room-messages', { hasText: text }).waitFor({ timeout: 5000 }).then(() => toScreen.push(Date.now() - t0)),
       (async () => { const until = Date.now() + 5000; while (!seen.join('').includes(`"entity":"${sent.seq}"`)) { if (Date.now() > until) throw new Error('el agente no recibió el aviso'); await new Promise((r) => setTimeout(r, 5)); } toAgent.push(Date.now() - t0); })(),
     ]);
     if (i === 0) console.log(`[diagnóstico] ${results.map((r) => r.status).join(', ')} · flujo del agente: ${JSON.stringify(seen.join('').slice(0, 300))}`);
@@ -171,12 +167,12 @@ test('dos salas, tres agentes y dos navegadores: todo en vivo, nada filtrado, un
   expect((await c.api.get('/api/machine-room/agent/poll')).status()).toBe(401);
   await operator.post(`/api/machine-room/${roomId}/close`);
   expect(((await (await operator.get(`/api/machine-room/${roomId}`)).json()) as { room: { context: string } }).room.context).toBe('');
-  await expect(page.getByText('Sala cerrada').first()).toBeVisible({ timeout: 5000 });
-  await expect(page.locator('form.machine-composer')).toHaveCount(0);
+  await expect(page.getByText('Sala cerrada.')).toBeVisible({ timeout: 5000 });
+  await expect(page.getByLabel('Mensaje', { exact: true })).toHaveCount(0);
 
   // 8 · La lista: la abierta arriba y la cerrada debajo, cada una en su grupo.
   await page.goto('/machine-room');
-  const groups = page.locator('.machine-group');
+  const groups = page.locator('.room-group');
   await expect(groups.nth(0)).toHaveAttribute('aria-label', 'Abiertas');
   await expect(groups.nth(0)).toContainText('Prueba e2e 2');
   await expect(groups.nth(1)).toHaveAttribute('aria-label', 'Cerradas');
@@ -186,29 +182,45 @@ test('dos salas, tres agentes y dos navegadores: todo en vivo, nada filtrado, un
   await second.close();
 });
 
-test('accesibilidad de la sala: sin infracciones graves y operable con teclado y con el dedo', async ({ page }) => {
+test('la sala se lee y se maneja con el teclado y con el dedo', async ({ page }) => {
   await login(page);
   const room = await (await page.request.post('/api/machine-room')).json() as { room: { id: string } };
   await page.request.post(`/api/machine-room/${room.room.id}/members`, { data: { name: 'Agente', role: 'Revisar' } });
-  for (const url of ['/machine-room', `/machine-room/${room.room.id}`]) {
-    await page.goto(url);
-    await expect(page.locator('.machine-room')).toBeVisible();
-    const result = await new AxeBuilder({ page }).include('.machine-room').withTags(['wcag2a', 'wcag2aa']).analyze();
-    const bad = result.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
-    expect(bad.map((v) => `${v.id}: ${v.nodes.map((n) => String(n.target)).join(' | ')}`), url).toEqual([]);
+  await page.goto('/machine-room');
+  await expect(page.locator('.room-row').first()).toBeVisible();
+  expect(await a11y(page), 'la lista').toEqual([]);
+
+  await page.goto(`/machine-room/${room.room.id}`);
+  await expect(live(page)).toBeVisible({ timeout: 15_000 });
+  const field = page.getByLabel('Mensaje', { exact: true });
+  expect(await a11y(page), 'la conversación').toEqual([]);
+
+  // Ir a mirar las máquinas y volver conserva lo que se estaba escribiendo.
+  await field.fill('borrador que no debe perderse');
+  await showMachines(page);
+  expect(await a11y(page), 'las máquinas').toEqual([]);
+  for (const section of ['context', 'rules', 'agreements', 'tasks', 'activity']) {
+    await page.locator(`[data-section="${section}"]`).click();
+    await expect(sheet(page)).toBeVisible();
+    expect(await a11y(page), section).toEqual([]);
+    await closeSheet(page);
   }
-  // El teclado alcanza el compositor y envía; el panel móvil conserva el borrador al cambiar de sección.
-  await page.getByLabel('Mensaje').fill('borrador que no debe perderse');
-  await section(page, 'Participantes');
-  await section(page, 'Conversación');
-  await expect(page.getByLabel('Mensaje')).toHaveValue('borrador que no debe perderse');
-  // En el móvil Enter inserta un salto de línea (el envío es el botón); en escritorio envía.
-  if ((page.viewportSize()?.width ?? 1440) <= 900) await page.getByRole('button', { name: /Enviar/ }).click(); else await page.getByLabel('Mensaje').press('Enter');
-  await expect(page.locator('.machine-messages')).toContainText('borrador que no debe perderse');
-  if ((page.viewportSize()?.width ?? 1440) <= 900) {
-    for (const control of await page.locator('.machine-tabs button, .machine-shared button, .machine-composer button, .machine-composer select').all()) {
-      const box = await control.boundingBox();
-      if (box) expect(Math.min(box.width, box.height), 'objetivo táctil').toBeGreaterThanOrEqual(24);
-    }
+  await page.locator('[data-member]').first().click();
+  expect(await a11y(page), 'una máquina').toEqual([]);
+  await closeSheet(page);
+  await showChat(page);
+  await expect(field).toHaveValue('borrador que no debe perderse');
+
+  // Con el dedo, Enter es un salto de línea y se envía con el botón; con teclado, Enter envía.
+  if (await page.evaluate(() => matchMedia('(pointer: coarse)').matches)) await page.getByRole('button', { name: 'Enviar a la sala' }).click(); else await field.press('Enter');
+  await expect(page.locator('.room-messages')).toContainText('borrador que no debe perderse');
+  await expect(field).toHaveValue('');
+
+  for (const [width, height] of [[360, 640], [768, 1024]] as const) {
+    await page.setViewportSize({ width, height });
+    expect(await overflow(page), `conversación a ${width}`).toEqual([]);
+    await showMachines(page);
+    expect(await overflow(page), `máquinas a ${width}`).toEqual([]);
+    await showChat(page);
   }
 });

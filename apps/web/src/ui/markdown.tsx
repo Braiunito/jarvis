@@ -19,7 +19,8 @@
  * tamaño, la tabla mal cerrada—. El componente de abajo sólo traduce esos descriptores a nodos.
  */
 import type { JSX, ReactNode } from 'react';
-import { Link } from './bits.jsx';
+import { createContext, memo, useContext, useMemo } from 'react';
+import { CopyButton, Link } from './bits.jsx';
 import { CanvasPreview } from './canvas-preview.jsx';
 
 /**
@@ -29,9 +30,7 @@ import { CanvasPreview } from './canvas-preview.jsx';
  * · **Imágenes** — una `<img src>` remota es una baliza: filtra la IP de quien lee y el hecho de
  *   que lo ha leído, y la pone el mismo modelo que puede haber leído algo hostil. Se pinta como
  *   enlace, que dice a dónde va antes de ir.
- * · **Notas al pie y casillas** — no las produce el prompt.
- * · **Anidamiento de listas** — un nivel. Una respuesta de chat que necesita tres no es una
- *   respuesta, es un documento, y para eso están los artifacts.
+ * · **Notas al pie** — no las usa ningún agente.
  */
 
 /** Lo máximo que se formatea. Por encima es un volcado, y un volcado se lee mejor en crudo. */
@@ -45,16 +44,27 @@ export type Span =
   | { kind: 'code'; text: string }
   | { kind: 'strong'; spans: Span[] }
   | { kind: 'em'; spans: Span[] }
+  | { kind: 'strike'; spans: Span[] }
+  /** Una ruta de la máquina: los agentes las escriben como enlaces, pero no llevan a ninguna parte. */
+  | { kind: 'file'; path: string; spans: Span[] }
   /** `internal` distingue una ruta de la casa de una URL de fuera: la primera navega sin recargar. */
   | { kind: 'link'; href: string; internal: boolean; spans: Span[] }
   | { kind: 'break' };
+
+export interface ListItem {
+  spans: Span[];
+  /** Una casilla marcada o sin marcar; `null` si no lo es. */
+  checked: boolean | null;
+  /** Lo que cuelga de este punto: otra lista, un bloque de código, un párrafo más. */
+  children: Block[];
+}
 
 export type Block =
   | { kind: 'paragraph'; spans: Span[] }
   /** 1, 2 o 3 tal como se escribió; el componente decide en qué `h` aterriza. */
   | { kind: 'heading'; level: 1 | 2 | 3; spans: Span[] }
   | { kind: 'code'; lang: string | null; text: string }
-  | { kind: 'list'; ordered: boolean; items: Span[][] }
+  | { kind: 'list'; ordered: boolean; start: number; items: ListItem[] }
   | { kind: 'quote'; spans: Span[] }
   | { kind: 'rule' }
   | { kind: 'table'; head: Span[][]; rows: Span[][][] }
@@ -62,6 +72,9 @@ export type Block =
   | { kind: 'raw'; text: string };
 
 // ---- enlaces ----------------------------------------------------------------
+
+/** Las pantallas de la casa. Cualquier otra ruta absoluta es un fichero de una máquina. */
+const ROUTES = /^\/(?:$|\?|(?:w|runs|sessions|terminal|health|alerts|machine-room|enroll)(?:[/?#]|$))/;
 
 /**
  * Si un destino se puede pulsar, y de qué manera.
@@ -76,7 +89,7 @@ export function classifyHref(raw: string): { href: string; internal: boolean } |
   const href = raw.trim();
   if (!href) return null;
   if (href.startsWith('//')) return null;
-  if (href.startsWith('/')) return { href, internal: true };
+  if (href.startsWith('/')) return ROUTES.test(href) ? { href, internal: true } : null;
   try {
     // Base cualquiera: sólo se usa para leer el esquema de una URL absoluta.
     const parsed = new URL(href, 'https://jarvis.invalid');
@@ -98,10 +111,13 @@ export function classifyHref(raw: string): { href: string; internal: boolean } |
  * es justo lo que alguien escribe cuando está explicando la sintaxis. Resolverlo primero es lo que
  * evita que el ejemplo se convierta en el ejemplo aplicado.
  */
-const INLINE_CODE = /`([^`]+)`/;
-const LINK = /\[([^\]]*)\]\(([^)\s]+)\)/;
-const STRONG = /\*\*([^*]+)\*\*/;
-const EM = /\*([^*]+)\*/;
+const INLINE_CODE = /(`+)([^`]|[^`][^]*?[^`])\1(?!`)/;
+const LINK = /\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/;
+/** Una dirección suelta. No se come el punto ni el paréntesis que la siguen en la frase. */
+const BARE_URL = /https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]}*_~]/;
+const STRONG = /\*\*(?!\s)([^]+?)(?<!\s)\*\*|(?<![\w_])__(?!\s)([^]+?)(?<!\s)__(?![\w_])/;
+const STRIKE = /~~(?!\s)([^]+?)(?<!\s)~~/;
+const EM = /\*(?![\s*])([^*]+?)(?<!\s)\*(?!\*)|(?<![\w_])_(?![\s_])([^_]+?)(?<!\s)_(?![\w_])/;
 
 export function parseSpans(source: string): Span[] {
   const spans: Span[] = [];
@@ -118,43 +134,40 @@ export function parseSpans(source: string): Span[] {
   };
 
   while (rest) {
-    const code = INLINE_CODE.exec(rest);
-    const link = LINK.exec(rest);
-    const strong = STRONG.exec(rest);
-    const em = EM.exec(rest);
-
-    const candidates = [
-      code ? { at: code.index, match: code, kind: 'code' as const } : null,
-      link ? { at: link.index, match: link, kind: 'link' as const } : null,
-      strong ? { at: strong.index, match: strong, kind: 'strong' as const } : null,
-      em ? { at: em.index, match: em, kind: 'em' as const } : null,
-    ].filter((candidate): candidate is NonNullable<typeof candidate> => candidate !== null);
-
-    if (!candidates.length) {
+    const found = ([
+      ['code', INLINE_CODE], ['link', LINK], ['url', BARE_URL], ['strong', STRONG], ['strike', STRIKE], ['em', EM],
+    ] as const).flatMap(([kind, pattern]) => {
+      const match = pattern.exec(rest);
+      return match ? [{ kind, match, at: match.index }] : [];
+    });
+    if (!found.length) {
       pushText(rest);
       break;
     }
 
     // El que empieza antes gana; a igualdad, el más específico, que es el orden de la lista.
-    const winner = candidates.reduce((best, candidate) => (candidate.at < best.at ? candidate : best));
+    const winner = found.reduce((best, candidate) => (candidate.at < best.at ? candidate : best));
     pushText(rest.slice(0, winner.at));
     const [whole, first, second] = winner.match;
 
-    if (winner.kind === 'code') {
-      spans.push({ kind: 'code', text: first ?? '' });
-    } else if (winner.kind === 'link') {
-      const target = classifyHref(second ?? '');
-      const label = first ?? '';
-      if (target) {
-        spans.push({ kind: 'link', href: target.href, internal: target.internal, spans: parseSpans(label) });
-      } else {
-        // Un destino que no se puede pulsar no desaparece: se enseña lo que decía, entero.
-        pushText(`${label} (${second ?? ''})`);
+    switch (winner.kind) {
+      case 'code': {
+        const text = second ?? '';
+        // Con espacio a los dos lados, los espacios son para separar de las comillas, no contenido.
+        spans.push({ kind: 'code', text: /^ .*\S.* $/.test(text) ? text.slice(1, -1) : text });
+        break;
       }
-    } else if (winner.kind === 'strong') {
-      spans.push({ kind: 'strong', spans: parseSpans(first ?? '') });
-    } else {
-      spans.push({ kind: 'em', spans: parseSpans(first ?? '') });
+      case 'link': {
+        const target = classifyHref(second ?? '');
+        const label = first ?? '';
+        if (target) spans.push({ kind: 'link', href: target.href, internal: target.internal, spans: parseSpans(label) });
+        else if (/^\/(?!\/)|^file:\/\/\//.test(second ?? '')) spans.push({ kind: 'file', path: (second ?? '').replace(/^file:\/\//, ''), spans: parseSpans(label) });
+        // Un destino que no se puede pulsar no desaparece: se enseña lo que decía, entero.
+        else pushText(`${label} (${second ?? ''})`);
+        break;
+      }
+      case 'url': spans.push({ kind: 'link', href: whole, internal: false, spans: [{ kind: 'text', text: whole }] }); break;
+      default: spans.push({ kind: winner.kind, spans: parseSpans(first ?? second ?? '') });
     }
 
     rest = rest.slice(winner.at + whole.length);
@@ -165,19 +178,73 @@ export function parseSpans(source: string): Span[] {
 
 // ---- los bloques ------------------------------------------------------------
 
-const HEADING = /^(#{1,3})\s+(.*)$/;
-const BULLET = /^[-*]\s+(.*)$/;
-const ORDERED = /^\d+[.)]\s+(.*)$/;
+const HEADING = /^(#{1,6})\s+(.*?)(?:\s+#+)?$/;
+const ITEM = /^(\s*)(?:[-*+]|(\d{1,9})[.)])\s+(.*)$/;
 const QUOTE = /^>\s?(.*)$/;
 const RULE = /^(-{3,}|\*{3,}|_{3,})$/;
-const FENCE = /^```\s*([A-Za-z0-9+#._-]*)\s*$/;
+const FENCE = /^(`{3,}|~{3,})\s*([^\s`]*)[^`]*$/;
+const TASK = /^\[([ xX])\]\s+(.*)$/;
+
+const indentOf = (line: string): number => /^[ \t]*/.exec(line)![0].replace(/\t/g, '    ').length;
+const dedent = (line: string, by: number): string => {
+  let index = 0;
+  for (let width = 0; index < line.length && width < by && /[ \t]/.test(line[index]!); index += 1) width += line[index] === '\t' ? 4 : 1;
+  return line.slice(index);
+};
 
 /** Una fila de tabla: `| a | b |`. Se acepta sin las barras de los extremos. */
 const cells = (line: string): string[] =>
-  line.replace(/^\s*\|/, '').replace(/\|\s*$/, '').split('|').map((cell) => cell.trim());
+  line.replace(/^\s*\|/, '').replace(/(?<!\\)\|\s*$/, '').split(/(?<!\\)\|/).map((cell) => cell.replaceAll('\\|', '|').trim());
 
 const isSeparator = (line: string): boolean =>
-  /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(line);
+  /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$|^\s*\|\s*:?-+:?\s*\|\s*$/.test(line);
+
+/**
+ * Una lista, con lo que cuelga de cada punto.
+ *
+ * Los puntos pueden ir separados por una línea en blanco —los agentes lo hacen a menudo— sin que la
+ * numeración vuelva a empezar, y lo sangrado bajo un punto es suyo: otra lista, un párrafo, código.
+ */
+function parseList(lines: string[], from: number): [Block, number] {
+  const head = ITEM.exec(lines[from] ?? '')!;
+  const base = indentOf(lines[from] ?? '');
+  const ordered = head[2] !== undefined;
+  const items: ListItem[] = [];
+  let index = from;
+  while (index < lines.length) {
+    const match = ITEM.exec(lines[index] ?? '');
+    if (!match || indentOf(lines[index] ?? '') > base + 1 || indentOf(lines[index] ?? '') < base || (match[2] !== undefined) !== ordered) break;
+    const text: string[] = [match[3] ?? ''];
+    const own: string[] = [];
+    index += 1;
+    let blank = false;
+    while (index < lines.length) {
+      const line = lines[index] ?? '';
+      if (!line.trim()) {
+        // La línea en blanco sólo sigue dentro si después hay algo sangrado o el punto siguiente.
+        blank = true;
+        own.push('');
+        index += 1;
+        continue;
+      }
+      const deeper = indentOf(line) > base + 1;
+      const starts = ITEM.test(line) || FENCE.test(line.trim()) || HEADING.test(line.trim()) || RULE.test(line.trim());
+      if (deeper) { if (own.some((other) => other.trim()) || blank || starts) own.push(line); else text.push(line.trim()); }
+      else if (!blank && !starts && !own.length) text.push(line.trim());
+      else break;
+      index += 1;
+    }
+    const inner = Math.min(...own.filter((line) => line.trim()).map(indentOf));
+    const task = TASK.exec(text[0] ?? '');
+    if (task) text[0] = task[2] ?? '';
+    items.push({
+      spans: parseSpans(text.join('\n')),
+      checked: task ? task[1] !== ' ' : null,
+      children: own.some((line) => line.trim()) ? parseBlocks(own.map((line) => dedent(line, inner))) : [],
+    });
+  }
+  return [{ kind: 'list', ordered, start: ordered ? Number(head[2]) : 1, items }, index];
+}
 
 /**
  * De texto a bloques.
@@ -196,7 +263,10 @@ export function parseMarkdown(source: string): Block[] {
     return [{ kind: 'raw', text: source }];
   }
 
-  const lines = source.replace(/\r\n?/g, '\n').split('\n');
+  return parseBlocks(source.replace(/\r\n?/g, '\n').split('\n'));
+}
+
+function parseBlocks(lines: string[]): Block[] {
   const blocks: Block[] = [];
   let index = 0;
 
@@ -221,17 +291,23 @@ export function parseMarkdown(source: string): Block[] {
     const fence = FENCE.exec(trimmed);
     if (fence) {
       flush();
-      const lang = fence[1] ? fence[1] : null;
+      const [, marks = '```', lang = ''] = fence;
+      const indent = indentOf(line);
+      // Cierra una valla del mismo signo y al menos igual de larga, sin nada detrás.
+      const closes = (candidate: string): boolean => {
+        const text = candidate.trim();
+        return text.length >= marks.length && text === marks[0]!.repeat(text.length);
+      };
       const body: string[] = [];
       index += 1;
       // Una valla sin cerrar llega hasta el final: es un modelo que se quedó a medias, no un error
       // de quien lee, y perder el contenido sería lo peor que se puede hacer con él.
-      while (index < lines.length && !FENCE.test((lines[index] ?? '').trim())) {
-        body.push(lines[index] ?? '');
+      while (index < lines.length && !closes(lines[index] ?? '')) {
+        body.push(dedent(lines[index] ?? '', indent));
         index += 1;
       }
       index += 1;
-      blocks.push({ kind: 'code', lang, text: body.join('\n') });
+      blocks.push({ kind: 'code', lang: lang || null, text: body.join('\n') });
       continue;
     }
 
@@ -247,7 +323,7 @@ export function parseMarkdown(source: string): Block[] {
       flush();
       blocks.push({
         kind: 'heading',
-        level: (heading[1]?.length ?? 1) as 1 | 2 | 3,
+        level: Math.min(3, heading[1]?.length ?? 1) as 1 | 2 | 3,
         spans: parseSpans(heading[2] ?? ''),
       });
       index += 1;
@@ -268,20 +344,12 @@ export function parseMarkdown(source: string): Block[] {
       continue;
     }
 
-    const bullet = BULLET.exec(trimmed);
-    const ordered = ORDERED.exec(trimmed);
-    if (bullet || ordered) {
+    const item = ITEM.exec(line);
+    if (item) {
       flush();
-      const isOrdered = Boolean(ordered);
-      const items: Span[][] = [];
-      while (index < lines.length) {
-        const current = (lines[index] ?? '').trim();
-        const match = isOrdered ? ORDERED.exec(current) : BULLET.exec(current);
-        if (!match) break;
-        items.push(parseSpans(match[1] ?? ''));
-        index += 1;
-      }
-      blocks.push({ kind: 'list', ordered: isOrdered, items });
+      const [list, next] = parseList(lines, index);
+      blocks.push(list);
+      index = next;
       continue;
     }
 
@@ -309,6 +377,14 @@ export function parseMarkdown(source: string): Block[] {
 
 // ---- de descriptores a nodos ------------------------------------------------
 
+/** Quien pinta texto con algo más que letras —las menciones de la sala— lo dice aquí. */
+export const MarkdownText = createContext<((text: string) => ReactNode) | null>(null);
+
+function Text({ text }: { text: string }): JSX.Element {
+  const paint = useContext(MarkdownText);
+  return <span className="md-text">{paint ? paint(text) : text}</span>;
+}
+
 /**
  * El texto va siempre en su propio `<span class="md-text">`.
  *
@@ -322,13 +398,17 @@ function Spans({ spans }: { spans: Span[] }): ReactNode {
     const key = index;
     switch (span.kind) {
       case 'text':
-        return <span key={key} className="md-text">{span.text}</span>;
+        return <Text key={key} text={span.text} />;
       case 'code':
         return <code key={key} className="md-code">{span.text}</code>;
       case 'strong':
         return <strong key={key}><Spans spans={span.spans} /></strong>;
       case 'em':
         return <em key={key}><Spans spans={span.spans} /></em>;
+      case 'strike':
+        return <del key={key}><Spans spans={span.spans} /></del>;
+      case 'file':
+        return <span key={key} className="md-file" title={span.path}><Spans spans={span.spans} /></span>;
       case 'break':
         return <br key={key} />;
       case 'link':
@@ -369,16 +449,22 @@ function BlockView({ block }: { block: Block }): JSX.Element {
       if (block.lang === 'jarvis-canvas') return <CanvasPreview html={block.text} />;
       return (
         // La valla quiere lo contrario que el texto: scroll horizontal, nunca partir por cualquier
-        // sitio. Romper un identificador a mitad hace el código ilegible, que es justo lo que no
-        // se le puede hacer a lo único que alguien va a copiar y pegar.
-        <pre className="md-pre" {...(block.lang ? { 'data-lang': block.lang } : {})}>
-          <code>{block.text}</code>
-        </pre>
+        // sitio. Es justo lo que alguien va a copiar y pegar, y por eso lleva su botón.
+        <div className="md-block">
+          <div className="md-block-head"><span>{block.lang ?? ''}</span><CopyButton text={block.text} label="Copiar el código" /></div>
+          <pre className="md-pre" tabIndex={0}><code>{block.text}</code></pre>
+        </div>
       );
-    case 'list':
-      return block.ordered
-        ? <ol className="md-list">{block.items.map((item, index) => <li key={index}><Spans spans={item} /></li>)}</ol>
-        : <ul className="md-list">{block.items.map((item, index) => <li key={index}><Spans spans={item} /></li>)}</ul>;
+    case 'list': {
+      const items = block.items.map((item, index) => (
+        <li key={index} className={item.checked === null ? undefined : 'md-task'}>
+          {item.checked === null ? null : <input type="checkbox" checked={item.checked} readOnly disabled aria-label={item.checked ? 'Hecho' : 'Pendiente'} />}
+          <Spans spans={item.spans} />
+          {item.children.map((child, at) => <BlockView key={at} block={child} />)}
+        </li>
+      ));
+      return block.ordered ? <ol className="md-list" start={block.start}>{items}</ol> : <ul className="md-list">{items}</ul>;
+    }
     case 'quote':
       return <blockquote className="md-quote"><Spans spans={block.spans} /></blockquote>;
     case 'rule':
@@ -387,7 +473,7 @@ function BlockView({ block }: { block: Block }): JSX.Element {
       return (
         // Con su propio contenedor desplazable: una tabla ancha dentro de una burbuja que en móvil
         // ocupa el 100 % sacaría barra horizontal a la página entera.
-        <div className="md-table-wrap">
+        <div className="md-table-wrap" tabIndex={0} role="region" aria-label="Tabla">
           {/*
             * Tabla propia y no la `.table` del producto: aquella se convierte en tarjetas apiladas
             * por debajo de 900 px y **esconde la cabecera**, que funciona en la lista de trabajos
@@ -409,21 +495,21 @@ function BlockView({ block }: { block: Block }): JSX.Element {
         </div>
       );
     case 'raw':
-      return <pre className="md-pre md-raw"><code>{block.text}</code></pre>;
+      return <pre className="md-pre md-raw" tabIndex={0}><code>{block.text}</code></pre>;
   }
 }
 
 /**
  * El markdown de una respuesta.
  *
- * Sólo se usa con `role === 'assistant'`. Lo que escribió la persona se pinta literal —nadie
+ * Es para lo que escriben los agentes, en una sesión o en la sala. Lo que escribió la persona se pinta literal —nadie
  * quiere que su propio mensaje cambie de forma al enviarlo— y lo de `role === 'tool'` sigue en
  * `<pre>`, porque es un volcado y no un texto.
  */
-export function Markdown({ source }: { source: string }): JSX.Element {
-  const blocks = parseMarkdown(source);
+export const Markdown = memo(function Markdown({ source }: { source: string }): JSX.Element {
+  const blocks = useMemo(() => parseMarkdown(source), [source]);
   return <div className="md">{blocks.map((block, index) => <BlockView key={index} block={block} />)}</div>;
-}
+});
 
 /** Recupera los canvas completos de respuestas históricas sin desplegar el flujo técnico. */
 export function MessageCanvases({ source }: { source: string }): JSX.Element | null {

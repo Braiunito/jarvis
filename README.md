@@ -54,9 +54,9 @@ un doble de todo.
 ## Pruebas
 
 ```bash
-npm run test            # 397 pruebas: contratos, unidad e integración
+npm run test            # contratos, unidad, web e integración
 npm run test:contracts  # sólo los contratos dorados, sin servicios externos
-npm run test:e2e        # los cinco flujos críticos, escritorio y móvil
+npm run test:e2e        # la consola en un navegador, escritorio y móvil (JARVIS_E2E_PORT para varias a la vez)
 npm run check           # typecheck + lint + test
 ```
 

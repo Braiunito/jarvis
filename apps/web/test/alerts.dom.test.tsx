@@ -104,16 +104,12 @@ describe('Alertas', () => {
     expect(rows).toHaveLength(2);
     const [critical, normal] = rows as [HTMLElement, HTMLElement];
     expect(critical.classList.contains('unread')).toBe(true);
-    expect(critical.textContent).toContain('Crítica');
-    expect(critical.textContent).toContain('Jarvis');
-    expect(critical.textContent).toContain('zeus');
-    expect(critical.textContent).toContain('salud');
+    expect(critical.textContent).toMatch(/crítica/i);
+    expect(critical.textContent).toContain('salud en zeus');
     // Leer «sin leer» no depende de ver el borde de color.
     expect(critical.querySelector('.visually-hidden')?.textContent).toContain('Sin leer');
     expect(normal.classList.contains('unread')).toBe(false);
-    expect(normal.textContent).toContain('API');
-    expect(normal.textContent).toContain('braian');
-    expect(normal.textContent).toContain('claude-code');
+    expect(normal.textContent).toContain('claude-code en braian');
   });
 
   it('un enlace que no es de esta consola ni http(s) no se pinta como enlace', async () => {

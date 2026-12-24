@@ -23,18 +23,10 @@ import type { JSX } from 'react';
 import { useEffect, useState } from 'react';
 import { get, post } from '../api/client.js';
 import type { AuthConfig } from '@jarvis/contracts';
-import { ErrorNote } from '../ui/bits.jsx';
-import { ACTION_ICON, Glyph, NAV_ICON, PERMISSION_ICON, STATUS_ICON } from '../ui/icons.jsx';
-
-const b64uToBytes = (value: string): Uint8Array => {
-  const padded = value.replace(/-/g, '+').replace(/_/g, '/');
-  const binary = atob(padded + '='.repeat((4 - (padded.length % 4)) % 4));
-  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
-};
-
-const bytesToB64u = (buffer: ArrayBuffer): string =>
-  btoa(String.fromCharCode(...new Uint8Array(buffer)))
-    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+import { b64uToBytes, bytesToB64u, explained, passkeysAvailable } from '../api/webauthn.js';
+import { ErrorNote, Loading } from '../ui/bits.jsx';
+import { Entrance } from '../ui/entrance.jsx';
+import { ACTION_ICON, Glyph } from '../ui/icons.jsx';
 
 /** Lo que responde cualquier paso de la cadena. */
 interface StepResult {
@@ -44,9 +36,9 @@ interface StepResult {
 }
 
 const STEP_NAME: Record<string, string> = {
-  password: 'contraseña',
-  passkey: 'huella o PIN',
-  totp: 'código de la aplicación',
+  password: 'Contraseña',
+  passkey: 'Huella o PIN',
+  totp: 'Código de la aplicación',
 };
 
 export function LoginScreen({ onAuthenticated }: { onAuthenticated: () => void }): JSX.Element {
@@ -69,16 +61,18 @@ export function LoginScreen({ onAuthenticated }: { onAuthenticated: () => void }
   const [pending, setPending] = useState<string | null>(null);
   const [done, setDone] = useState<string[]>([]);
 
-  useEffect(() => {
+  const load = (): void => {
+    setError(null);
     get<AuthConfig>('/auth/config')
       .then((value) => {
         setConfig(value);
         setStep(value.steps[0] ?? 'passkey');
       })
       .catch(setError);
-  }, []);
+  };
+  useEffect(load, []);
 
-  const passkeySupported = typeof window !== 'undefined' && Boolean(window.PublicKeyCredential);
+  const passkeySupported = passkeysAvailable();
 
   /**
    * Avanzar la cadena con lo que diga el servidor.
@@ -151,7 +145,7 @@ export function LoginScreen({ onAuthenticated }: { onAuthenticated: () => void }
       });
       advance(result, 'passkey');
     } catch (caught) {
-      setError(caught);
+      setError(explained(caught));
     } finally {
       setBusy(false);
     }
@@ -193,135 +187,91 @@ export function LoginScreen({ onAuthenticated }: { onAuthenticated: () => void }
   }
 
   const steps = config?.steps ?? [];
-  const multiStep = steps.length > 1;
 
   return (
-    <div className="login">
-      <div style={{ width: 'min(420px, 100%)' }}>
-        <div className="login-brand">
-          <span className="rail-mark"><Glyph icon={NAV_ICON.brand} size={19} /></span>
-          <div>
-            <h1>Jarvis</h1>
-            <p>Consola de agentes sobre el bastión</p>
-          </div>
-        </div>
-
+    <Entrance lead="Tus agentes, en todas tus máquinas.">
       {config?.insecureLogin ? (
-        <p className="stale-note" role="status" style={{ marginBottom: 12 }}>
+        <p className="notice warn" role="status">
           <Glyph icon={ACTION_ICON.insecure} size={16} />
-          <span>
-            Entrada por contraseña sobre HTTP sin cifrar. Es temporal: mientras no haya certificado,
-            las passkeys no existen para el navegador. Todo lo que escribas viaja en claro.
-          </span>
+          <span>Esta conexión no va cifrada: la contraseña y todo lo que escribas viaja en claro. Es una entrada temporal, y sin cifrado no se puede usar la huella.</span>
         </p>
       ) : null}
 
-      <div className="card stack">
-        {/*
-          * Dónde va la cadena, cuando hay más de un paso.
-          *
-          * Sin esto, un segundo factor aparece de la nada después de acertar la contraseña y se
-          * lee como un fallo. Con dos pasos se dice antes cuántos son y por cuál se va.
-          */}
-        {multiStep ? (
-          <div className="row tight" style={{ gap: 6 }}>
-            {steps.map((name) => (
-              <span key={name}
-                className={`badge ${done.includes(name) ? 'ok' : name === step ? 'accent' : 'neutral'}`}>
-                <Glyph icon={done.includes(name) ? ACTION_ICON.approve : STATUS_ICON.clock} size={13} />
-                {STEP_NAME[name] ?? name}
-              </span>
-            ))}
-          </div>
-        ) : null}
+      {/* Sin decir antes cuántos pasos son, el segundo aparece de la nada y se lee como un fallo. */}
+      {steps.length > 1 && step ? (
+        <ol className="login-steps" aria-label="Pasos para entrar">
+          {steps.map((name) => (
+            <li key={name} className={done.includes(name) ? 'done' : ''} aria-current={name === step ? 'step' : undefined}>
+              {done.includes(name) ? <Glyph icon={ACTION_ICON.approve} size={14} /> : null}{STEP_NAME[name] ?? name}
+              {done.includes(name) ? <span className="visually-hidden">, hecho</span> : null}
+            </li>
+          ))}
+        </ol>
+      ) : null}
 
-        {step === 'passkey' ? (
-          <>
-            <button type="button" className="btn primary block" disabled={busy || !passkeySupported}
-              onClick={() => void loginWithPasskey()}>
-              <Glyph icon={ACTION_ICON.secure} />
-              {busy ? 'Esperando al autenticador…' : 'Entrar con huella'}
-            </button>
+      {!config && !error ? <Loading rows={2} label="Preparando la entrada…" /> : null}
 
-            {/* La llave puede estar en otro aparato. Sin este botón hay que dar
-                con la opción de «usar otro dispositivo» que el navegador esconde. */}
-            <button type="button" className="btn block" disabled={busy || !passkeySupported}
-              onClick={() => void loginWithPasskey('hybrid')}>
-              <Glyph icon={NAV_ICON.terminal} />
-              Usar el móvil para validar
-            </button>
-            <p className="small muted" style={{ margin: 0 }}>
-              Enseña un código QR: lo escaneas con el teléfono donde registraste la huella.
-              Hace falta Bluetooth encendido en los dos.
-            </p>
-            {!passkeySupported ? (
-              <p className="small muted" style={{ margin: 0 }}>
-                Este navegador no expone WebAuthn aquí. Las passkeys sólo funcionan en contexto
-                seguro: https, o localhost a través de un túnel.
-              </p>
-            ) : null}
-          </>
-        ) : null}
-
-        {step === 'password' ? (
-          <form className="stack" onSubmit={(event) => void loginWithPassword(event)}>
-            <label className="stack">
-              <span className="small muted">Usuario</span>
-              <input className="input" value={username} autoComplete="username"
-                onChange={(event) => setUsername(event.target.value)} required />
-            </label>
-            <label className="stack">
-              <span className="small muted">Contraseña</span>
-              <input className="input" type="password" value={password} autoComplete="current-password"
-                onChange={(event) => setPassword(event.target.value)} required />
-            </label>
-            <button type="submit" className="btn primary block" disabled={busy}>
-              <Glyph icon={ACTION_ICON.go} />
-              {busy ? 'Comprobando…' : 'Entrar'}
-            </button>
-          </form>
-        ) : null}
-
-        {step === 'totp' ? (
-          <form className="stack" onSubmit={(event) => void verifyCode(event)}>
-            <label className="stack">
-              <span className="small muted">
-                {useRecovery ? 'Código de recuperación' : 'Código de la aplicación'}
-              </span>
-              <input className="input mono" value={code} autoComplete="one-time-code"
-                inputMode={useRecovery ? 'text' : 'numeric'}
-                placeholder={useRecovery ? 'uno de los que guardaste' : '000000'}
-                onChange={(event) => setCode(event.target.value)} required autoFocus />
-            </label>
-            <button type="submit" className="btn primary block" disabled={busy || !code.trim()}>
-              <Glyph icon={ACTION_ICON.approve} />
-              {busy ? 'Comprobando…' : 'Confirmar'}
-            </button>
-            {/* La vuelta cuando el teléfono ya no está. De un solo uso, y el servidor lo sabe. */}
-            <button type="button" className="btn small ghost"
-              onClick={() => { setUseRecovery((value) => !value); setCode(''); }}>
-              {useRecovery ? 'Usar el código de la aplicación' : 'No tengo el teléfono: usar un código de recuperación'}
-            </button>
-          </form>
-        ) : null}
-
-        {step === null ? (
-          <p className="small muted" style={{ margin: 0 }}>
-            El servidor no ha pedido ningún paso más y tampoco ha dado la sesión por buena. Vuelve a
-            empezar; si se repite, mira el registro del gateway.
+      {step === 'passkey' ? (
+        <div className="stack">
+          <button type="button" className="btn primary block" disabled={busy || !passkeySupported}
+            onClick={() => void loginWithPasskey()}>
+            <Glyph icon={ACTION_ICON.fingerprint} />
+            {busy ? 'Esperando tu huella…' : 'Entrar con huella'}
+          </button>
+          {/* La llave puede estar en otro aparato. Sin este botón hay que dar
+              con la opción de «usar otro dispositivo» que el navegador esconde. */}
+          <button type="button" className="btn block" disabled={busy || !passkeySupported}
+            onClick={() => void loginWithPasskey('hybrid')}>
+            <Glyph icon={ACTION_ICON.device} />
+            Usar el teléfono
+          </button>
+          <p className="field-help">
+            {passkeySupported
+              ? 'Con el teléfono: sale un código QR y lo escaneas donde registraste la huella. Los dos necesitan el Bluetooth encendido.'
+              : 'Este navegador no deja usar la huella aquí. Entra por la dirección segura, con https.'}
           </p>
-        ) : null}
-
-        <ErrorNote error={error} />
-        <p className="small muted permission-help" style={{ margin: 0 }}>
-          <Glyph icon={PERMISSION_ICON.safe} />
-          <span>
-            No hay registro público: una cuenta existe sólo si alguien la creó por terminal con
-            <span className="mono"> jarvis-users add</span>.
-          </span>
-        </p>
         </div>
-      </div>
-    </div>
+      ) : null}
+
+      {step === 'password' ? (
+        <form className="stack" onSubmit={(event) => void loginWithPassword(event)}>
+          <label className="field"><span>Usuario</span>
+            <input className="input" name="username" value={username} autoComplete="username" autoCapitalize="none" spellCheck={false}
+              onChange={(event) => setUsername(event.target.value)} required /></label>
+          <label className="field"><span>Contraseña</span>
+            <input className="input" name="password" type="password" value={password} autoComplete="current-password"
+              onChange={(event) => setPassword(event.target.value)} required /></label>
+          <button type="submit" className="btn primary block" disabled={busy}>{busy ? 'Comprobando…' : 'Entrar'}</button>
+        </form>
+      ) : null}
+
+      {step === 'totp' ? (
+        <form className="stack" onSubmit={(event) => void verifyCode(event)}>
+          <label className="field">
+            <span>{useRecovery ? 'Código de recuperación' : 'Código de la aplicación'}</span>
+            <input className="input login-code" value={code} autoComplete="one-time-code"
+              inputMode={useRecovery ? 'text' : 'numeric'} autoCapitalize="none" spellCheck={false}
+              placeholder={useRecovery ? 'Uno de los que guardaste' : '000000'}
+              onChange={(event) => setCode(event.target.value)} required autoFocus />
+          </label>
+          <button type="submit" className="btn primary block" disabled={busy || !code.trim()}>{busy ? 'Comprobando…' : 'Confirmar'}</button>
+          {/* La vuelta cuando el teléfono ya no está. De un solo uso, y el servidor lo sabe. */}
+          <button type="button" className="btn small ghost"
+            onClick={() => { setUseRecovery((value) => !value); setCode(''); }}>
+            {useRecovery ? 'Usar el código de la aplicación' : 'No tengo el teléfono: usar un código de recuperación'}
+          </button>
+        </form>
+      ) : null}
+
+      {config && step === null ? (
+        <div className="stack">
+          <p className="muted">El servidor no pidió ningún paso más y tampoco dio la sesión por buena. Vuelve a empezar; si se repite, mira el registro del gateway.</p>
+          <button type="button" className="btn" onClick={() => { setPending(null); setDone([]); load(); }}>Volver a empezar</button>
+        </div>
+      ) : null}
+
+      <ErrorNote error={error} {...(config ? {} : { onRetry: load })} />
+      <p className="field-help">Las cuentas se crean por terminal, con <code>jarvis-users add</code>. ¿Tienes un código para registrar tu huella? <a className="linklike" href="/enroll">Regístrala aquí</a>.</p>
+    </Entrance>
   );
 }

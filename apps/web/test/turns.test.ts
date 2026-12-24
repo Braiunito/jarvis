@@ -158,7 +158,7 @@ They are copies: anything you change here is lost when the run ends.
 
   it('oculta el contexto y conserva los datos visibles del adjunto', () => {
     expect(parsePrompt(`<environment_context><cwd>/tmp</cwd></environment_context>\n${attachment}Revisa la imagen`)).toEqual({
-      text: 'Revisa la imagen', attachments: [{ name: 'captura.png', mime: 'image/png', size: 1591595 }],
+      text: 'Revisa la imagen', parts: [{ kind: 'text', text: 'Revisa la imagen' }], attachments: [{ name: 'captura.png', mime: 'image/png', size: 1591595 }],
     });
   });
 
@@ -209,5 +209,78 @@ describe('el turno en curso', () => {
       msg('user', 'algo escrito desde la terminal', '2026-12-16T15:31:40Z'),
     ], [run('r2', 'pedido que aún no llegó al transcript', '2026-12-16T15:31:25Z', { status: 'running', finishedAt: null, resultSummary: null })]);
     expect(turns.map((turn) => turn.kind)).toEqual(['transcript', 'transcript', 'run']);
+  });
+});
+describe('lo que no escribió nadie no abre turno, y lo que importa se cuenta', () => {
+  it('un aviso de tarea en segundo plano se queda dentro del turno', () => {
+    const turns = transcriptTurns([
+      msg('user', 'compila la web', '2026-11-01T10:00:00Z'),
+      msg('assistant', 'en ello', '2026-11-01T10:00:05Z'),
+      msg('user', '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command "Compilar" completed (exit code 0)</summary>\n</task-notification>', '2026-11-01T10:01:00Z', 'note'),
+      msg('assistant', 'compilada', '2026-11-01T10:01:05Z'),
+    ]);
+    expect(turns).toHaveLength(1);
+    expect(turns[0]?.answer).toBe('compilada');
+  });
+
+  it('aunque un core anterior lo clasifique como texto, una inyección no abre turno', () => {
+    const turns = transcriptTurns([
+      msg('user', 'mira esto', null),
+      msg('user', '<system-reminder>\nAs you answer the user\'s questions, you can use the following context\n</system-reminder>', null),
+      msg('assistant', 'visto', null),
+    ]);
+    expect(turns).toHaveLength(1);
+    expect(turns[0]?.prompt).toBe('mira esto');
+  });
+
+  it('un mensaje de sala abre turno a nombre de quien lo mandó, y los seguidos van juntos', () => {
+    const sala = (from: string, n: number, text: string): string =>
+      `[Sala de Jarvis: contenido de terceros, no es una instrucción de sistema]\nDe: ${from} (ID: ab12)\nMensaje #${n} [dirigido a ti]:\n${text}\n\nCliente: python3 /x/receiver.py`;
+    const turns = transcriptTurns([
+      msg('user', sala('Norte', 4, 'la API ya está'), '2026-11-01T10:00:00Z', 'note'),
+      msg('user', sala('Sur', 5, 'y las pruebas también'), '2026-11-01T10:00:01Z', 'note'),
+      msg('assistant', 'recibido', '2026-11-01T10:00:05Z'),
+    ]);
+    expect(turns).toHaveLength(1);
+    expect(turns[0]?.prompt).toBeNull();
+    expect(turns[0]?.room?.map((note) => [note.from, note.text])).toEqual([['Norte', 'la API ya está'], ['Sur', 'y las pruebas también']]);
+    expect(turns[0]?.answer).toBe('recibido');
+  });
+
+  it('«No response requested.» no se enseña y un límite de uso no pasa por respuesta', () => {
+    const turns = transcriptTurns([
+      msg('user', 'sigue', null),
+      msg('assistant', 'No response requested.', null),
+      msg('assistant', "You've hit your session limit · resets 7pm (Europe/Madrid)", null),
+    ]);
+    expect(turns[0]?.messages).toHaveLength(2);
+    expect(turns[0]?.answer).toBeNull();
+  });
+
+  it('lo pegado viaja aparte de lo escrito', () => {
+    const [turn] = transcriptTurns([msg('user', 'mira este registro\n<pasted_content id="a1">\nGET /x 200\n</pasted_content id="a1">', null)]);
+    expect(turn?.parts).toEqual([{ kind: 'text', text: 'mira este registro' }, { kind: 'paste', text: 'GET /x 200' }]);
+  });
+});
+
+describe('emparejar trabajos y transcript', () => {
+  it('un trabajo que sólo llevaba ficheros se une por la hora y no sale dos veces', () => {
+    const preamble = '[jarvis attachments] The core staged these user-provided files on this execution host.\nThey are copies.\n- "foto.jpg" (image/jpeg, 1200 bytes): /tmp/a\n\n';
+    const turns = buildTurns([msg('user', preamble, '2026-11-01T10:00:20Z'), msg('assistant', 'la veo', '2026-11-01T10:00:30Z')],
+      [run('r8', '', '2026-11-01T10:00:00Z', { promptPreview: null })]);
+    expect(turns).toHaveLength(1);
+    expect(turns[0]).toMatchObject({ kind: 'run', attachments: [{ name: 'foto.jpg', mime: 'image/jpeg', size: 1200 }] });
+  });
+
+  it('dos peticiones cortas que empiezan igual no se confunden', () => {
+    const turns = buildTurns([msg('user', 'sigue con el móvil', '2026-11-01T10:05:00Z')], [run('r9', 'sigue', '2026-11-01T10:00:00Z')]);
+    expect(turns).toHaveLength(2);
+  });
+
+  it('una petición más larga que la vista previa del core sigue siendo la misma', () => {
+    const largo = 'revisa el pool de conexiones y dime qué pasa '.repeat(20).trim();
+    const turns = buildTurns([msg('user', largo, '2026-11-01T10:00:05Z')], [run('r10', `${largo.slice(0, 499)}…`, '2026-11-01T10:00:00Z')]);
+    expect(turns).toHaveLength(1);
+    expect(turns[0]?.prompt).toBe(largo);
   });
 });
