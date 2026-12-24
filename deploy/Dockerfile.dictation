@@ -1,0 +1,23 @@
+# El dictado: Python, el motor y el modelo. Nada se baja al arrancar: la red en la que vive no tiene salida.
+#
+# Para construirla con un modelo ya bajado: `--build-context model=<carpeta con una carpeta modelo dentro>`.
+FROM python:3.13-slim-bookworm@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7 AS model
+COPY apps/dictation/model.py /model.py
+RUN python /model.py /modelo
+
+FROM python:3.13-slim-bookworm@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7
+LABEL org.opencontainers.image.title="jarvis-dictation"
+LABEL org.opencontainers.image.description="Voz a texto para la caja de escribir, sin salir de casa"
+# Primero lo que pesa y no cambia: así un cambio en el código no rehace la capa del modelo.
+COPY --from=model /modelo /modelo
+COPY apps/dictation/requirements.txt /srv/requirements.txt
+RUN pip install --no-cache-dir --require-hashes --only-binary=:all: --root-user-action=ignore -r /srv/requirements.txt \
+ && useradd --system --no-create-home dictado
+COPY apps/dictation/server.py apps/dictation/vocabulary.txt /srv/
+
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+USER dictado
+EXPOSE 8790
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8790/health', timeout=4)"]
+CMD ["python", "/srv/server.py"]

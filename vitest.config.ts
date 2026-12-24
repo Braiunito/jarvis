@@ -27,6 +27,7 @@ const alias = {
   '@jarvis/contracts/whatsapp': resolve(root, 'packages/contracts/src/whatsapp.ts'),
   '@jarvis/contracts/media': resolve(root, 'packages/contracts/src/media.ts'),
   '@jarvis/contracts/tools': resolve(root, 'packages/contracts/src/tools.ts'),
+  '@jarvis/contracts/dictation': resolve(root, 'packages/contracts/src/dictation.ts'),
   '@jarvis/contracts/human-text': resolve(root, 'packages/contracts/src/human-text.ts'),
   '@jarvis/contracts': resolve(root, 'packages/contracts/src/index.ts'),
   '@jarvis/agent-adapters': resolve(root, 'packages/agent-adapters/src/index.ts'),

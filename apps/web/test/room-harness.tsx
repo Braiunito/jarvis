@@ -1,6 +1,7 @@
 /** Lo común a las pruebas de la sala: un servidor mínimo, un flujo en vivo de mentira y manos. */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { vi } from 'vitest';
 import { MachineRoomScreen } from '../src/screens/machine-room.jsx';
 import { clearRoomDrafts } from '../src/ui/room/shared-doc.js';
@@ -70,7 +71,10 @@ export class RoomPage {
 
   async open(path = '/machine-room/room-a'): Promise<void> {
     window.history.replaceState({}, '', path);
-    await act(async () => { this.root.render(<MachineRoomScreen />); });
+    const client = new QueryClient();
+    // Sin dictado: la caja de escribir lo pregunta, y aquí sólo se cuentan las peticiones de la sala.
+    client.setQueryData(['dictation'], { available: false });
+    await act(async () => { this.root.render(<QueryClientProvider client={client}><MachineRoomScreen /></QueryClientProvider>); });
     await settle(); await settle();
   }
 

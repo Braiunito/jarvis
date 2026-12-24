@@ -79,7 +79,8 @@ export function securityHeaders(reply: FastifyReply, { isHtml }: { isHtml: boole
   void reply.header('Referrer-Policy', 'no-referrer');
   void reply.header('X-Frame-Options', 'DENY');
   void reply.header('Cross-Origin-Opener-Policy', 'same-origin');
-  void reply.header('Permissions-Policy', 'geolocation=(), microphone=(), camera=(), payment=()');
+  // El micrófono es para dictar, y sólo para esta página: el HTML ajeno que se enseña no lo hereda.
+  void reply.header('Permissions-Policy', 'geolocation=(), microphone=(self), camera=(), payment=()');
   if (secureCookies) {
     void reply.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   }

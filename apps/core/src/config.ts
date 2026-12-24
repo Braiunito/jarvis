@@ -144,6 +144,9 @@ export function buildConfig(env: NodeJS.ProcessEnv = process.env) {
     whatsappUrl: env['JARVIS_WHATSAPP_URL'] || '',
     whatsappWatchMs: Number(env['JARVIS_WHATSAPP_WATCH_MS'] ?? 5 * 60 * 1000),
 
+    /** Quien pasa la voz a texto (`apps/dictation`). Vacío, no hay micrófono en la caja de escribir. */
+    dictationUrl: env['JARVIS_DICTATION_URL'] || '',
+
     /**
      * Alertas y notificaciones push.
      *

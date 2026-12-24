@@ -1,0 +1,32 @@
+# Dictar por voz (docs/dictation.md). `bin/jarvis` lo añade con JARVIS_DICTATION=on en el `.env`.
+#
+# El servicio está en una red sin salida: recibe audio del core, contesta texto y no puede mandarlo a
+# ningún otro sitio. Sin límite de CPU a propósito: son ráfagas de un segundo, y con uno por debajo de
+# lo que piden sus hilos cada frase tarda el doble.
+services:
+  core:
+    environment:
+      JARVIS_DICTATION_URL: http://dictation:8790
+    networks: [default, dictation]
+
+  dictation:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.dictation
+    image: jarvis-dictation:${JARVIS_VERSION:-dev}
+    restart: unless-stopped
+    environment:
+      JARVIS_DICTATION_WORDS: ${JARVIS_DICTATION_WORDS:-}
+      JARVIS_DICTATION_THREADS: ${JARVIS_DICTATION_THREADS:-4}
+      JARVIS_DICTATION_IDLE_SECONDS: ${JARVIS_DICTATION_IDLE_SECONDS:-900}
+    networks: [dictation]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 2g
+    pids_limit: 128
+
+networks:
+  dictation:
+    internal: true

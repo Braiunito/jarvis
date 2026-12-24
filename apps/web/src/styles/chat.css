@@ -176,7 +176,18 @@
 .picker.danger { --tone: var(--danger); }
 .picker.engine { flex: 0 1 auto; min-width: 44px; margin-left: 6px; }
 .picker-extra { font-weight: 500; opacity: 0.85; }
-.composer-row > .grow { flex: 1 0 4px; }
+.composer-controls { display: contents; }
+.composer-row .grow { flex: 1 0 4px; }
+/* Mientras se dicta la fila es la voz: lo demás no hace falta hasta que se acaba. */
+.composer.listening :is(.composer-controls, .composer-clip) { display: none; }
+.voice { flex: 1; min-width: 0; height: 28px; margin: 0 8px 0 12px; color: var(--ink); }
+.listening .composer-row .composer-mic { position: relative; width: 40px; height: 40px; border-radius: 50%; background: var(--danger); color: var(--sheet); }
+.listening .composer-mic::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; }
+.listening .composer-row .composer-mic svg { fill: currentColor; }
+.listening .composer-mic + .composer-send { margin-left: 8px; }
+.composer-note { display: flex; align-items: baseline; gap: 6px; padding: 10px 16px 0; font-size: 0.875rem; color: var(--danger); }
+.composer-note > svg { flex: none; align-self: center; }
+.composer-note .linklike { flex: none; margin-left: auto; }
 /* En el teléfono los botones y las píldoras ceden su aire antes que el nombre del modelo; con uno más, el permiso se queda en su icono y su color. */
 @media (max-width: 479px) {
   .composer-row { gap: 0; }
@@ -184,6 +195,9 @@
   .composer-row .picker { padding: 0 9px; gap: 4px; }
   .composer-row .picker.engine { margin-left: 4px; }
   .composer-row:has(.polish) .picker-permission { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (max-width: 399px) {
+  .composer-row:has(.composer-mic) .picker-permission { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 @media (pointer: coarse) {
   .composer-row .picker { position: relative; min-height: 36px; }

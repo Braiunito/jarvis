@@ -119,6 +119,7 @@ y nunca a una API HTTP. Lo que cambia es que ahora hay un caso de uso al que lla
 ```
 apps/core       dominio, SQLite, supervisor de runs y planes, SSH
 apps/gateway    auth, sesión web, estático y proxy
+apps/dictation  voz a texto, opcional: un Python con el modelo, en una red sin salida (docs/dictation.md)
 apps/web        la consola
 packages/contracts        esquemas TypeBox: DTO, errores y eventos
 packages/agent-adapters   SSH, capacidades, adaptadores de CLI, protocolo del spool

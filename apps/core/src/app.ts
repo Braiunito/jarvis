@@ -24,6 +24,7 @@ import { registerImportRoutes } from './import/routes.js';
 import { registerMetricsRoutes } from './metrics/routes.js';
 import { registerAlertRoutes } from './alerts/routes.js';
 import { registerWhatsappRoutes } from './whatsapp/routes.js';
+import { registerDictationRoutes } from './dictation/routes.js';
 import { closeAllTerminals, handleTerminalUpgrade } from './terminal/gateway-upgrade.js';
 import type { CoreServices } from './services.js';
 
@@ -146,6 +147,7 @@ export function buildApp({ services, logger = false, trustAllIdentities = false 
   registerMetricsRoutes(app, services);
   registerAlertRoutes(app, services);
   registerWhatsappRoutes(app, services);
+  registerDictationRoutes(app, services);
 
   /**
    * La terminal es lo único bidireccional del producto, y por eso lo único que usa WebSocket.

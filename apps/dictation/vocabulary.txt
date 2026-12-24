@@ -1,0 +1,38 @@
+# Las palabras que en una consulta a un agente salen mucho y que, dichas en español, el modelo no
+# espera: sin esta lista «Codex» es «Covex» y «GitHub» es «H tour». Una por línea.
+#
+# Añadir de más empeora el resto: cada palabra de aquí tira un poco de lo que se oye hacia ella.
+# Las propias de cada casa van en JARVIS_DICTATION_WORDS, separadas por comas.
+Jarvis
+Claude
+Codex
+OpenCode
+GitHub
+commit
+push
+pull request
+merge
+deploy
+branch
+rebase
+Docker
+nginx
+gateway
+backend
+frontend
+React
+TypeScript
+JavaScript
+Python
+Node
+WhatsApp
+API
+CSS
+SQL
+JSON
+responsive
+tests
+script
+bug
+prompt
+token

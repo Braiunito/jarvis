@@ -4,6 +4,15 @@ Todas las entradas describen **qué cambió para quien usa esto**, no qué fiche
 
 ## [0.1.0] — en curso · migración desde LiteChat
 
+### Añadido — dictar por voz (2026-12-24)
+
+- **Un micrófono en la caja de escribir**, en las conversaciones y en la Sala. Se toca, se habla, y cada frase cae
+  escrita y con su puntuación al hacer una pausa. Enviar mientras se dicta espera a lo último que se ha dicho.
+- **La voz no sale de casa ni se guarda.** La pasa a texto un modelo propio, en español y mezclado con los nombres
+  técnicos de siempre (GitHub, Docker, Codex…). Sin dictar no gasta memoria.
+- Si se corta la red, lo dicho se queda esperando y se vuelve a intentar.
+  *(docs/dictation.md. Se enciende con `JARVIS_DICTATION=on`; sin él, no hay micrófono.)*
+
 ### Añadido — ver trabajar a los agentes, y encargarles cosas (2026-12-24)
 
 - **Una fila por agente.** Cuando Claude, Codex u OpenCode reparten el trabajo, se ve a cada uno: qué se le pidió, qué

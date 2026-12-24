@@ -224,6 +224,8 @@ export const ACTION_ICON = {
   /** Las herramientas de Jarvis que se le piden al agente. */
   tools: Wrench,
   phrases: Quote,
+  /** Hablar en vez de escribir. */
+  dictate: Mic,
   reply: Reply,
   mention: AtSign,
   addMember: UserPlus,

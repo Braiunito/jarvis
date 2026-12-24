@@ -27,6 +27,13 @@ if grep -qE '^JARVIS_WHATSAPP_PASSWORD=.+' "$env_file" 2>/dev/null; then
   overlay+=(-f "$here/deploy/compose.whatsapp.yml")
 fi
 
+# El dictado por voz: un contenedor más, con su modelo dentro (docs/dictation.md).
+dictation=""
+if grep -qE '^JARVIS_DICTATION=(on|true|1)[[:space:]]*$' "$env_file" 2>/dev/null; then
+  dictation=1
+  overlay+=(-f "$here/deploy/compose.dictation.yml")
+fi
+
 compose() {
   docker compose -f "$compose_file" "${overlay[@]}" --env-file "$env_file" "$@"
 }
@@ -101,6 +108,16 @@ case "${1:-}" in
           console.log('whatsapp leer', read, '· enviar', send, '· motor', engine);
           process.exit(read === 200 && send === 403 && engine === 'aislado' ? 0 : 1);
         }).catch((e) => { console.error('whatsapp', e.message); process.exit(1); });
+      "
+    fi
+
+    # El dictado: que el modelo cargue y conteste. Medio segundo de silencio basta, y no dice nada de nadie.
+    if [[ -n "$dictation" ]]; then
+      compose exec -T core node -e "
+        const from = Date.now();
+        fetch(process.env.JARVIS_DICTATION_URL + '/transcribe', { method: 'POST', body: new Uint8Array(16000), signal: AbortSignal.timeout(90000) })
+          .then(async (r) => { console.log('dictado', r.status, await r.text(), ((Date.now() - from) / 1000).toFixed(1) + ' s'); process.exit(r.ok ? 0 : 1); })
+          .catch((e) => { console.error('dictado', e.message); process.exit(1); });
       "
     fi
 

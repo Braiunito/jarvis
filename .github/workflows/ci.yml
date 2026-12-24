@@ -30,6 +30,9 @@ jobs:
       - name: contratos, unidad e integración
         run: npm run test
 
+      - name: el servicio de dictado, sin su modelo
+        run: python3 -m unittest tests/dictation_service_test.py
+
       - name: build de la consola
         run: npm run -w @jarvis/web build
 
@@ -71,6 +74,7 @@ jobs:
           export JARVIS_INTERNAL_SECRET=ci JARVIS_HOSTS=bastion
           docker compose -f deploy/compose.yml config > /dev/null
           docker compose -f deploy/compose.yml -f deploy/compose.lan.yml config > /dev/null
+          docker compose -f deploy/compose.yml -f deploy/compose.dictation.yml config > /dev/null
 
       - name: las imágenes construyen
         run: |

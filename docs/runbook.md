@@ -55,6 +55,7 @@ Los dos hacen una pasada al levantar precisamente para que ese estado dure segun
 | un run se queda en `cancelling` | no se pudo confirmar que el proceso remoto parase; Salud lo señala |
 | un run acaba en `RUNNER_LOST` | ni tmux ni `status.json` en el host: mirar el spool a mano |
 | el índice está viejo | `bin/jarvis logs aisessions-sync`; la app sigue sirviendo el último dato bueno |
+| el micrófono no aparece o no escribe | `JARVIS_DICTATION=on` en `deploy/.env`; `bin/jarvis smoke` dice si el modelo carga, y `bin/jarvis logs dictation`, por qué no |
 | falta el detalle de un trabajo viejo | no es un fallo: pasados 7 días se compacta y a los 30 queda el esqueleto (ver **Qué se guarda**) |
 | un ajuste del `.env` no hace nada | comprobar que llega: `docker exec jarvis-next-core-1 env \| grep JARVIS_`. Una variable que el compose no pasa se ignora sin avisar |
 

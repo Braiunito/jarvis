@@ -1,0 +1,4 @@
+# Python 3.13 en x86-64, que es donde corre. Para otra máquina hay que añadir sus huellas.
+sherpa-onnx==2.0.4 --hash=sha256:95bdde099e4dceb73d8579ee4a3840d0493522434345b80408f12cd1e2137079
+sherpa-onnx-core==2.0.4 --hash=sha256:085a997fd0d12f1b0dcc98c72dfeed8127be31d88399fb28122c524cb4585698
+numpy==2.5.5 --hash=sha256:824025655df929268bfe6b47ed91a00d14209a6f760847cf150be446829e1ce4
