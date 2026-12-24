@@ -25,9 +25,9 @@ JARVIS_DICTATION=on
 JARVIS_DICTATION_WORDS=Zeus,NombreDeUnCliente   # opcional: lo que se dice mucho y ningún modelo conoce
 ```
 
-La primera vez baja 670 MB de modelo al construir la imagen, que ocupa alrededor de 1 GB. Mientras se dicta usa 1,3 GB de memoria y cuatro
-hilos. `bin/jarvis smoke` comprueba que el modelo carga y contesta. Si el proxy de delante pone su propia
-`Permissions-Policy`, tiene que dejar `microphone=(self)`.
+La primera vez baja 670 MB de modelo al construir la imagen, que ocupa 0,9 GB (`docker images` en zeus la cuenta como
+1,5). Mientras se dicta usa unos 1,2 GB de memoria y cuatro hilos. `bin/jarvis smoke` comprueba que el modelo carga y
+contesta. Si el proxy de delante pone su propia `Permissions-Policy`, tiene que dejar `microphone=(self)`.
 
 Las palabras que ya trae están en `apps/dictation/vocabulary.txt`. Pocas y buenas: cada una tira un poco hacia sí de todo
 lo que se le parece.
@@ -61,8 +61,8 @@ El pequeño es más rápido, pero falla justo en lo que se le dicta a un agente.
 con sherpa-onnx 2.0.4. Partir por pausas no empeora el acierto: 4,5 % por frases frente a 4,1 % de una vez, en doce de
 esas grabaciones.
 
-En zeus, que no tiene gráfica y anda siempre ocupado, una frase de tres a cinco segundos tarda alrededor de un segundo.
-Con más de cuatro hilos va peor.
+En zeus, que no tiene gráfica útil y anda siempre ocupado, dictando desde el navegador contra producción cada frase de
+cinco a ocho segundos tardó 0,6 s. Encadenando frases sin respiro sube a 1,2 s. Con más de cuatro hilos va peor.
 
 El modelo es de NVIDIA (CC-BY-4.0), convertido a ONNX por sherpa-onnx, y está fijado por revisión y por huella en
 `apps/dictation/model.py`.
