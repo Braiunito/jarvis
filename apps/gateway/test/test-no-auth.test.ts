@@ -11,10 +11,12 @@
  * Por eso lo que se fija aquí no es «que el modo funcione», que es lo fácil, sino **la dirección en
  * la que cae cuando algo no cuadra**: hacia 401, nunca hacia dejar pasar.
  */
+import { createServer } from 'node:http';
 import { createConnection } from 'node:net';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildGateway } from '../src/app.js';
 import { config } from '../src/config.js';
+import { session, SESSION_COOKIE } from '../src/lib/session.js';
 import { users, type User } from '../src/lib/store.js';
 
 const app = buildGateway();
@@ -186,5 +188,36 @@ describe('El modo de pruebas también abre la terminal, con los mismos candados'
 
     // El par es 127.0.0.1, que es privado; quien manda es la IP que trae el proxy.
     expect(await handshake(['X-Forwarded-For: 203.0.113.7'])).toBe('HTTP/1.1 401 Unauthorized');
+  });
+});
+
+/**
+ * Entrar sin contraseña vale para casi todo, pero no para leer los WhatsApp de una persona. Eso lo decide
+ * el core con lo que firma el gateway, así que lo que se fija aquí es que el gateway no lo firme de más.
+ */
+describe('El modo de pruebas no se hace pasar por haber entrado', () => {
+  it('sólo la cookie de la cuenta firma `signedIn`', async () => {
+    conModo();
+    const seen: Array<Record<string, unknown>> = [];
+    const core = createServer((req, res) => {
+      seen.push(JSON.parse(Buffer.from(String(req.headers['x-jarvis-identity']).split('.')[0]!, 'base64url').toString()) as Record<string, unknown>);
+      res.end('{}');
+    });
+    await new Promise<void>((resolve) => { core.listen(0, '127.0.0.1', resolve); });
+    const before = config.coreUrl;
+    const gateway = buildGateway();
+    try {
+      Object.assign(config, { coreUrl: `http://127.0.0.1:${(core.address() as { port: number }).port}` });
+      await gateway.listen({ port: 0, host: '127.0.0.1' });
+      const url = `http://127.0.0.1:${(gateway.server.address() as { port: number }).port}/api/whatsapp`;
+      await fetch(url);
+      await fetch(url, { headers: { cookie: `${SESSION_COOKIE}=inventada`, 'x-jarvis-identity': 'x.y' } });
+      await fetch(url, { headers: { cookie: `${SESSION_COOKIE}=${session.issue({ userId: user.userId, username: user.username })}` } });
+    } finally {
+      Object.assign(config, { coreUrl: before });
+      await gateway.close();
+      core.close();
+    }
+    expect(seen.map((identity) => [identity['username'], identity['signedIn'] === true])).toEqual([['braian', false], ['braian', false], ['braian', true]]);
   });
 });

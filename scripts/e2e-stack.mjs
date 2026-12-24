@@ -47,6 +47,8 @@ if (existsSync(fuentes) && masReciente(fuentes) > bundleAl) {
 const port = Number(process.env.JARVIS_E2E_PORT ?? 8099);
 const corePort = port - 2;
 const indexPort = port - 1;
+const whatsappPort = port - 3;
+const gatePort = port - 4;
 const state = join(root, '.e2e', String(port));
 /** Los tmux de los hosts falsos de este stack: sin apagarlos, cada pasada deja los suyos vivos. */
 const fakeRoot = join(state, 'fake-ssh');
@@ -101,6 +103,11 @@ const start = (name, args, env) => {
 };
 
 start('index', [join(root, 'packages/testkit/bin/fake-index.mjs')], { ...shared, JARVIS_FAKE_INDEX_PORT: String(indexPort) });
+start('whatsapp', [join(root, 'packages/testkit/bin/fake-whatsapp.mjs')], { ...shared, JARVIS_FAKE_WHATSAPP_PORT: String(whatsappPort) });
+// La puerta es la de verdad: lo que ella no deja pasar, la consola tampoco lo consigue aquí.
+start('gate', [join(root, 'apps/core/dist/whatsapp/gate.js')], {
+  ...shared, JARVIS_WHATSAPP_ENGINE_URL: `http://127.0.0.1:${whatsappPort}`, JARVIS_WHATSAPP_PASSWORD: 'fake', JARVIS_WHATSAPP_GATE_PORT: String(gatePort), JARVIS_WHATSAPP_GATE_BIND: '127.0.0.1',
+});
 start('core', [join(root, 'apps/core/dist/main.js')], {
   ...shared,
   JARVIS_CORE_DB: join(state, 'core', 'core.db'),
@@ -114,6 +121,7 @@ start('core', [join(root, 'apps/core/dist/main.js')], {
   JARVIS_SPOOL_ROOT: join(state, 'spool'),
   JARVIS_ATTACHMENT_ROOT: join(state, 'attachments'),
   JARVIS_INDEX_URL: `http://127.0.0.1:${indexPort}`,
+  JARVIS_WHATSAPP_URL: `http://127.0.0.1:${gatePort}`,
   JARVIS_POLL_INTERVAL_MS: '300',
 });
 start('gateway', [join(root, 'apps/gateway/dist/src/main.js')], {

@@ -74,7 +74,7 @@ export type Block =
 // ---- enlaces ----------------------------------------------------------------
 
 /** Las pantallas de la casa. Cualquier otra ruta absoluta es un fichero de una máquina. */
-const ROUTES = /^\/(?:$|\?|(?:w|runs|sessions|terminal|health|alerts|machine-room|enroll)(?:[/?#]|$))/;
+const ROUTES = /^\/(?:$|\?|(?:w|runs|sessions|terminal|health|alerts|machine-room|whatsapp|enroll)(?:[/?#]|$))/;
 
 /**
  * Si un destino se puede pulsar, y de qué manera.

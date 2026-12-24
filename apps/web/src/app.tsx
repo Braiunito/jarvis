@@ -44,6 +44,7 @@ const RunCenterScreen = lazy(() => import('./screens/runs.jsx').then((module) =>
 const HealthScreen = lazy(() => import('./screens/health.jsx').then((module) => ({ default: module.HealthScreen })));
 const TerminalScreen = lazy(() => import('./screens/terminal.jsx').then((module) => ({ default: module.TerminalScreen })));
 const AlertsScreen = lazy(() => import('./screens/alerts.jsx').then((module) => ({ default: module.AlertsScreen })));
+const WhatsappScreen = lazy(() => import('./screens/whatsapp.jsx').then((module) => ({ default: module.WhatsappScreen })));
 const MachineRoomScreen = lazy(() => import('./screens/machine-room.jsx').then((module) => ({ default: module.MachineRoomScreen })));
 
 /**
@@ -137,6 +138,7 @@ function Rail(): JSX.Element {
     <nav className="rail" aria-label="Secciones">
       <Link to="/" className="rail-brand" aria-label="Jarvis, ir a Sesiones"><Brand /></Link>
       {sessions}{work}{room}{terminal}
+      <RailLink to="/whatsapp" icon={NAV_ICON.whatsapp} label="WhatsApp" active={section === 'whatsapp'} />
       <span className="rail-gap" />
       <button type="button" className="rail-item" onClick={openCommandPalette} title="Buscar (Ctrl K)"
         aria-label="Buscar y saltar a cualquier sitio">
@@ -223,7 +225,7 @@ function useWorkerMessages(): void {
 }
 
 const SECTION_NAME: Record<string, string> = {
-  w: 'la conversación', runs: 'Trabajo', terminal: 'la terminal', health: 'Salud', alerts: 'Alertas', 'machine-room': 'la Sala',
+  w: 'la conversación', runs: 'Trabajo', terminal: 'la terminal', health: 'Salud', alerts: 'Alertas', 'machine-room': 'la Sala', whatsapp: 'WhatsApp',
 };
 
 function Shell(): JSX.Element {
@@ -234,10 +236,11 @@ function Shell(): JSX.Element {
   const main = useRef<HTMLElement>(null);
   useWorkerMessages();
 
-  const [section = '', id] = route.segments;
+  const [section = '', id, item] = route.segments;
   const inChat = section === 'w' && Boolean(id);
   // Lo que ocupa la pantalla entera del teléfono: allí la barra de abajo estorba más que ayuda.
   const inRoom = section === 'machine-room' && Boolean(id);
+  const inThread = section === 'whatsapp' && Boolean(item);
   const inTty = section === 'terminal' && route.query.has('open');
   const known = section in SECTION_NAME && (section !== 'w' || Boolean(id));
 
@@ -258,6 +261,7 @@ function Shell(): JSX.Element {
     if (section === 'health') return <HealthScreen />;
     if (section === 'alerts') return <AlertsScreen focusId={id ?? null} />;
     if (section === 'machine-room') return <MachineRoomScreen />;
+    if (section === 'whatsapp') return <WhatsappScreen accountId={id ?? null} chatId={item ?? null} />;
     // `/sessions` y cualquier enlace viejo caen en la portada, nunca en una pantalla en blanco.
     return wide ? <HomeScreen /> : <SessionsScreen />;
   })();
@@ -270,13 +274,13 @@ function Shell(): JSX.Element {
    * carril y los demás destinos sobrevivan: lo que falla es una pantalla, no la aplicación.
    */
   return (
-    <div className={`shell ${panes ? 'with-pane' : ''} ${inChat ? 'in-chat' : ''} ${inRoom ? 'in-room' : ''} ${inTty ? 'in-tty' : ''} ${live ? 'is-live' : ''}`}>
+    <div className={`shell ${panes ? 'with-pane' : ''} ${inChat ? 'in-chat' : ''} ${inRoom ? 'in-room' : ''} ${inThread ? 'in-thread' : ''} ${inTty ? 'in-tty' : ''} ${live ? 'is-live' : ''}`}>
       <a className="skip-link" href="#contenido" onClick={(event) => {
         event.preventDefault();
         main.current?.focus();
         main.current?.scrollIntoView();
       }}>Saltar al contenido</a>
-      {phone && (inChat || inRoom || inTty) ? null : <Rail />}
+      {phone && (inChat || inRoom || inThread || inTty) ? null : <Rail />}
       {panes ? <Boundary what="la lista de sesiones"><SessionsPane activeId={inChat ? id! : null} /></Boundary> : null}
       <main id="contenido" tabIndex={-1} ref={main}>
         <Boundary what={known ? SECTION_NAME[section]! : 'Sesiones'} key={known ? section : 'home'}>
@@ -294,6 +298,8 @@ function Shell(): JSX.Element {
 export function App(): JSX.Element {
   const [me, setMe] = useState<Me | null>(null);
   const [checked, setChecked] = useState(false);
+  /** Entrar de verdad aunque esta red deje pasar sin contraseña: lo pide lo que no se enseña a cualquiera. */
+  const [entering, setEntering] = useState(false);
 
   const refresh = useCallback(() => {
     get<Me>('/auth/me')
@@ -308,6 +314,12 @@ export function App(): JSX.Element {
     const onLogout = (): void => { void post('/auth/logout').catch(() => undefined).finally(() => { queryClient.clear(); setMe(null); }); };
     window.addEventListener('jarvis:logout', onLogout);
     return () => window.removeEventListener('jarvis:logout', onLogout);
+  }, []);
+
+  useEffect(() => {
+    const onLogin = (): void => setEntering(true);
+    window.addEventListener('jarvis:login', onLogin);
+    return () => window.removeEventListener('jarvis:login', onLogin);
   }, []);
 
   // Cualquier 401 en cualquier consulta devuelve a la pantalla de entrada: no tiene sentido
@@ -325,7 +337,7 @@ export function App(): JSX.Element {
    * minutos y muere en su primer uso correcto.
    */
   if (window.location.pathname.replace(/\/+$/, '') === '/enroll') return <EnrollScreen />;
-  if (!me) return <LoginScreen onAuthenticated={refresh} />;
+  if (!me || entering) return <LoginScreen {...(me ? { onBack: () => setEntering(false) } : {})} onAuthenticated={() => { setEntering(false); void queryClient.resetQueries({ queryKey: ['whatsapp'] }); refresh(); }} />;
 
   return (
     <QueryClientProvider client={queryClient}>

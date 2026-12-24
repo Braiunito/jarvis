@@ -36,6 +36,9 @@ import { OpenAiCompatibleTitleModel, TitleService } from './workspaces/title.js'
 import { MetricsService } from './metrics/service.js';
 import { AlertService } from './alerts/service.js';
 import { HealthWatch, runAlert } from './alerts/watch.js';
+import { Gowa } from './whatsapp/gowa.js';
+import { WhatsappReader } from './whatsapp/reader.js';
+import { WhatsappService } from './whatsapp/service.js';
 
 export const VERSION = '0.1.0';
 
@@ -71,6 +74,9 @@ export interface CoreServices {
   alerts: AlertService;
   /** Avisa cuando la salud cambia; arranca con `main.ts`, no al construir. */
   healthWatch: HealthWatch;
+  /** Los WhatsApp de cada persona, sólo para leer. */
+  whatsapp: WhatsappService;
+  whatsappReader: WhatsappReader;
   close(): void;
 }
 
@@ -270,14 +276,20 @@ export function buildServices(options: BuildServicesOptions = {}): CoreServices 
     alerts, host: config.alertsSelfHost, intervalMs: config.alertsHealthWatchMs,
   });
 
+  const whatsapp = new WhatsappService({
+    db, clock, audit, alerts, selfHost: config.alertsSelfHost, gowa: config.whatsappUrl ? new Gowa({ baseUrl: config.whatsappUrl }) : null,
+  });
+  const whatsappReader = new WhatsappReader({ ai, whatsapp, audit, clock });
+
   return {
     config, db, clock, sshConfig, audit, capabilities, workspaceRepository, workspaces, cwdResolver,
     index, sessions, fleet, runRepository, runs, supervisor, attachments, usage, health, terminal,
-    retention, imports, titles, ai, naming, finder, metrics, alerts, healthWatch,
+    retention, imports, titles, ai, naming, finder, metrics, alerts, healthWatch, whatsapp, whatsappReader,
     close() {
       supervisor.stop();
       retention.stop();
       healthWatch.stop();
+      whatsapp.stop();
       db.close();
     },
   };

@@ -1,0 +1,107 @@
+# WhatsApp, sólo para leer (ADR-0011). `bin/jarvis` lo añade solo cuando hay JARVIS_WHATSAPP_PASSWORD
+# en el `.env`; sin ella, nada de esto existe y la sección dice que no está puesto.
+#
+# Hay dos redes a propósito. El motor sabe enviar mensajes, así que el core no lo alcanza ni tiene su
+# clave: habla con la puerta, y la puerta sólo deja pasar la lista cerrada de `whatsapp/law.ts`.
+#
+#   core ──(whatsapp)── whatsapp-gate ──(whatsapp-engine)── whatsapp ── internet
+services:
+  core:
+    environment:
+      JARVIS_WHATSAPP_URL: http://whatsapp-gate:3000
+      JARVIS_WHATSAPP_WATCH_MS: ${JARVIS_WHATSAPP_WATCH_MS:-300000}
+    networks: [default, whatsapp]
+
+  whatsapp-gate:
+    # La misma imagen que el core, con otra orden: es código de esta casa y se despliega a la vez.
+    image: jarvis-core:${JARVIS_VERSION:-dev}
+    pull_policy: never
+    restart: unless-stopped
+    command: ["node", "apps/core/dist/whatsapp/gate.js"]
+    environment:
+      JARVIS_WHATSAPP_ENGINE_URL: http://whatsapp:3000
+      JARVIS_WHATSAPP_PASSWORD: ${JARVIS_WHATSAPP_PASSWORD:?define JARVIS_WHATSAPP_PASSWORD en .env}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/gate').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    networks: [whatsapp, whatsapp-engine]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 192m
+    pids_limit: 64
+    depends_on:
+      core:
+        condition: service_started
+
+  whatsapp:
+    # github.com/aldinokemal/go-whatsapp-web-multidevice, v10.8.0. Fijado por contenido: subirlo es leer
+    # antes qué rutas trae nuevas, porque la lista de la puerta se escribió mirando las de ésta.
+    image: ghcr.io/aldinokemal/go-whatsapp-web-multidevice:v10.8.0@sha256:fbe0f2dfaf4efef3561691b8269f2c9e0bc3545526b8108fe950beaeb388ed7a
+    restart: unless-stopped
+    environment:
+      APP_PORT: "3000"
+      APP_HOST: 0.0.0.0
+      APP_BASIC_AUTH: jarvis:${JARVIS_WHATSAPP_PASSWORD:?define JARVIS_WHATSAPP_PASSWORD en .env}
+      APP_STATICS_REQUIRE_AUTH: "true"
+      # Como se llama en «Dispositivos vinculados» del teléfono.
+      APP_OS: Jarvis
+      APP_UI_ENABLED: "false"
+      APP_UI_AUTO_UPDATE: "false"
+      MCP_ENABLED: "false"
+      # Nada que salga solo: ni respuestas, ni «leído», ni «en línea», ni rechazar llamadas.
+      WHATSAPP_AUTO_REPLY: ""
+      WHATSAPP_AUTO_MARK_READ: "false"
+      WHATSAPP_AUTO_REJECT_CALL: "false"
+      WHATSAPP_PRESENCE_ON_CONNECT: unavailable
+      WHATSAPP_PRESENCE_PULSE_ENABLED: "false"
+      WHATSAPP_VOIP_ENABLED: "false"
+      # Un fichero se baja cuando alguien lo pide, nunca al llegar.
+      WHATSAPP_AUTO_DOWNLOAD_MEDIA: "false"
+      WHATSAPP_IGNORE_STATUS_MEDIA: "true"
+      # Lo que el teléfono manda al vincular. Sólo cuenta en ese momento: después no se vuelve a pedir.
+      WHATSAPP_FULL_HISTORY_SYNC: "true"
+      WHATSAPP_FULL_HISTORY_DAYS: ${JARVIS_WHATSAPP_HISTORY_DAYS:-730}
+      WHATSAPP_FULL_HISTORY_SIZE_MB: "2048"
+    volumes:
+      - whatsapp-data:/app/storages
+      - whatsapp-files:/app/statics
+    networks: [whatsapp-engine]
+    # Arranca como root para dar los volúmenes a su usuario, y se baja: sólo lo que pide ese paso.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options: { max-size: 5m, max-file: "2" }
+
+  # Los ficheros que se bajaron se van al día siguiente. Si hacen falta otra vez, se vuelven a pedir.
+  whatsapp-sweep:
+    image: ghcr.io/aldinokemal/go-whatsapp-web-multidevice:v10.8.0@sha256:fbe0f2dfaf4efef3561691b8269f2c9e0bc3545526b8108fe950beaeb388ed7a
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-c", "trap 'exit 0' TERM; while :; do find /app/statics -type f -mmin +1440 -delete; sleep 3600 & wait $$!; done"]
+    user: "20001:20000"
+    network_mode: none
+    volumes:
+      - whatsapp-files:/app/statics
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 32m
+    pids_limit: 16
+    depends_on: [whatsapp]
+
+networks:
+  # Sin salida: por aquí sólo se habla con la puerta.
+  whatsapp:
+    internal: true
+  whatsapp-engine:
+
+volumes:
+  whatsapp-data:
+  whatsapp-files:

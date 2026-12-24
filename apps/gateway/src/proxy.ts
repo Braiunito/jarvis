@@ -31,7 +31,7 @@ const HOP_BY_HOP = new Set([
  */
 export const CLIENT_IP_HEADER = 'x-jarvis-client-ip';
 
-export interface ProxyUser { userId: string; username: string }
+export interface ProxyUser { userId: string; username: string; signedIn?: boolean }
 
 function buildHeaders(req: IncomingMessage, target: URL, user: ProxyUser, requestId: string, clientIp: string): Record<string, string | string[]> {
   const headers: Record<string, string | string[]> = {};
@@ -41,7 +41,7 @@ function buildHeaders(req: IncomingMessage, target: URL, user: ProxyUser, reques
     headers[name] = value;
   }
   headers['host'] = target.host;
-  headers[IDENTITY_HEADER] = signIdentity({ userId: user.userId, username: user.username, requestId }, config.internalSecret);
+  headers[IDENTITY_HEADER] = signIdentity({ userId: user.userId, username: user.username, ...(user.signedIn ? { signedIn: true } : {}), requestId }, config.internalSecret);
   headers[REQUEST_ID_HEADER] = requestId;
   if (clientIp) headers[CLIENT_IP_HEADER] = clientIp;
   return headers;

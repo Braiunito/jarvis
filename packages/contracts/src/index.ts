@@ -14,3 +14,4 @@ export * from './models.js';
 export * from './alerts.js';
 export * from './human-text.js';
 export * from './ai.js';
+export * from './whatsapp.js';

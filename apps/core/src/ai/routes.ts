@@ -33,7 +33,12 @@ export function registerAiRoutes(app: FastifyInstance, { ai, naming, finder }: C
     return reply.code(202).send({ id: startPolish(ai, identityOf(request).username, { engine: engineOf(body.engine), text: body.text }) });
   });
 
-  app.get('/api/ai/jobs/:id', async (request, reply) => reply.send({ job: ai.job((request.params as { id: string }).id, identityOf(request).username) }));
+  app.get('/api/ai/jobs/:id', async (request, reply) => {
+    const job = ai.job((request.params as { id: string }).id, identityOf(request).username);
+    // Lo de WhatsApp se recoge en su ruta, que exige haber entrado con la cuenta.
+    if (job.kind === 'whatsapp') throw new JarvisError('NOT_FOUND', 'Eso ya no está disponible.');
+    return reply.send({ job });
+  });
 
   app.post('/api/ai/jobs/:id/undo', async (request, reply) => reply.send({ job: naming.undo((request.params as { id: string }).id, identityOf(request).username) }));
 }

@@ -1,0 +1,74 @@
+/* WhatsApp: la lista de chats y la conversación, cada una con su desplazamiento. */
+
+.wa { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.wa-list { min-width: 0; }
+.wa-accounts { display: flex; align-items: center; gap: 4px; margin-bottom: 6px; }
+.wa-accounts .chips { flex: 1; min-width: 0; }
+.wa-tools { display: flex; align-items: center; gap: 8px; padding: 0 max(12px, var(--safe-r)) 6px max(12px, var(--safe-l)); }
+.wa-tools .search-row { flex: 1; min-width: 0; }
+.wa-tools .search-row .input { width: 100%; }
+.wa-chats { padding: 0 8px 20px; }
+.wa-chats .session-open { padding-right: 10px; }
+/* En las sesiones la hora deja sitio a los tres puntos; aquí no hay, así que se queda. */
+.wa-chats .session-row:hover .session-when { visibility: visible; }
+.wa-list > .notice, .wa-list > .error-note { margin: 4px 12px; }
+
+.wa-conversation { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100dvh; background: var(--sheet); }
+.wa-conversation > .topbar { position: static; background: var(--sheet); border-bottom: 1px solid var(--line); }
+.wa-thread { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 10px max(14px, var(--safe-r)) calc(18px + var(--safe-b)) max(14px, var(--safe-l)); scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.wa-thread:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.wa-none { display: grid; place-items: center; background: var(--sheet); border-left: 1px solid var(--line); }
+
+@media (min-width: 900px) {
+  .wa { display: grid; grid-template-columns: minmax(290px, 360px) minmax(0, 1fr); height: 100dvh; }
+  .wa-list { height: 100dvh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+  .wa-conversation { border-left: 1px solid var(--line); }
+  .wa-conversation .back { display: none; }
+}
+@media (max-width: 759px) {
+  .in-thread { --tabs: 0px; }
+  .in-thread main { padding-bottom: 0; }
+}
+
+/* ---- los mensajes ----
+   Las columnas van con `minmax(0, 1fr)`: con la automática, un nombre de fichero sin espacios ensancha todo. */
+.wa-day { margin: 14px 0 8px; text-align: center; font-family: var(--font-tight); font-size: 0.8125rem; font-weight: 600; color: var(--faint); }
+.wa-messages { list-style: none; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 4px; max-width: 860px; margin: 0 auto; padding: 0; }
+.wa-message { max-width: min(78%, 60ch); min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 7px 11px 5px; border-radius: 14px 14px 14px 5px; background: var(--ground); overflow-wrap: anywhere; line-height: 1.38; }
+.wa-message.own { justify-self: end; border-radius: 14px 14px 5px 14px; background: var(--mine); color: var(--on-mine); }
+.wa-message.own ::selection { background: var(--on-mine); color: var(--mine); }
+.wa-who { font-family: var(--font-tight); font-size: 0.875rem; font-weight: 700; }
+.wa-text { white-space: pre-wrap; }
+.wa-message blockquote { margin: 0; padding: 4px 9px; border-left: 3px solid var(--line-strong); border-radius: 4px; background: var(--tint); font-size: 0.875rem; }
+.wa-message.own blockquote { border-left-color: var(--on-mine); background: rgb(255 255 255 / 0.16); }
+.wa-call { display: flex; align-items: center; gap: 7px; }
+.wa-foot { display: flex; justify-content: flex-end; align-items: center; gap: 8px; font-size: 0.75rem; line-height: 1.3; font-variant-numeric: tabular-nums; color: var(--soft); }
+.wa-message.own .wa-foot { color: var(--on-mine); }
+
+.wa-media { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; min-width: 0; }
+.wa-media img, .wa-media video { display: block; max-width: 100%; max-height: min(60dvh, 520px); border-radius: 9px; }
+.wa-media audio { width: min(280px, 60vw); }
+.wa-media .linklike { font-size: 0.875rem; }
+.wa-message.own .wa-media .linklike { color: var(--on-mine); text-decoration-color: currentColor; }
+.wa-file { display: flex; align-items: center; gap: 10px; width: 100%; min-height: var(--touch); padding: 6px 12px 6px 9px; border-radius: 9px; background: var(--tint); text-align: left; }
+.wa-file:hover:not(:disabled) { background: var(--tint-strong); }
+.wa-message.own .wa-file { background: rgb(255 255 255 / 0.16); color: var(--on-mine); }
+.wa-file > span { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.wa-file strong { font-weight: 600; line-height: 1.25; }
+.wa-file small { font-size: 0.8125rem; line-height: 1.3; }
+
+/* ---- vincular ---- */
+.wa-link .segmented { display: flex; }
+.wa-link .segmented button { flex: 1; justify-content: center; }
+.wa-steps { display: grid; gap: 6px; margin: 0; padding-left: 1.3em; line-height: 1.4; }
+.wa-qr { display: grid; place-items: center; min-height: 288px; }
+/* Siempre negro sobre blanco y con margen: en oscuro, un código invertido no lo lee ningún teléfono. */
+.wa-qr img { padding: 12px; border-radius: var(--r-m); background: #fff; image-rendering: pixelated; box-sizing: content-box; }
+.wa-code { text-align: center; font-size: 2rem; font-weight: 700; letter-spacing: 0.08em; font-variant-numeric: tabular-nums; user-select: all; }
+
+/* ---- pedir a Jarvis ---- */
+.wa-answer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 10px 12px; border-radius: var(--r-m); background: var(--tint); }
+.wa-answer .copy-btn { justify-self: end; }
+.wa-extract .chip-btn { max-width: 100%; }
+.wa-extract .search-row { margin: 8px 0; }
+.wa-extract .search-row .input { width: 100%; }

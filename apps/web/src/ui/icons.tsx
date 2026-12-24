@@ -27,8 +27,9 @@ import {
   Wrench, X, Zap, Braces, Folder, Info, OctagonAlert, Trash2, CheckCheck, Smartphone, Webhook,
   Bot, ArrowDown, ArrowLeft, ArrowUp, Ellipsis, FileText, Globe, Image, MessagesSquare, Monitor,
   Moon, Quote, Square, Sun, Users, type LucideIcon, Undo2, WandSparkles,
+  FileVideo, Link2Off, Megaphone, MessageCircle, Mic, Phone, QrCode, Sticker,
 } from 'lucide-react';
-import type { AlertImportance, AlertOriginKind, PermissionProfile, RunStatus } from '@jarvis/contracts';
+import type { AlertImportance, AlertOriginKind, PermissionProfile, RunStatus, WhatsappChat, WhatsappLinkState, WhatsappMessage } from '@jarvis/contracts';
 import type { StepClass } from './activity.js';
 
 export type { LucideIcon };
@@ -100,6 +101,7 @@ export const NAV_ICON = {
   runs: ListChecks,
   room: Users,
   terminal: SquareTerminal,
+  whatsapp: MessageCircle,
   health: Shield,
   alerts: Bell,
 } as const;
@@ -225,7 +227,16 @@ export const ACTION_ICON = {
   aiSearch: Sparkles,
   aiWrite: WandSparkles,
   undo: Undo2,
+  qr: QrCode,
+  call: Phone,
   themeAuto: Monitor,
   themeLight: Sun,
   themeDark: Moon,
 } as const;
+
+/** WhatsApp: con quién es el chat, cómo está la cuenta y qué trae un mensaje. */
+export const WHATSAPP_ICON: Record<WhatsappChat['kind'], LucideIcon> = { person: MessageCircle, group: Users, channel: Megaphone };
+export const WHATSAPP_STATE_ICON: Record<WhatsappLinkState, LucideIcon> = { linked: CircleCheck, connecting: LoaderCircle, offline: TriangleAlert, unlinked: Link2Off };
+export const WHATSAPP_MEDIA_ICON: Record<NonNullable<WhatsappMessage['media']>['kind'], LucideIcon> = {
+  image: Image, video: FileVideo, audio: Mic, document: FileText, sticker: Sticker, other: Paperclip,
+};

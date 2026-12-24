@@ -25,7 +25,11 @@ los eventos, y la palabra que la acompaña dice lo mismo que el color.
 | **Sala** | varias máquinas trabajando juntas |
 | **Terminal** | intervenir a mano |
 | **Alertas** | lo que pasó mientras no se miraba |
+| **WhatsApp** | leer las conversaciones propias y sacar algo de ellas; sólo si está puesto, y [nunca envía](whatsapp.md) |
 | **Salud** (el escudo) | diagnosticar cuando algo va raro; también la cuota y los datos del sistema |
+
+WhatsApp es el sexto y por eso **no está en la barra del teléfono**: con seis no caben los nombres. Allí se entra por
+la cuenta o por «Ir a»; en ancho, por el carril.
 
 Hubo una portada de cifras y una sección de Asistente. Se quitaron el 2026-11-07: la portada
 repetía lo que ya dicen estas pantallas, y el asistente se usaba poco para lo que pesaba.
@@ -213,6 +217,7 @@ apps/web/src/ui/              piezas compartidas
   icons.tsx, labels.ts        un icono por concepto y el vocabulario, cada uno en un solo sitio
   announce.tsx                la única región `aria-live` de la aplicación
   ai/                         renombrar, buscar y ordenar con IA
+  whatsapp/                   vincular, leer una conversación y pedirle algo a Jarvis
   chat/, room/, terminal/     las piezas de cada una de las tres pantallas donde se escribe
 apps/web/src/api/queries.ts   TanStack Query: los datos del servidor, sin store global
 apps/web/src/api/run-stream.ts   los eventos de un trabajo en directo, por SSE

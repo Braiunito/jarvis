@@ -1029,4 +1029,21 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 36,
+    name: 'whatsapp_accounts',
+    sql: `
+      -- Cómo se llama cada WhatsApp vinculado y de quién es. La sesión y los mensajes no están aquí:
+      -- viven en el motor, y esta copia de la base no los lleva. linked_at es para avisar una vez de
+      -- que el teléfono la quitó.
+      CREATE TABLE whatsapp_accounts (
+        id TEXT PRIMARY KEY,
+        owner TEXT NOT NULL,
+        name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        linked_at TEXT
+      );
+      CREATE INDEX idx_whatsapp_accounts_owner ON whatsapp_accounts (owner, created_at);
+    `,
+  },
 ];

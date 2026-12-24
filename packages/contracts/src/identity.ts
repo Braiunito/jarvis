@@ -4,6 +4,8 @@ import { Type, type Static } from '@sinclair/typebox';
 export const UserIdentity = Type.Object({
   userId: Type.String(),
   username: Type.String(),
+  /** Entró con su cuenta en este navegador. Falta si lo dejó pasar el modo de pruebas sin contraseña. */
+  signedIn: Type.Optional(Type.Boolean()),
 });
 export type UserIdentity = Static<typeof UserIdentity>;
 

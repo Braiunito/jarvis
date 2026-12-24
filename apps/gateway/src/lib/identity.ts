@@ -14,6 +14,8 @@ export const REQUEST_ID_HEADER = 'x-jarvis-request-id';
 export interface InternalIdentity {
   userId: string;
   username: string;
+  /** Con su cookie, y no porque la red deje pasar a cualquiera. El core lo exige para lo más privado. */
+  signedIn?: boolean;
   requestId: string;
   exp: number;
 }

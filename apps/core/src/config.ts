@@ -134,6 +134,10 @@ export function buildConfig(env: NodeJS.ProcessEnv = process.env) {
       opencode: env['JARVIS_AI_OPENCODE_MODEL'] || '',
     },
 
+    /** La puerta de sólo lectura del motor de WhatsApp (ADR-0011). Vacía, este Jarvis no tiene WhatsApp. */
+    whatsappUrl: env['JARVIS_WHATSAPP_URL'] || '',
+    whatsappWatchMs: Number(env['JARVIS_WHATSAPP_WATCH_MS'] ?? 5 * 60 * 1000),
+
     /**
      * Alertas y notificaciones push.
      *

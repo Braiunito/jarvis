@@ -126,6 +126,9 @@ packages/testkit          ssh falso, índice falso, autenticador falso
 packages/legacy-contract-tests   los contratos congelados de la migración
 ```
 
+`whatsapp/` es el único vertical con una pieza fuera del proceso: su puerta corre aparte, con la misma imagen, para que
+el core no pueda llegar al motor ni aunque quiera ([ADR-011](adr/0011-whatsapp-solo-lectura.md)).
+
 Dentro del core, dos verticales nuevos: `mcp/` (cliente de Streamable HTTP y el caso de uso que
 lo gobierna) y `chat/` (la conversación, su stream y sus aprobaciones).
 

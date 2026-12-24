@@ -20,6 +20,13 @@ if [[ "${JARVIS_MODE:-}" == "host-tls" ]]; then
   overlay=(-f "$here/deploy/compose.host-tls.yml")
 fi
 
+# WhatsApp se pone si tiene su clave, en cualquiera de los modos (ADR-0011).
+whatsapp=""
+if grep -qE '^JARVIS_WHATSAPP_PASSWORD=.+' "$env_file" 2>/dev/null; then
+  whatsapp=1
+  overlay+=(-f "$here/deploy/compose.whatsapp.yml")
+fi
+
 compose() {
   docker compose -f "$compose_file" "${overlay[@]}" --env-file "$env_file" "$@"
 }
@@ -45,7 +52,8 @@ TXT
 case "${1:-}" in
   up)
     [[ -f "$env_file" ]] || { echo "falta deploy/.env — copia deploy/.env.example y rellénalo"; exit 1; }
-    compose up -d --build
+    shift
+    compose up -d --build "$@"
     echo
     compose ps
     ;;
@@ -81,6 +89,19 @@ case "${1:-}" in
       # Se dice que hubo que esperar: un verde que tardó no es lo mismo que uno inmediato, y quien
       # lo lee tiene que poder notar el día que el arranque empiece a tardar de más.
       echo "        (contestó al intento $((intentos + 1)); estaba arrancando)"
+    fi
+
+    # WhatsApp: que se pueda leer y que NO se pueda enviar, probado en esta máquina y no en una prueba.
+    # Se pregunta desde el core, con lo mismo que él tiene; el envío va sin destinatario ni cuenta.
+    if [[ -n "$whatsapp" ]]; then
+      compose exec -T core node -e "
+        const ask = (path, init) => fetch(process.env.JARVIS_WHATSAPP_URL + path, init).then((r) => r.status);
+        const direct = fetch('http://whatsapp:3000/', { signal: AbortSignal.timeout(3000) }).then(() => 'SE ALCANZA', () => 'aislado');
+        Promise.all([ask('/devices'), ask('/send/message', { method: 'POST', body: '{}' }), direct]).then(([read, send, engine]) => {
+          console.log('whatsapp leer', read, '· enviar', send, '· motor', engine);
+          process.exit(read === 200 && send === 403 && engine === 'aislado' ? 0 : 1);
+        }).catch((e) => { console.error('whatsapp', e.message); process.exit(1); });
+      "
     fi
 
     # Y el borde, que es lo que ninguna de las dos comprobaciones de arriba puede ver.

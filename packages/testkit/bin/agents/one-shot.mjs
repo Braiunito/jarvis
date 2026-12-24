@@ -1,7 +1,7 @@
 /**
  * Lo que contestan los agentes falsos cuando se les pregunta una cosa suelta, sin sesión.
  *
- * Reconoce los tres encargos que hace el core —nombres, buscar, ordenar un mensaje— por el formato que
+ * Reconoce los encargos que hace el core —nombres, buscar, ordenar un mensaje, leer unos chats— por el formato que
  * les pide, y contesta algo que se deduce de la entrada: así una prueba sabe qué esperar.
  */
 export async function readStdin() {
@@ -28,6 +28,11 @@ export function oneShotAnswer(prompt) {
       .filter((line) => words.some((word) => plain(line).includes(word)))
       .map((line) => ({ n: Number.parseInt(line, 10), por: `Menciona ${words.find((word) => plain(line).includes(word))}` }));
     return { text: JSON.stringify({ encontradas }) };
+  }
+  const chats = /<(material-[0-9a-f]+)>\n([\s\S]*?)\n<\/\1>/.exec(prompt)?.[2];
+  if (chats) {
+    const said = chats.split('\n').filter((line) => /^\d\d:\d\d /.test(line));
+    return { text: `Leí **${said.length} líneas**.\n\n- ${said.filter((line) => /\$|presupuesto/i.test(line)).slice(0, 5).join('\n- ')}` };
   }
   const message = /<mensaje>\n([\s\S]*?)\n<\/mensaje>/.exec(prompt)?.[1];
   if (message) return { text: `Ordenado: ${message.replace(/\s+/g, ' ').trim()}` };

@@ -7,6 +7,7 @@
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
     "./ai": { "types": "./dist/ai.d.ts", "default": "./dist/ai.js" },
+    "./whatsapp": { "types": "./dist/whatsapp.d.ts", "default": "./dist/whatsapp.js" },
     "./human-text": { "types": "./dist/human-text.d.ts", "default": "./dist/human-text.js" }
   },
   "scripts": { "build": "tsc -b" },

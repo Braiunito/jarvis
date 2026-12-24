@@ -1,7 +1,9 @@
 /** La cuenta: con quién se entró, el tema y salir. Lo que se toca una vez al mes, en un solo sitio. */
 import { useContext, useRef, useState, type JSX } from 'react';
 import { MeContext } from './health-shield.jsx';
-import { ACTION_ICON, Glyph, type LucideIcon } from './icons.jsx';
+import { ACTION_ICON, Glyph, NAV_ICON, type LucideIcon } from './icons.jsx';
+import { PHONE, useMedia } from './media.js';
+import { navigate } from '../router.js';
 import { Sheet } from './sheet.jsx';
 import { saveTheme, useTheme, type Theme } from './theme.js';
 
@@ -14,6 +16,7 @@ const THEMES: Array<{ value: Theme; label: string; icon: LucideIcon }> = [
 export function AccountButton(): JSX.Element {
   const me = useContext(MeContext);
   const theme = useTheme();
+  const phone = useMedia(PHONE);
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const name = me?.user.displayName ?? 'Cuenta';
@@ -34,6 +37,11 @@ export function AccountButton(): JSX.Element {
           </label>
         ))}
       </fieldset>
+      {/* En ancho está en el carril; la barra del teléfono ya va llena. */}
+      {phone ? <button type="button" className="option" onClick={() => { setOpen(false); navigate('/whatsapp'); }}>
+        <Glyph icon={NAV_ICON.whatsapp} size={18} />
+        <span className="option-text"><strong>WhatsApp</strong></span>
+      </button> : null}
       <button type="button" className="option" onClick={() => { setOpen(false); window.dispatchEvent(new Event('jarvis:logout')); }}>
         <Glyph icon={ACTION_ICON.logout} size={18} />
         <span className="option-text"><strong>Salir</strong></span>

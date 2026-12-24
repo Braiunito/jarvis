@@ -6,7 +6,7 @@
  * una etiqueta tiene que decir **qué puede hacer el agente**, no cómo se llama la bandera de la
  * CLI por dentro.
  */
-import type { AiEngineId, AlertImportance, AlertOriginKind, PermissionProfile, RunStatus } from '@jarvis/contracts';
+import type { AiEngineId, AlertImportance, AlertOriginKind, PermissionProfile, RunStatus, WhatsappLinkState, WhatsappMediaKind } from '@jarvis/contracts';
 import { sessionText } from './session-text.js';
 
 export interface PermissionLabel {
@@ -217,4 +217,15 @@ export const IMPORTANCE: Record<AlertImportance, { name: string; tone: 'neutral'
 export const ALERT_ORIGIN_KIND: Record<AlertOriginKind, { name: string; help: string }> = {
   api: { name: 'API', help: 'Llegó por la API con la clave: un script, un Claude de otra máquina, un cron…' },
   jarvis: { name: 'Jarvis', help: 'La generó Jarvis: un trabajo que terminó, una máquina que no responde…' },
+};
+
+/** Cómo está una cuenta de WhatsApp, y qué hacer si no está bien. */
+export const WHATSAPP_STATE: Record<WhatsappLinkState, { name: string; help: string }> = {
+  linked: { name: 'Vinculada', help: 'Está abierta en el servidor, sólo para leer.' },
+  connecting: { name: 'Conectando', help: 'En unos segundos debería estar.' },
+  offline: { name: 'Sin conexión', help: 'Sigue vinculada, pero ahora no recibe mensajes. Se ve lo que ya había llegado.' },
+  unlinked: { name: 'Sin vincular', help: 'Falta escanear el código desde el teléfono.' },
+};
+export const WHATSAPP_MEDIA: Record<WhatsappMediaKind, string> = {
+  image: 'Foto', video: 'Vídeo', audio: 'Audio', document: 'Documento', sticker: 'Sticker', other: 'Archivo',
 };

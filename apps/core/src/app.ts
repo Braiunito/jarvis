@@ -22,6 +22,7 @@ import { registerTerminalRoutes } from './terminal/routes.js';
 import { registerImportRoutes } from './import/routes.js';
 import { registerMetricsRoutes } from './metrics/routes.js';
 import { registerAlertRoutes } from './alerts/routes.js';
+import { registerWhatsappRoutes } from './whatsapp/routes.js';
 import { closeAllTerminals, handleTerminalUpgrade } from './terminal/gateway-upgrade.js';
 import type { CoreServices } from './services.js';
 
@@ -57,7 +58,7 @@ export function buildApp({ services, logger = false, trustAllIdentities = false 
   app.addHook('onRequest', async (request, reply) => {
     if (request.url.startsWith('/internal/')) return;
     if (trustAllIdentities) {
-      request.identity = { userId: 'test-user', username: 'test' };
+      request.identity = { userId: 'test-user', username: 'test', signedIn: true };
       return;
     }
     const identity = verifyIdentityHeader(request.headers[IDENTITY_HEADER] as string | undefined, internalSecret());
@@ -72,7 +73,7 @@ export function buildApp({ services, logger = false, trustAllIdentities = false 
       });
       return;
     }
-    request.identity = { userId: identity.userId, username: identity.username };
+    request.identity = { userId: identity.userId, username: identity.username, signedIn: identity.signedIn === true };
     const forwarded = request.headers[REQUEST_ID_HEADER];
     if (typeof forwarded === 'string' && forwarded) request.id = forwarded;
   });
@@ -142,6 +143,7 @@ export function buildApp({ services, logger = false, trustAllIdentities = false 
   registerImportRoutes(app, services);
   registerMetricsRoutes(app, services);
   registerAlertRoutes(app, services);
+  registerWhatsappRoutes(app, services);
 
   /**
    * La terminal es lo único bidireccional del producto, y por eso lo único que usa WebSocket.

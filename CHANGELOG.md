@@ -4,6 +4,18 @@ Todas las entradas describen **qué cambió para quien usa esto**, no qué fiche
 
 ## [0.1.0] — en curso · migración desde LiteChat
 
+### Añadido — tu WhatsApp, sólo para leer (2026-12-24)
+
+- **Una sección nueva.** Vinculas una cuenta como en WhatsApp Web, le pones nombre y queda abierta en el servidor:
+  buscas un chat, lees, ves una foto o un vídeo y bajas un PDF.
+- **Pedir a Jarvis.** Eliges chats, desde cuándo y qué quieres sacar, y lo contesta con tus suscripciones de IA. Dice
+  cuántos mensajes y PDF leyó, y lo que no pudo leer.
+- **No puede enviar nada, por ley.** Ni mensajes, ni reacciones, ni «leído». Lo impide una puerta aparte, y
+  `bin/jarvis smoke` lo comprueba en cada despliegue. Los archivos se bajan de uno en uno y con un tope por hora.
+- **Hay que haber entrado con tu cuenta**, aunque en tu red Jarvis se abra sin contraseña.
+- Avisa si el teléfono desvincula una cuenta. *(Se enciende con `JARVIS_WHATSAPP_PASSWORD`: docs/whatsapp.md. Migración
+  36: volver a la versión anterior exige restaurar la copia.)*
+
 ### Añadido — tus suscripciones de IA, al servicio de Jarvis (2026-12-24)
 
 - **Renombrar.** La varita de Sesiones y la de Trabajo ponen un nombre corto y reconocible a todo lo que se ve

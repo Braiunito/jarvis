@@ -100,6 +100,7 @@ escotilla se revisa **en cada despliegue** ([docs/security.md](docs/security.md)
 | [docs/alerts.md](docs/alerts.md) | las alertas, la API con clave, `jarvis-alert` y las notificaciones push |
 | [docs/trace-a-request.md](docs/trace-a-request.md) | seguir una petición desde el clic hasta el host |
 | [docs/contracts/registry.md](docs/contracts/registry.md) | los contratos congelados y sus fixtures |
+| [docs/whatsapp.md](docs/whatsapp.md) | leer tu WhatsApp desde aquí: usarlo, ponerlo y sus límites |
 | [docs/adr/](docs/adr/) | las decisiones y por qué se tomaron |
 | [docs/migration/](docs/migration/) | el estado de la migración desde LiteChat y su evidencia |
 | [docs/audits/](docs/audits/) | las auditorías del código, con la evidencia de cada hallazgo |

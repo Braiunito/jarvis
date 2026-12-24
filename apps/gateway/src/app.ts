@@ -43,17 +43,18 @@ function testModeUser(ip: string): SessionUser | null {
   return { sub: user.userId, username: user.username };
 }
 
-/** La sesión se resuelve desde las cabeceras, vengan de Fastify o del servidor crudo. */
-export function userFromHeaders(cookieHeader: string | undefined, ip = ''): SessionUser | null {
+/** Quien entró con su cuenta en este navegador. */
+function signedInUser(cookieHeader: string | undefined): SessionUser | null {
   const token = parseCookies(cookieHeader)[SESSION_COOKIE];
-  if (!token) return testModeUser(ip);
-  const claims = session.read(token);
-  if (!claims) return testModeUser(ip);
+  const claims = token ? session.read(token) : null;
+  if (!claims) return null;
   // Una sesión sobrevive a un `jarvis-users disable`, así que la cuenta se revisa en cada petición.
   const user = users.findByUserId(claims.sub);
-  if (!user || !user.enabled) return testModeUser(ip);
-  return { sub: claims.sub, username: user.username };
+  return user?.enabled ? { sub: claims.sub, username: user.username } : null;
 }
+
+/** La sesión se resuelve desde las cabeceras, vengan de Fastify o del servidor crudo. */
+export const userFromHeaders = (cookieHeader: string | undefined, ip = ''): SessionUser | null => signedInUser(cookieHeader) ?? testModeUser(ip);
 
 export const currentUser = (request: FastifyRequest): SessionUser | null =>
   userFromHeaders(request.headers.cookie, clientIp(request.raw, config.trustProxy));
@@ -138,12 +139,13 @@ export function buildGateway(options: { logger?: boolean } = {}): FastifyInstanc
       return;
     }
 
-    const user = userFromHeaders(req.headers.cookie, ip);
+    const own = signedInUser(req.headers.cookie);
+    const user = own ?? testModeUser(ip);
     if (!user) {
       fail(401, 'UNAUTHENTICATED', 'authentication required');
       return;
     }
-    proxyToCore(req, res, { path: pathname, user: { userId: user.sub, username: user.username }, requestId, clientIp: ip });
+    proxyToCore(req, res, { path: pathname, user: { userId: user.sub, username: user.username, signedIn: own !== null }, requestId, clientIp: ip });
   };
 
   const app = Fastify({

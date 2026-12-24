@@ -10,6 +10,8 @@ export const ERROR_CODES = [
   'BAD_REQUEST',
   'UNAUTHENTICATED',
   'FORBIDDEN',
+  /** Hay que entrar con la cuenta, aunque esta red deje pasar sin contraseña. */
+  'LOGIN_REQUIRED',
   'NOT_FOUND',
   'CONFLICT',
   'IDEMPOTENCY_CONFLICT',
@@ -69,6 +71,7 @@ const STATUS_BY_CODE: Record<ErrorCode, number> = {
   BAD_REQUEST: 400,
   UNAUTHENTICATED: 401,
   FORBIDDEN: 403,
+  LOGIN_REQUIRED: 403,
   NOT_FOUND: 404,
   CONFLICT: 409,
   IDEMPOTENCY_CONFLICT: 409,

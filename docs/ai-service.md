@@ -46,6 +46,9 @@ Qué IA se usa y los nombres automáticos se eligen en la interfaz y se guardan 
 - `ask(prompt, motor, { timeoutMs })` pregunta y devuelve el texto. Hay tres preguntas a la vez como mucho.
 - `start(quién, tipo, trabajo)` lo convierte en una tarea que la web sigue por `GET /api/ai/jobs/:id`.
 
+Así lo usa [WhatsApp](whatsapp.md), con sus propias rutas: sus tareas llevan conversaciones, así que se piden en
+`/api/whatsapp/jobs/:id`, que exige haber entrado con la cuenta, y en `/api/ai/jobs` no existen.
+
 Lo que llega dentro de un prompt son datos de otros: se marca como tal y **la respuesta se valida siempre** antes
 de usarla (`readNames`, `readMatches`). En la web, `useAiTask` guarda la tarea fuera de la hoja que la lanzó.
 

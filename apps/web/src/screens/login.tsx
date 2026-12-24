@@ -41,7 +41,7 @@ const STEP_NAME: Record<string, string> = {
   totp: 'Código de la aplicación',
 };
 
-export function LoginScreen({ onAuthenticated }: { onAuthenticated: () => void }): JSX.Element {
+export function LoginScreen({ onAuthenticated, onBack }: { onAuthenticated: () => void; /** Si ya se estaba dentro sin contraseña, hay a dónde volver. */ onBack?: () => void }): JSX.Element {
   const [config, setConfig] = useState<AuthConfig | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -271,6 +271,7 @@ export function LoginScreen({ onAuthenticated }: { onAuthenticated: () => void }
       ) : null}
 
       <ErrorNote error={error} {...(config ? {} : { onRetry: load })} />
+      {onBack ? <button type="button" className="btn small ghost" onClick={onBack}><Glyph icon={ACTION_ICON.back} />Volver sin entrar</button> : null}
       <p className="field-help">Las cuentas se crean por terminal, con <code>jarvis-users add</code>. ¿Tienes un código para registrar tu huella? <a className="linklike" href="/enroll">Regístrala aquí</a>.</p>
     </Entrance>
   );

@@ -6,6 +6,7 @@
  */
 import type { Run } from './runs.js';
 import type { SessionRef, SessionSummary } from './sessions.js';
+import type { WhatsappReading } from './whatsapp.js';
 
 export const AI_ENGINES = ['claude', 'codex', 'opencode'] as const;
 export type AiEngineId = (typeof AI_ENGINES)[number];
@@ -47,7 +48,7 @@ export interface AiMatch { why: string; session?: SessionSummary; run?: Run }
 
 export interface AiJob {
   id: string;
-  kind: 'names' | 'search' | 'polish';
+  kind: 'names' | 'search' | 'polish' | 'whatsapp';
   status: 'running' | 'completed' | 'failed';
   /** Quién contestó; mientras tanto, a quién se le está preguntando. */
   engine: AiEngineId | null;
@@ -63,5 +64,6 @@ export interface AiJob {
     undone?: boolean;
   };
   matches?: AiMatch[];
+  whatsapp?: WhatsappReading;
   text?: string;
 }

@@ -3,6 +3,17 @@
 Lo general está en el [README](README.md) y en `docs/`. Aquí, lo que conviene tener delante al
 trabajar en este repositorio.
 
+## LEY: por WhatsApp no se envía nada
+
+Es un contrato con el dueño de la cuenta ([ADR-011](docs/adr/0011-whatsapp-solo-lectura.md)) y obliga a cualquier
+agente que trabaje aquí:
+
+- **Prohibido enviar**: mensajes, reacciones, «leído», presencia, llamadas, cambios en grupos o perfil. Sólo leer y
+  bajar un fichero cuando alguien lo pide.
+- **No tocar la lista de `apps/core/src/whatsapp/law.ts`** ni hablar con el motor por fuera de la puerta —tampoco con
+  `docker exec` o `curl` para probar— sin permiso expreso del usuario, pedido para eso.
+- Ni un mensaje, nombre, número o código real en código, pruebas, capturas ni commits.
+
 ## Alertas
 
 Jarvis tiene una bandeja de alertas que llegan como notificación al teléfono del usuario

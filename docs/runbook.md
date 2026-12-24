@@ -120,7 +120,7 @@ El comando **falla** si la copia sale sin `core.db` o sin `users.json`. Media co
 es una copia que no sirve.
 
 No se respalda el índice de aiSessions (es una caché que se rehace) ni los adjuntos (efímeros por
-diseño).
+diseño), ni WhatsApp: la copia llevaría las llaves de la cuenta y los mensajes, y si se pierde se vuelve a escanear.
 
 > La copia lleva claves y hashes de contraseña. Nace con el directorio en `700` y los ficheros en
 > `600`, y `backups/` está en `.gitignore` — vive dentro del repositorio del bastión, así que sin

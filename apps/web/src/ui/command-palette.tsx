@@ -26,6 +26,7 @@ const PLACES: Array<{ label: string; words: string; to: string; icon: LucideIcon
   { label: 'Trabajo', words: 'runs trabajos en curso historial', to: '/runs', icon: NAV_ICON.runs },
   { label: 'Sala de máquinas', words: 'room agentes chat', to: '/machine-room', icon: NAV_ICON.room },
   { label: 'Terminal', words: 'consola tmux ssh', to: '/terminal', icon: NAV_ICON.terminal },
+  { label: 'WhatsApp', words: 'chats mensajes conversaciones telefono', to: '/whatsapp', icon: NAV_ICON.whatsapp },
   { label: 'Alertas', words: 'avisos notificaciones campana', to: '/alerts', icon: NAV_ICON.alerts },
   { label: 'Salud', words: 'estado diagnostico maquinas escudo', to: '/health', icon: NAV_ICON.health },
 ];

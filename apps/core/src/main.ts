@@ -37,6 +37,7 @@ async function start(): Promise<void> {
   console.log(`jarvis-core listening on ${config.bind}:${config.port}`);
   // Después de escuchar: la primera vuelta de salud sondea la flota y no puede retrasar el arranque.
   services.healthWatch.start();
+  services.whatsapp.start(config.whatsappWatchMs);
   services.alerts.notify({
     title: `Jarvis arrancó (${VERSION})`,
     body: `Core en ${config.alertsSelfHost} a las ${new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}.`,
@@ -57,6 +58,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     console.log(`\n${signal} received, closing.`);
     services.supervisor.stop();
     services.healthWatch.stop();
+    services.whatsapp.stop();
     void app.close().then(() => {
       services.close();
       process.exit(0);

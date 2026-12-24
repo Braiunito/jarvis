@@ -15,13 +15,18 @@ const POLL_MS = 900;
 const reason = (error: unknown): string => (error instanceof Error && error.message ? error.message : 'No se pudo preguntar a la IA.');
 const pause = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
 
+/** Lo que se le puede pedir: por su nombre, o la ruta entera de otra sección que también la usa. */
+export type AiPath = 'names' | 'search' | 'polish' | `/api/whatsapp/${string}`;
+
 /** Lanza una tarea y la sigue hasta que acaba. Un corte de red no la da por perdida: se vuelve a preguntar. */
-export async function runAi(path: string, body: object, onJob: (job: AiJob) => void = () => {}): Promise<AiJob> {
-  const { id } = await post<{ id: string }>(`/api/ai/${path}`, body);
+export async function runAi(path: AiPath, body: object, onJob: (job: AiJob) => void = () => {}): Promise<AiJob> {
+  const own = path.startsWith('/');
+  const jobs = own ? '/api/whatsapp/jobs' : '/api/ai/jobs';
+  const { id } = await post<{ id: string }>(own ? path : `/api/ai/${path}`, body);
   for (let failures = 0; ;) {
     await pause(POLL_MS);
     try {
-      const { job } = await get<{ job: AiJob }>(`/api/ai/jobs/${encodeURIComponent(id)}`);
+      const { job } = await get<{ job: AiJob }>(`${jobs}/${encodeURIComponent(id)}`);
       failures = 0;
       onJob(job);
       if (job.status !== 'running') return job;
@@ -57,7 +62,7 @@ const refreshNames = (client: QueryClient): void => {
 };
 
 export function useAiTask(slot: string): AiTask & {
-  start: (path: 'names' | 'search', body: object, asked?: string) => void;
+  start: (path: AiPath, body: object, asked?: string) => void;
   undo: () => void;
   clear: () => void;
 } {

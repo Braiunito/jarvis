@@ -144,6 +144,16 @@ poniendo la nueva y la vieja separadas por comas. Detalle en [alerts.md](alerts.
 `deploy/.env` del bastión, en `~/.config/jarvis/alerts.env` de cada máquina que la use y en
 `CLAUDE.local.md`, que está en el `.gitignore`.
 
+## WhatsApp
+
+Son las conversaciones de una persona y de quienes le escriben, así que lleva reglas propias
+([ADR-011](adr/0011-whatsapp-solo-lectura.md)): sólo se lee, por una puerta que no deja pasar otra cosa; hace falta
+haber entrado con la cuenta aunque la red deje entrar sin contraseña; cada cuenta la ve sólo quien la vinculó; y en la
+auditoría queda qué se hizo, nunca qué se dijo ni con quién.
+
+Los ficheros que manda otra gente se sirven sin que el navegador los interprete: fotos, vídeos y audios se ven; todo
+lo demás, sólo se descarga.
+
 ## Lo que nunca se commitea
 
 `.env` y variantes · `secrets/` · `users.json` · `session.key` · `internal.key` · `backups/` ·
