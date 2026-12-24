@@ -20,7 +20,8 @@ a la suscripción de Codex del bastión y el agente recibe **una carpeta** con l
 - **En una terminal**, fuera de Jarvis: la skill `jarvis-media`, para Claude, Codex y OpenCode.
 
 En la conversación, el paso tiene un botón **Abrir el informe**. La carpeta vive en la máquina del trabajo y se borra a
-los siete días; el informe se queda en Jarvis. Un vídeo o un audio adjunto puede pesar 500 MiB, y uno que ya esté en la
+los siete días; el informe se queda en Jarvis. Lo bajado de un chat de WhatsApp es la excepción: su informe sólo lo ve el
+agente y todo se borra al acabar el trabajo. Un vídeo o un audio adjunto puede pesar 500 MiB, y uno que ya esté en la
 máquina, 4 GB y cuatro horas.
 
 ## Lo que promete

@@ -53,7 +53,7 @@ export function GrantSheet({ offer, open, onClose, value, onChange, profile, hos
               <ChatPicker key={account.id} account={account} value={chats} onChange={setChats} />
               {profile === 'yolo' ? <p className="notice warn"><Glyph icon={ACTION_ICON.info} size={16} /><span>Este mensaje va sin restricciones. Un chat puede traer texto pensado para engañar al agente: si le basta con leer, baja el permiso antes de mandarlo.</span></p> : null}
               <p className="field-help">Sólo en este mensaje. Podrá leer estos chats y bajar los ficheros que necesite, de uno en uno. No puede escribir a nadie ni marcar nada como leído.</p>
-              <p className="field-help">Lo que lea queda en el historial de esa sesión, en {host}. Aquí no se guarda, salvo lo que el agente cuente en su respuesta.</p>
+              <p className="field-help">Lo que lea queda en el historial de esa sesión, en {host}. Aquí no se guarda, salvo lo que el agente cuente en su respuesta; los ficheros que baje se borran al acabar.</p>
             </>}
     </Sheet>
   );

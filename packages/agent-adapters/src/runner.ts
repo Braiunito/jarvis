@@ -70,6 +70,9 @@ export interface RunnerMeta {
   wrapper: string;
 }
 
+/** Dentro del spool: lo que un agente baja de un chat y lo que sale de ello. No sobrevive al trabajo. */
+export const PRIVATE_MEDIA = 'media/privado';
+
 /**
  * El script que corre dentro de tmux.
  *
@@ -103,6 +106,7 @@ publish running null null
 wait "$PID"
 CODE=$?
 FINISHED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+rm -rf "$DIR/${PRIVATE_MEDIA}"
 
 if [ -f "$DIR/cancel" ]; then
   STATE=cancelled
@@ -288,6 +292,8 @@ export function buildCancelCommand(layout: SpoolLayout, { escalate = false }: { 
   ];
   if (escalate) {
     lines.push(`tmux kill-session -t ${shellQuote(`=${layout.tmuxName}`)} 2>/dev/null || true`);
+    // Quien lo borra al acabar es el propio runner, y aquí no le da tiempo.
+    lines.push(`rm -rf ${shellQuote(`${layout.dir}/${PRIVATE_MEDIA}`)}`);
   }
   lines.push('printf \'%s\\n\' "jarvis:cancel-sent"');
   return lines.join('\n');

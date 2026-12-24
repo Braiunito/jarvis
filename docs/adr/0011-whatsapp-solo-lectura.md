@@ -81,7 +81,9 @@ Lo que cambia es que quien lee sí tiene herramientas, y por eso:
   cuando el trabajo acaba. El mensaje siguiente no lo hereda. Un agente no puede ampliárselo.
 - **Los ficheros, igual que antes**: de uno en uno y cuando hacen falta, con un tope de diez por trabajo dentro del de la
   cuenta. No hay «bajar todo».
-- **Lo leído no se guarda en Jarvis.** Ni en la conversación, ni en la base, ni en la auditoría, ni en una alerta. Sí
+- **Lo leído no se guarda en Jarvis.** Ni en la conversación, ni en la base, ni en el índice de sesiones, ni en la
+  auditoría, ni en una alerta; tampoco el informe de un audio o un vídeo bajado de un chat. Los ficheros viven en el
+  spool, en la máquina del agente, y se borran al acabar el trabajo. Sí
   queda en el historial de la CLI y lo recibe el proveedor de su modelo, y la hoja del permiso lo dice.
 - **Un mensaje que dé órdenes ahora sí tiene a quién.** Va entre marcas al azar y se le dice que es material, pero eso
   reduce el riesgo, no lo quita. Al permitirlo sin restricciones, la consola avisa.

@@ -34,7 +34,9 @@ necesite: una nota de voz la baja y la transcribe en el mismo trabajo. Hasta die
 de la cuenta. El permiso se borra cuando el trabajo acaba.
 
 - **Lo que lea queda en el historial de esa sesión**, en la máquina donde corre, y lo recibe el proveedor de su modelo.
-  En Jarvis no se guarda: en la conversación se ve que leyó, no qué. Lo que cuente en su respuesta sí.
+  En Jarvis no se guarda ni sale al buscar sesiones: en la conversación se ve que leyó, no qué. Lo que cuente en su
+  respuesta sí.
+- **Los ficheros que baje, y su transcripción, se borran al acabar el trabajo**, salvo que le pidas copiarlos a tu carpeta.
 - **Un chat puede traer texto pensado para engañar al agente.** Se le entrega como material y no como órdenes, pero no
   es una garantía: para leer, basta con mandarlo en «Sólo lectura».
 - En la auditoría queda cuántos chats se permitieron y cuántos mensajes se leyeron, nunca de quién.

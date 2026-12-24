@@ -134,14 +134,29 @@ describe('WhatsApp para un agente', () => {
     expect(read).toContain('[audio; fichero c1/A5]');
     expect(read).toMatch(/Los mensajes 1 a 7 de 7.* No hay más\./);
     expect(read!.indexOf('Hola! Te paso')).toBeLessThan(read!.indexOf('Empezamos el lunes'));
+    // Lo tuvo en su máquina mientras trabajaba, y no después.
     const path = /Está en (\/\S+\/whatsapp\.\w+)/.exec(file!)![1]!;
-    expect(existsSync(path)).toBe(true);
+    expect(existsSync(path)).toBe(false);
+    expect(existsSync(join(root, 'spool', run.id, 'media/privado'))).toBe(false);
     expect(other).toContain('no está entre los permitidos: c1');
 
     expect(outputs(run.id)[0]).toContain(PRIVATE_NOTE);
     for (const secret of ['Te paso el presupuesto', 'Marta', '850.000', MARTA]) expect(everything(), secret).not.toContain(secret);
     expect(grants()).toEqual([]);
     expect(fake.requests.some((request) => /send|presence|react|\/read/i.test(request))).toBe(false);
+  });
+
+  it('una nota de voz se escucha, y su transcripción tampoco se queda en Jarvis', async () => {
+    const account = await link();
+    fake.files.set('A5', Buffer.from('una nota de voz'));
+    const run = await start('@@usa whatsapp_fichero {"fichero":"c1/A5"}\n@@usa ver_medio {"ruta":"@anterior","que":"qué se dice"}', { whatsapp: { account, chats: [MARTA] } });
+    await finished(run.id);
+    expect(spooled(run.id)[1]).toContain('el pedido sale el martes');
+    expect(spooled(run.id)[1]).toContain('Se borra al acabar este trabajo');
+    expect(outputs(run.id)[1]).toContain(PRIVATE_NOTE);
+    expect(everything()).not.toContain('el pedido sale el martes');
+    expect(services.db.prepare('SELECT * FROM media_jobs').all()).toEqual([]);
+    expect(existsSync(join(root, 'spool', run.id, 'media/privado'))).toBe(false);
   });
 
   it('varios chats se eligen por su referencia, y uno largo se lee por páginas', async () => {

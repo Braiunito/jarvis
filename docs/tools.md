@@ -50,7 +50,7 @@ la Sala, que reconoce el mensaje repetido); de lo demás contesta que se comprue
 el trabajo, se para también lo que se estaba atendiendo.
 
 **Lo privado no se guarda en Jarvis.** Lo que sale de un chat va entre marcas, y el core lo sustituye por una nota antes
-de escribirlo en su base, en la conversación o en una alerta. Sí queda en el historial de la CLI, en su máquina, como
+de escribirlo en su base, en la conversación o en una alerta. aiSessions hace lo mismo antes de indexar una sesión. Sí queda en el historial de la CLI, en su máquina, como
 todo lo que lee un agente; y lo que cuente en su respuesta se ve como cualquier respuesta.
 
 ## Añadir una
@@ -58,4 +58,5 @@ todo lo que lee un agente; y lo que cuente en su respuesta se ve como cualquier 
 Un `AgentTool` (`apps/core/src/tools/service.ts`): nombre, descripción, esquema, tope, si se puede repetir, y qué hace.
 Se pone al final de la lista en `services.ts` —cambiar el orden tira la caché de todas las conversaciones—, se nombra en
 `JARVIS_TOOLS` (`packages/contracts/src/tools.ts`) y se cuenta en `ui/activity.ts` con las palabras de la consola. Lo que
-devuelva y no deba guardarse, con `privateBlock`.
+devuelva y no deba guardarse, con `privateBlock`; y el fichero que no deba quedarse, bajo `PRIVATE_MEDIA`, que el runner
+borra al acabar.

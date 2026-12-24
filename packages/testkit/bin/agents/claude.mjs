@@ -143,11 +143,15 @@ async function callTool(name, args) {
 }
 
 let toolCalls = 0;
+/** Donde dejó algo la herramienta anterior: `"@anterior"` como ruta es eso. */
+let lastPath = '';
 async function useTool(name, input) {
   toolCalls += 1;
+  if (input.ruta === '@anterior') input.ruta = lastPath;
   const id = name === 'ver_medio' ? 'tu_medio' : `tu_${name}_${toolCalls}`;
   emit({ type: 'assistant', session_id: sessionId, message: { content: [{ type: 'tool_use', id, name: `mcp__jarvis__${name}`, input }] } });
   const { content, isError } = await callTool(name, input);
+  lastPath = /Está en (\/\S+\.\w+)/.exec(JSON.stringify(content))?.[1] ?? lastPath;
   emit({ type: 'user', session_id: sessionId, message: { content: [{ type: 'tool_result', tool_use_id: id, content, is_error: isError }] } });
 }
 
