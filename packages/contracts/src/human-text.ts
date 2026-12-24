@@ -81,6 +81,12 @@ const HARNESS_NAMES = HARNESS.map((name) => name.replace(/[-_ ]/g, '[-_ ]')).joi
 /** Los avisos que Jarvis añade al final de cada petición. */
 const JARVIS_NAMES = 'jarvis_(?:canvas|room)_instructions';
 
+/** Todas las que se conocen: una vista previa puede cortar cualquiera por cualquier letra. */
+const KNOWN_TAGS = [
+  ...HARNESS, 'jarvis_canvas_instructions', 'jarvis_room_instructions', 'task-notification', 'pasted-content', 'pasted_content',
+  'command-name', 'command-message', 'command-args', 'bash-input', 'bash-stdout', 'bash-stderr', 'local-command-stdout', 'local-command-stderr',
+];
+
 const squash = (text: string, max = 160): string => {
   const clean = text.replace(/\s+/g, ' ').trim();
   return clean.length > max ? `${clean.slice(0, max - 1).trimEnd()}…` : clean;
@@ -230,7 +236,10 @@ export function readMessage(input: string | null | undefined, { preview = false 
   rest = rest.replace(/^\s*<environment_context>[\s\S]*?\n\s*\n/i, '');
   rest = rest.replace(new RegExp(`${preview ? '' : '^\\s*'}<(?:${HARNESS_NAMES})\\b[\\s\\S]*$`, 'i'), '');
   // La vista previa puede acabar en mitad de una etiqueta.
-  if (preview) rest = rest.replace(/\s*<\/?(?:jarvis_[a-z_]*|environment_[a-z]*|system-[a-z]*|task-[a-z]*|command-[a-z]*|bash-[a-z]*|local-[a-z-]*)$/i, '');
+  if (preview) {
+    const cut = /\s*<\/?([a-z_-]*)$/i.exec(rest);
+    if (cut && KNOWN_TAGS.some((name) => name.startsWith(cut[1]!.toLowerCase()))) rest = rest.slice(0, cut.index);
+  }
   // Los avisos de Jarvis van detrás de lo pedido: primero el que quedó cortado, luego los enteros.
   // En medio de una frase no se tocan, que ahí alguien habla de ellos.
   rest = rest.replace(new RegExp(`(?:^|\\s+)<(${JARVIS_NAMES})>(?![\\s\\S]*</\\1>)[\\s\\S]*$`, 'i'), '');

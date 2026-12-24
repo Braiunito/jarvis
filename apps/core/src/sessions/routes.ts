@@ -105,14 +105,14 @@ export function registerSessionRoutes(app: FastifyInstance, services: CoreServic
   });
 
   app.get('/api/sessions/transcript', async (request, reply) => {
-    const query = (request.query ?? {}) as { host?: string; provider?: Provider; sessionId?: string; last?: string };
+    const query = (request.query ?? {}) as { host?: string; provider?: Provider; sessionId?: string; last?: string; cached?: string };
     if (!query.host || !query.provider || !query.sessionId) {
       throw new JarvisError('BAD_REQUEST', 'host, provider and sessionId are required');
     }
     const last = query.last ? Number(query.last) : undefined;
     const transcript = await services.sessions.transcript(
       { host: query.host, provider: query.provider, sessionId: query.sessionId },
-      last ? { last } : {},
+      { ...(last ? { last } : {}), cached: query.cached === '1' },
     );
     return reply.send(transcript);
   });

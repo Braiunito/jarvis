@@ -132,6 +132,15 @@ describe('lo pegado y lo adjunto', () => {
     expect(humanLine(block)).toBe('captura.png');
   });
 
+  it('una vista previa cortada por cualquier letra de una etiqueta conocida no la enseña', () => {
+    const tag = '<jarvis_canvas_instructions';
+    for (let cut = 1; cut <= tag.length; cut += 1) expect(humanLine(`revisa el pool ${tag.slice(0, cut)}`), tag.slice(0, cut)).toBe('revisa el pool');
+    expect(humanLine('revisa el pool <system-rem')).toBe('revisa el pool');
+    // Lo que no puede ser el principio de ninguna es de quien lo escribió, y fuera de una vista previa no se toca nada.
+    expect(humanLine('centra el <div')).toBe('centra el <div');
+    expect(text('usa el operador <')).toBe('usa el operador <');
+  });
+
   it('las marcas de imagen de la CLI no son texto', () => {
     const message = readMessage('[Image #1] así se ve en el móvil');
     expect(message.text).toBe('así se ve en el móvil');

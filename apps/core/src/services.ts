@@ -210,6 +210,9 @@ export function buildServices(options: BuildServicesOptions = {}): CoreServices 
   runs.onRunFinished = (run, prompt) => {
     void titles.nameFromRun(run.workspaceId, { prompt, resultSummary: run.resultSummary })
       .catch(() => undefined);
+    // Quien recibe el aviso abre la conversación acto seguido: que ya esté leída.
+    const workspace = workspaceRepository.findById(run.workspaceId);
+    if (workspace) sessions.warm(workspace.ref);
     // Y avisar. El nombre se lee antes de que el título nuevo llegue, que va en segundo plano: el
     // de ahora es el que la persona reconoce, porque es el que estaba viendo.
     if (config.alertsRuns) {

@@ -12,6 +12,20 @@ import type { WorkspaceRepository } from '../workspaces/repository.js';
 import { freshnessFrom, rowToSummary, type IndexRow, type SessionIndex, type SessionQuery } from './index-client.js';
 import { modelCatalog, type ModelUse } from './models.js';
 import { matchesCard, prefixQuery, searchTerms } from './search.js';
+import { TranscriptCache } from './transcript-cache.js';
+
+/** Los mensajes que pide la consola al abrir una conversación (`TRANSCRIPT_PAGE` en la web). */
+const TRANSCRIPT_PAGE = 40;
+
+export interface Transcript {
+  messages: TranscriptMessage[];
+  truncated: boolean;
+  messageCount: number | null;
+  preview: string | null;
+  model: string | null;
+  effort?: string | null;
+  resumable: boolean;
+}
 
 export interface SessionServiceDeps {
   index: SessionIndex;
@@ -24,9 +38,11 @@ export interface SessionServiceDeps {
 
 export class SessionService {
   readonly #deps: SessionServiceDeps;
+  readonly #transcripts: TranscriptCache<Transcript>;
 
   constructor(deps: SessionServiceDeps) {
     this.#deps = deps;
+    this.#transcripts = new TranscriptCache({ now: () => deps.clock.nowIso() });
   }
 
   /**
@@ -118,10 +134,29 @@ export class SessionService {
     };
   }
 
-  async transcript(
-    ref: SessionRef,
-    options: { last?: number } = {},
-  ): Promise<{ messages: TranscriptMessage[]; truncated: boolean; messageCount: number | null; preview: string | null; model: string | null; effort?: string | null; resumable: boolean }> {
+  /**
+   * La conversación tal y como está en su máquina.
+   *
+   * Con `cached` vale la última lectura, si la hay, y lo dice con `cachedAt`: es para enseñar algo al
+   * momento y pedir después la de verdad. Sin él se lee siempre.
+   */
+  async transcript(ref: SessionRef, { last, cached = false }: { last?: number; cached?: boolean } = {}): Promise<Transcript & { cachedAt?: string }> {
+    const key = [ref.host, ref.provider, ref.sessionId, last ?? 'all'].join('|');
+    const known = cached ? this.#transcripts.get(key) : null;
+    if (known) return { ...known.value, cachedAt: known.at };
+    return this.#transcripts.read(key, () => this.#readTranscript(ref, last ? { last } : {})).catch((error: unknown) => {
+      // Ya no existe: que no siga saliendo de memoria. Que su máquina no conteste es otra cosa.
+      if (error instanceof JarvisError && error.code === 'NOT_FOUND') this.#transcripts.forget(key);
+      throw error;
+    });
+  }
+
+  /** Dejarla leída de antemano. Si no se puede, ya se leerá cuando alguien la abra. */
+  warm(ref: SessionRef): void {
+    void this.transcript(ref, { last: TRANSCRIPT_PAGE }).catch(() => undefined);
+  }
+
+  async #readTranscript(ref: SessionRef, options: { last?: number }): Promise<Transcript> {
     // Una sesión creada por Jarvis aún no existe en el índice hasta su primer trabajo.
     if (this.#deps.workspaces.findByRef(ref)?.sessionLaunched === false) {
       return { messages: [], truncated: false, messageCount: 0, preview: null, model: null, resumable: true };

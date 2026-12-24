@@ -10,6 +10,7 @@
  */
 import type { HostFreshness, Provider, SessionRef, SessionSummary } from '@jarvis/contracts';
 import { JarvisError } from '@jarvis/contracts';
+import { humanLine } from '@jarvis/contracts/human-text';
 import { cleanModel } from './models.js';
 
 /** Una fila del índice, tal y como la sirve `aisessions serve`. */
@@ -91,13 +92,15 @@ export function rowToSummary(row: IndexRow, bastionHost: string): SessionSummary
       provider: row.provider as Provider,
       sessionId: row.session_id,
     },
-    title: row.title || null,
+    // El índice copia el primer mensaje tal cual, con lo que le puso delante la herramienta. Aquí ya no:
+    // ni se enseña ni se encuentra buscando un texto que nadie escribió.
+    title: humanLine(row.title),
     cwd: row.cwd || null,
     sourceRoot: row.source_root || null,
     messageCount: (row.user_messages ?? 0) + (row.assistant_messages ?? 0),
     startedAt: row.created_at || null,
     lastActivityAt: row.updated_at || null,
-    preview: row.preview || null,
+    preview: humanLine(row.preview),
     model: cleanModel(row.model),
     workspaceId: null,
     workspaceTitle: null,

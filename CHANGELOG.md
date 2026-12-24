@@ -21,6 +21,10 @@ Todas las entradas describen **qué cambió para quien usa esto**, no qué fiche
   búsquedas web y las herramientas MCP tienen nombre.
 - **«Ir a» lleva a donde dice.** Escribir «trabajo» y Enter abre Trabajo.
 - **Aspecto nuevo** en claro y oscuro, tipografía propia y marca nueva.
+- **Icono nuevo** en la pestaña, la aplicación instalada y las notificaciones: una J de tres trozos que se
+  reconoce también en pequeño.
+- **Las conversaciones de otras máquinas se abren al momento.** Tardaban de 4 a 9 segundos cada vez; ahora
+  sale la última lectura y se pone al día sola. *(La primera vez, tras reiniciar el core, sí se espera.)*
 
 ### Arreglado (2026-12-24)
 

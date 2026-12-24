@@ -129,6 +129,14 @@ creciente (`api/run-stream.ts`, `ui/room/use-room-live.ts`).
 sesión se arreglaba con un efecto; si la lista llegaba justo al abrir la hoja, quedaba sin ninguna y
 sin poder empezar.
 
+**Abrir una conversación no espera a la otra máquina.** Leerla allí es un SSH: varios segundos. El core
+guarda en memoria la última lectura de cada una y la web la pide primero (`&cached=1`); viene fechada
+(`cachedAt`), la cabecera dice «actualizando…» y se cambia por la de verdad en cuanto llega. Al acabar un
+trabajo se deja leída, que es cuando se va a abrir.
+
+**El icono sale de un solo dibujo**, `public/favicon.svg`: `node scripts/icons.mjs` rehace los PNG y el
+`.ico`, y al cambiarlo se sube `?v=` donde se nombra, porque un navegador no vuelve a mirar el que ya tiene.
+
 **Un estado se distingue por forma, no sólo por color.** Todos los distintivos llevan icono además
 de color, para que «terminado» y «falló» se diferencien sin ver bien el verde y el rojo.
 

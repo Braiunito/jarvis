@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="7.5" fill="#123528"/>
-  <g fill="#7da2ea"><rect x="12" y="6.5" width="8" height="3" rx=".8"/><rect x="19.5" y="10.5" width="6" height="3" rx=".8"/></g>
-  <g fill="#e2a21d"><rect x="21" y="6.5" width="4.5" height="3" rx=".8"/><rect x="21.5" y="22.5" width="4" height="3" rx=".8"/></g>
-  <g fill="#34cdc8"><rect x="19.5" y="14.5" width="6" height="3" rx=".8"/><rect x="12.5" y="22.5" width="8" height="3" rx=".8"/></g>
-  <rect x="6.5" y="18.5" width="6" height="3" rx=".8" fill="#e0708a"/>
-  <g fill="#eef6f1"><rect x="19.5" y="18.5" width="6" height="3" rx=".8"/><rect x="6.5" y="22.5" width="5" height="3" rx=".8"/></g>
+  <rect width="32" height="32" rx="8" fill="#123528"/>
+  <g id="marca" stroke-width="2" stroke-linejoin="round">
+    <path d="M21 5H25V9H21Z" fill="#e2a21d" stroke="#e2a21d"/>
+    <path d="M25 13V18A9 9 0 0 1 16.74 26.97L17.29 22.83A5 5 0 0 0 21 18V13Z" fill="#34cdc8" stroke="#34cdc8"/>
+    <path d="M12.81 26.42A9 9 0 0 1 7 18V17H11V18A5 5 0 0 0 13.43 22.29Z" fill="#e0708a" stroke="#e0708a"/>
+  </g>
 </svg>

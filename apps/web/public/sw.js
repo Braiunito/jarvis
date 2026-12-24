@@ -14,8 +14,8 @@
 
 /* global self, URL, fetch */
 
-const ICON = '/icons/icon-192.png';
-const BADGE = '/icons/badge-72.png';
+const ICON = '/icons/icon-192.png?v=3';
+const BADGE = '/icons/badge-72.png?v=3';
 
 const ORIGIN_KIND = { api: 'API', jarvis: 'Jarvis' };
 

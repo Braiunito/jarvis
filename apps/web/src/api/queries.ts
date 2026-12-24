@@ -6,7 +6,7 @@
  */
 import { useEffect, useRef } from 'react';
 import {
-  useInfiniteQuery, useMutation, useQuery, useQueryClient, type UseQueryResult,
+  queryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient, type UseQueryResult,
 } from '@tanstack/react-query';
 import type {
   Alert, AlertImportance, AlertList, AlertOriginKind, Attachment, Draft, Health, HostCapabilities, ModelCatalog, PushDevice, PushStatus, PushSubscriptionRequest, Run, RunEvent, SessionSearchResult, SessionSummary, TargetPlan, TerminalSession, TranscriptMessage, UsageSnapshot, Workspace,
@@ -186,9 +186,6 @@ export const useWorkspace = (id: string | null): UseQueryResult<WorkspaceDetail>
   },
 });
 
-/** Cuántos mensajes finales se piden. La cabecera lo dice cuando la sesión tiene más. */
-export const TRANSCRIPT_PAGE = 40;
-
 export function awaitingTranscriptIndex(workspace: Workspace | undefined, runs: Run[], error: unknown, now = Date.now()): boolean {
   if (!workspace || !(error instanceof ApiError) || error.code !== 'NOT_FOUND'
     || !error.message.startsWith('the index does not know session ')) return false;
@@ -199,10 +196,30 @@ export function awaitingTranscriptIndex(workspace: Workspace | undefined, runs: 
   return age >= 0 && age < 5 * 60_000;
 }
 
-export const useTranscript = (workspace: Workspace | undefined, runs: Run[] = [], last = TRANSCRIPT_PAGE) => useQuery({
-  queryKey: workspace
-    ? [...keys.transcript(workspace.ref.host, workspace.ref.provider, workspace.ref.sessionId), last]
-    : ['transcript', 'none'],
+/** Cuántos mensajes finales se piden al abrir. El core deja leídos los mismos al acabar un trabajo. */
+export const TRANSCRIPT_PAGE = 40;
+
+/**
+ * La conversación, tal y como está en su máquina.
+ *
+ * Leerla allí son varios segundos. La primera vez se pide la última lectura que tenga el core, que
+ * llega al momento, y en cuanto está en pantalla se pide la de verdad.
+ */
+export function useTranscript(workspace: Workspace | undefined, runs: Run[] = [], last = TRANSCRIPT_PAGE) {
+  const client = useQueryClient();
+  const query = useQuery(transcriptQuery(client, workspace, runs, last));
+  const { refetch } = query;
+  const cachedAt = query.isPlaceholderData ? undefined : query.data?.cachedAt;
+  useEffect(() => { if (cachedAt) void refetch(); }, [cachedAt, refetch]);
+  return query;
+}
+
+const transcriptKey = (workspace: Workspace | undefined, last: number) => (workspace
+  ? [...keys.transcript(workspace.ref.host, workspace.ref.provider, workspace.ref.sessionId), last]
+  : ['transcript', 'none']);
+
+const transcriptQuery = (client: QueryClient, workspace: Workspace | undefined, runs: Run[], last: number) => queryOptions({
+  queryKey: transcriptKey(workspace, last),
   // Al pedir más historia se sigue leyendo la que ya estaba; al cambiar de sesión, no.
   placeholderData: (previous, query) => (workspace && query?.queryKey[3] === workspace.ref.sessionId
     && query.queryKey[1] === workspace.ref.host ? previous : undefined),
@@ -224,9 +241,11 @@ export const useTranscript = (workspace: Workspace | undefined, runs: Run[] = []
     /** El último modelo con el que trabajó la sesión, si el índice lo sabe. */
     model?: string | null;
     effort?: string | null;
+    /** Cuándo se leyó, si es una lectura anterior y no la de ahora. */
+    cachedAt?: string;
   }>(
     `/api/sessions/transcript?host=${encodeURIComponent(workspace!.ref.host)}`
-    + `&provider=${workspace!.ref.provider}&sessionId=${encodeURIComponent(workspace!.ref.sessionId)}&last=${last}`,
+    + `&provider=${workspace!.ref.provider}&sessionId=${encodeURIComponent(workspace!.ref.sessionId)}&last=${last}${client.getQueryData(transcriptKey(workspace, last)) ? '' : '&cached=1'}`,
   ),
   enabled: Boolean(workspace),
   staleTime: 60_000,

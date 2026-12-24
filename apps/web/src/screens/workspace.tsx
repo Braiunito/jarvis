@@ -85,7 +85,7 @@ function Conversation({ workspaceId }: { workspaceId: string }): JSX.Element {
     <TopBar title={title} documentTitle={live ? `Trabajando: ${title}` : title} tools={false} {...(phone ? { back } : {})}
       heading={<h1 className="chat-title">{workspace.isFork ? <span title="Sesión bifurcada"><Glyph icon={ACTION_ICON.fork} size={15} /><span className="visually-hidden">Bifurcada: </span></span> : null}
         <button type="button" className="truncate" title="Cambiar el nombre" onClick={() => void changeName()}>{title}</button></h1>}
-      subtitle={<Where workspace={workspace} />}
+      subtitle={<><Where workspace={workspace} />{transcript.data?.cachedAt && transcript.isFetching ? ', actualizando…' : null}</>}
       actions={<>
         {phone ? null : <Link className="icon-btn" aria-label="Abrir en la terminal" title="Abrir en la terminal"
           to={terminalHref({ host: workspace.ref.host, provider: workspace.ref.provider, sessionId: workspace.ref.sessionId, from: workspace.id })}><Glyph icon={NAV_ICON.terminal} size={19} /></Link>}
