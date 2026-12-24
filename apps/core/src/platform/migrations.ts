@@ -1004,4 +1004,29 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE machine_members ADD COLUMN client_notice TEXT;
     `,
   },
+  {
+    version: 35,
+    name: 'ai_names_and_settings',
+    sql: `
+      -- El nombre que la IA le puso a un trabajo. Sin él, un trabajo se llama por lo que se pidió.
+      ALTER TABLE runs ADD COLUMN title TEXT;
+
+      -- Y a una sesión. Va aparte de los workspaces porque la mayoría de las sesiones del índice no
+      -- tienen uno: se listan sin que nadie las haya abierto desde aquí.
+      CREATE TABLE session_names (
+        host TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (host, provider, session_id)
+      ) WITHOUT ROWID;
+
+      CREATE TABLE ai_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        engine TEXT NOT NULL DEFAULT 'auto',
+        auto_names INTEGER NOT NULL DEFAULT 0
+      );
+    `,
+  },
 ];

@@ -368,3 +368,68 @@ test('la barra del teléfono lleva a los cinco sitios', async ({ page }, testInf
   expect(await x(/^Sesiones/)).toBeLessThan(await x(/^Terminal/));
   await expect(nav(page, /^Sesiones/)).toHaveAttribute('aria-current', 'page');
 });
+
+test('renombrar con IA lo que se ve, en sesiones y en trabajo, sin dejar rastro y con vuelta atrás', async ({ page }) => {
+  await page.getByLabel('Buscar sesiones').fill('certif');
+  await expect(page.locator('.session-row')).toHaveCount(1);
+  const before = await page.locator('.session-title').first().textContent();
+  const runs = async (): Promise<string[]> => ((await (await page.request.get('/api/runs?limit=200')).json()) as { runs: Array<{ id: string }> }).runs.map((run) => run.id);
+  const had = await runs();
+
+  await page.getByRole('button', { name: 'Renombrar sesiones' }).click();
+  // Sólo lo que deja ver el buscador, no la lista entera.
+  await sheet(page).getByRole('button', { name: 'Renombrar 1 sesión' }).click();
+  await expect(sheet(page).getByText(/1 sesión con nombre nuevo/)).toBeVisible({ timeout: 30_000 });
+  await expect(sheet(page).locator('.ai-changes li')).toContainText('Asunto de');
+  await expect(page.locator('.session-title').first()).toContainText('Asunto de');
+  await sheet(page).getByRole('button', { name: 'Deshacer' }).click();
+  await expect(sheet(page).getByText('Todo se llama como antes')).toBeVisible();
+  await sheet(page).getByRole('button', { name: 'Listo' }).click();
+  await expect(page.locator('.session-title').first()).toHaveText(before!);
+
+  // Y en Trabajo, con uno que se acaba de mandar.
+  await openSession(page, 'timeout del pool');
+  await page.getByLabel(PROMPT).fill('comprueba el puerto del proxy');
+  await page.getByRole('button', { name: 'Enviar', exact: true }).click();
+  await expect.poll(async () => (await runs()).length).toBe(had.length + 1);
+  await go(page, 'Trabajo');
+  await page.getByLabel('Buscar trabajos').fill('puerto del proxy');
+  await page.getByRole('button', { name: 'Renombrar trabajos' }).click();
+  await sheet(page).getByRole('button', { name: 'Renombrar 1 trabajo', exact: true }).click();
+  await expect(sheet(page).getByText(/1 trabajo con nombre nuevo/)).toBeVisible({ timeout: 30_000 });
+  await sheet(page).getByRole('button', { name: 'Listo' }).click();
+  // Se llama de otra forma y se sigue encontrando por lo que se pidió.
+  await expect(page.locator('.past-head').first()).toContainText('Asunto de comprueba el puerto del proxy');
+  expect(await runs()).toHaveLength(had.length + 1);
+});
+
+test('buscar con IA describiendo, y volver a los resultados', async ({ page }) => {
+  await page.getByLabel('Buscar sesiones').fill('aquello que caducaba: certificado');
+  await page.getByRole('button', { name: 'Buscar con IA' }).last().click();
+  await expect(sheet(page).getByLabel('Qué estás buscando')).toHaveValue('aquello que caducaba: certificado');
+  await sheet(page).getByRole('button', { name: 'Buscar', exact: true }).click();
+  const found = sheet(page).locator('.ai-found', { hasText: 'certificado caducado' });
+  await expect(found).toContainText('Menciona', { timeout: 30_000 });
+  await found.click();
+  await expect(page).toHaveURL(/\/w\//);
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+
+  await page.keyboard.press('Control+k');
+  await sheet(page).getByRole('combobox').fill('zzzz');
+  await sheet(page).getByRole('option', { name: /Buscar «zzzz» con IA/ }).click();
+  await expect(sheet(page).locator('.ai-found', { hasText: 'certificado caducado' })).toBeVisible();
+});
+
+test('ordenar un mensaje antes de mandarlo, y deshacerlo', async ({ page }) => {
+  await openSession(page, 'timeout del pool');
+  const box = page.getByLabel(PROMPT);
+  const mess = 'eh mira   lo del pool que se queda sin conexiones de madrugada, míralo y arréglalo, y luego pasa las pruebas antes de subir nada';
+  await box.fill('corto');
+  await expect(page.getByRole('button', { name: 'Ordenar el mensaje con IA' })).toHaveCount(0);
+  await box.fill(mess);
+  await page.getByRole('button', { name: 'Ordenar el mensaje con IA' }).click();
+  await expect(box).toHaveValue(/^Ordenado: eh mira lo del pool/, { timeout: 30_000 });
+  await page.getByRole('button', { name: 'Deshacer' }).click();
+  await expect(box).toHaveValue(mess);
+  await box.fill('');
+});

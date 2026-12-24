@@ -39,6 +39,8 @@ export const SessionSummary = Type.Object({
    * guardó.
    */
   workspaceTitle: Type.Union([Type.String(), Type.Null()]),
+  /** Quién le puso el nombre, si fue una persona o la IA a petición. */
+  namedBy: Type.Optional(Type.Union([Type.Literal('user'), Type.Literal('ai')])),
   isFork: Type.Optional(Type.Boolean()),
   /**
    * Una sesión en la que nunca llegó a pasar nada.

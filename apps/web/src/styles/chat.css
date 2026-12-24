@@ -143,6 +143,8 @@
 .now .btn { min-height: 34px; border-radius: 999px; }
 @media (pointer: coarse) { .now .btn { position: relative; } .now .btn::after { content: ""; position: absolute; inset: -5px 0; } }
 
+.dock-note.danger { color: var(--danger); }
+.dock-note .linklike { margin-left: auto; }
 .timing { display: flex; justify-content: flex-end; gap: 2px; }
 .timing button { min-height: 34px; padding: 0 13px; border-radius: 999px; font-size: 0.875rem; font-weight: 600; color: var(--soft); }
 .timing button[aria-pressed="true"] { background: var(--tint-strong); color: var(--ink); }
@@ -172,6 +174,8 @@
 .picker.engine { flex: 0 1 auto; min-width: 44px; margin-left: 6px; }
 .picker-extra { font-weight: 500; opacity: 0.85; }
 .composer-row > .grow { flex: 1 0 4px; }
+/* Con un botón más en la fila, las píldoras ceden su aire antes que el nombre del modelo. */
+@media (max-width: 479px) { .composer-row:has(.polish) { gap: 0; } .composer-row:has(.polish) .picker { padding: 0 8px; gap: 4px; } .composer-row:has(.polish) .picker.engine { margin-left: 2px; } }
 @media (pointer: coarse) {
   .composer-row .picker { position: relative; min-height: 36px; }
   .composer-row .picker::after { content: ""; position: absolute; inset: -4px 0; }

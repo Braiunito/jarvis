@@ -47,6 +47,21 @@ for (const scheme of ['light', 'dark'] as const) {
       }
     });
 
+    test('las hojas de la IA', async ({ page }) => {
+      await login(page);
+      await page.getByRole('button', { name: 'Renombrar sesiones' }).click();
+      await expect(sheet(page).getByText('Con qué IA')).toBeVisible();
+      expect(await a11y(page), 'renombrar').toEqual([]);
+      expect(await overflow(page), 'renombrar').toEqual([]);
+      await closeSheet(page);
+      await page.getByRole('button', { name: 'Buscar con IA' }).first().click();
+      await sheet(page).getByLabel('Qué estás buscando').fill('el pool de conexiones');
+      await sheet(page).getByRole('button', { name: 'Buscar', exact: true }).click();
+      await expect(sheet(page).locator('.ai-found').first()).toBeVisible({ timeout: 30_000 });
+      expect(await a11y(page), 'los resultados').toEqual([]);
+      expect(await overflow(page), 'los resultados').toEqual([]);
+    });
+
     test('una conversación, desplegada y con sus hojas', async ({ page }) => {
       await login(page);
       await openSession(page, 'timeout del pool');

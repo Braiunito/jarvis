@@ -123,6 +123,18 @@ export function buildConfig(env: NodeJS.ProcessEnv = process.env) {
     titlePerMinute: Number(env['JARVIS_TITLE_PER_MINUTE'] ?? '8') || 8,
 
     /**
+     * La IA de la casa: con qué máquina —la que tiene las suscripciones abiertas— y con qué modelo se
+     * hacen las cosas pequeñas. Vacío es el que tenga puesto la CLI.
+     */
+    aiHost: env['JARVIS_AI_HOST'] || env['JARVIS_BASTION_HOST'] || 'bastion',
+    aiGatherMs: 15_000,
+    aiModels: {
+      claude: env['JARVIS_AI_CLAUDE_MODEL'] || 'haiku',
+      codex: env['JARVIS_AI_CODEX_MODEL'] || '',
+      opencode: env['JARVIS_AI_OPENCODE_MODEL'] || '',
+    },
+
+    /**
      * Alertas y notificaciones push.
      *
      * El par VAPID puede fijarse aquí; si no, el core lo genera la primera vez y lo guarda en su

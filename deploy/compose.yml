@@ -108,6 +108,11 @@ services:
       JARVIS_SWEEP_INTERVAL_MS: ${JARVIS_SWEEP_INTERVAL_MS:-21600000}
       JARVIS_SPOOL_RETENTION_DAYS: ${JARVIS_SPOOL_RETENTION_DAYS:-7}
       JARVIS_TITLE_PER_MINUTE: ${JARVIS_TITLE_PER_MINUTE:-8}
+      # La IA de la casa: qué máquina presta sus suscripciones y con qué modelo. Vacío, el de la CLI.
+      JARVIS_AI_HOST: ${JARVIS_AI_HOST:-}
+      JARVIS_AI_CLAUDE_MODEL: ${JARVIS_AI_CLAUDE_MODEL:-haiku}
+      JARVIS_AI_CODEX_MODEL: ${JARVIS_AI_CODEX_MODEL:-}
+      JARVIS_AI_OPENCODE_MODEL: ${JARVIS_AI_OPENCODE_MODEL:-}
       # Las notificaciones push. El core sale a los servicios de push de cada navegador (FCM,
       # Mozilla, Apple) firmando con VAPID; el par lo genera él si no se fija aquí.
       JARVIS_PUSH_SUBJECT: ${JARVIS_PUSH_SUBJECT:-mailto:jarvis@localhost.localdomain}

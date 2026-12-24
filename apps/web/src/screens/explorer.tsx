@@ -17,6 +17,8 @@ import { useRunActivity } from '../api/run-activity.js';
 import { useRoute } from '../router.js';
 import { terminalHref } from '../api/links.js';
 import { AccountButton } from '../ui/account.jsx';
+import { openAiSearch } from '../ui/ai/open-search.js';
+import { RenameButton } from '../ui/ai/rename.jsx';
 import { clock, currentStep } from '../ui/activity.js';
 import { CopyButton, Empty, ErrorNote, Link, Loading, StaleNote, relativeTime } from '../ui/bits.jsx';
 import { ACTION_ICON, Glyph, NAV_ICON, PROVIDER_ICON, RUN_STATUS_ICON } from '../ui/icons.jsx';
@@ -166,6 +168,10 @@ function useSessionList() {
 }
 type SessionListState = ReturnType<typeof useSessionList>;
 
+const RenameSessions = ({ state, compact }: { state: SessionListState; compact?: boolean }): JSX.Element => (
+  <RenameButton kind="sessions" items={state.list.filter((session) => !session.empty).map((session) => ({ ref: session.ref, named: session.namedBy }))} compact={compact ?? false} />
+);
+
 export function SessionsScreen(): JSX.Element {
   const state = useSessionList();
   const route = useRoute();
@@ -178,7 +184,7 @@ export function SessionsScreen(): JSX.Element {
     route.navigate(host ? `/?g=${encodeURIComponent(host)}` : '/', { replace: true });
   };
   return <>
-    <TopBar title="Sesiones" actions={phone ? null : <NewButton />}>
+    <TopBar title="Sesiones" actions={<><RenameSessions state={state} />{phone ? null : <NewButton />}</>}>
       <SessionSearch state={state} account={phone} />
       <HostChips state={state} onChoose={choose} />
     </TopBar>
@@ -199,6 +205,7 @@ export function SessionsPane({ activeId }: { activeId: string | null }): JSX.Ele
       <header className="topbar">
         <div className="topbar-row">
           <h2 className="topbar-title pane-title">Sesiones</h2>
+          <RenameSessions state={state} compact />
           <NewButton />
         </div>
         <SessionSearch state={state} />
@@ -218,17 +225,27 @@ const NewButton = (): JSX.Element => (
 function SessionSearch({ state, account = false }: { state: SessionListState; account?: boolean }): JSX.Element {
   return (
     <div className="search-row">
-      <Glyph icon={ACTION_ICON.search} size={16} className="search-glyph" />
-      <input className="input" type="search" enterKeyHint="search" placeholder="Título, carpeta, texto…" aria-label="Buscar sesiones"
-        value={state.query} onChange={(event) => state.setQuery(event.target.value)}
-        onKeyDown={(event) => { if (event.key === 'Escape') state.setQuery(''); }} />
-      {state.query ? (
-        <button type="button" className="icon-btn clear" aria-label="Borrar la búsqueda" onClick={() => state.setQuery('')}><Glyph icon={ACTION_ICON.reject} size={16} /></button>
-      ) : null}
+      <div className="search-box">
+        <Glyph icon={ACTION_ICON.search} size={16} className="search-glyph" />
+        <input className="input" type="search" enterKeyHint="search" placeholder="Título, carpeta, texto…" aria-label="Buscar sesiones"
+          value={state.query} onChange={(event) => state.setQuery(event.target.value)}
+          onKeyDown={(event) => { if (event.key === 'Escape') state.setQuery(''); }} />
+        {state.query ? (
+          <button type="button" className="icon-btn clear" aria-label="Borrar la búsqueda" onClick={() => state.setQuery('')}><Glyph icon={ACTION_ICON.reject} size={16} /></button>
+        ) : null}
+      </div>
+      <AiSearchButton scope="sessions" query={state.query} />
       {account ? <AccountButton /> : null}
     </div>
   );
 }
+
+/** Junto a la lupa: cuando no se recuerda ninguna palabra exacta. */
+export const AiSearchButton = ({ scope, query }: { scope: 'sessions' | 'runs'; query: string }): JSX.Element => (
+  <button type="button" className="icon-btn" aria-label="Buscar con IA" title="Buscar con IA: describe lo que recuerdes" aria-haspopup="dialog" onClick={() => openAiSearch(scope, query)}>
+    <Glyph icon={ACTION_ICON.aiSearch} size={18} />
+  </button>
+);
 
 function HostChips({ state, onChoose }: { state: SessionListState; onChoose: (host: string | null) => void }): JSX.Element | null {
   const { groups, host } = state;
@@ -300,8 +317,11 @@ function SessionRows({ state, activeId, vigil = true }: {
 
 function NoSessions({ state }: { state: SessionListState }): JSX.Element {
   if (state.query) {
-    return <Empty icon={ACTION_ICON.search} title="Nada coincide" hint={state.host ? `Buscando sólo en ${state.host}.` : undefined}
-      action={<button type="button" className="btn" onClick={() => state.setQuery('')}>Borrar la búsqueda</button>} />;
+    return <Empty icon={ACTION_ICON.search} title="Nada coincide" hint={state.host ? `Buscando sólo en ${state.host}.` : 'Si no recuerdas las palabras, descríbelo.'}
+      action={<div className="row">
+        <button type="button" className="btn primary" onClick={() => openAiSearch('sessions', state.query)}><Glyph icon={ACTION_ICON.aiSearch} />Buscar con IA</button>
+        <button type="button" className="btn" onClick={() => state.setQuery('')}>Borrar la búsqueda</button>
+      </div>} />;
   }
   // Tras un reinicio el índice tarda en recorrer la flota: «no hay» y «aún no he mirado» no son lo mismo.
   if (state.sessions.data?.indexScannedAt == null) {
@@ -405,16 +425,16 @@ function SessionRow({ session, active, failing, live, showHost, onMenu }: {
 }
 
 /** Abrir una sesión: si Jarvis ya la conoce, se va; si es del índice, primero se da de alta. */
-function useOpenSession(): { go: (session: SessionSummary) => void; pending: boolean; error: Error | null } {
+export function useOpenSession(onOpened: () => void = () => {}): { go: (session: SessionSummary) => void; pending: boolean; error: Error | null } {
   const route = useRoute();
   const open = useOpenWorkspace();
   return {
     pending: open.isPending,
     error: open.error,
     go: (session) => {
-      if (session.workspaceId) { route.navigate(`/w/${session.workspaceId}`); return; }
+      if (session.workspaceId) { onOpened(); route.navigate(`/w/${session.workspaceId}`); return; }
       open.mutate({ ref: session.ref, cwd: session.cwd, title: sessionText(session.title) }, {
-        onSuccess: (result) => route.navigate(`/w/${result.workspace.id}`),
+        onSuccess: (result) => { onOpened(); route.navigate(`/w/${result.workspace.id}`); },
       });
     },
   };

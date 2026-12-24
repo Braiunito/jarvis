@@ -18,6 +18,8 @@ import { clock } from '../ui/activity.js';
 import { CopyButton, Empty, ErrorNote, Link, Loading, RunStatusBadge, relativeTime } from '../ui/bits.jsx';
 import { Flow } from '../ui/chat/flow.jsx';
 import { Mine } from '../ui/chat/turn.jsx';
+import { openAiSearch } from '../ui/ai/open-search.js';
+import { RenameButton } from '../ui/ai/rename.jsx';
 import { ACTION_ICON, Glyph, NAV_ICON, PERMISSION_ICON } from '../ui/icons.jsx';
 import { engineLabel, isRunLive, PERMISSION, RUN_STATUS, runEffort, runModel, runTitle } from '../ui/labels.js';
 import { useMedia, WIDE } from '../ui/media.js';
@@ -27,7 +29,7 @@ import { Ribbon, RibbonLegend } from '../ui/ribbon.jsx';
 import { TopBar } from '../ui/top-bar.jsx';
 import { parsePrompt } from '../ui/turns.js';
 import { useNow } from '../ui/use-now.js';
-import { dayBand, folderName } from './explorer.jsx';
+import { AiSearchButton, dayBand, folderName } from './explorer.jsx';
 import { PastRun } from './home.jsx';
 
 type Filter = 'all' | 'active' | 'attention';
@@ -54,7 +56,7 @@ export function RunCenterScreen({ runId }: { runId: string | null }): JSX.Elemen
     const base = filter === 'active' ? all.filter((run) => isRunLive(run.status)) : filter === 'attention' ? all.filter(needsYou) : all;
     const words = plain(search).split(/\s+/).filter(Boolean);
     return words.length ? base.filter((run) => {
-      const where = plain(`${run.promptPreview ?? ''} ${run.cwd ?? ''} ${run.workHost} ${run.provider}`);
+      const where = plain(`${run.title ?? ''} ${run.promptPreview ?? ''} ${run.cwd ?? ''} ${run.workHost} ${run.provider}`);
       return words.every((word) => where.includes(word));
     }) : base;
   }, [all, filter, search]);
@@ -73,15 +75,18 @@ export function RunCenterScreen({ runId }: { runId: string | null }): JSX.Elemen
   const more = all.length >= limit && limit < 1000;
 
   return <>
-    <TopBar title="Trabajo" actions={attention.length ? (
+    <TopBar title="Trabajo" actions={<><RenameButton kind="runs" items={shown.map((run) => ({ ref: run.id, named: run.title ? 'ai' : undefined }))} />{attention.length ? (
       <button type="button" className="btn small ghost phone-icon" aria-label="Dar todos por vistos" disabled={acknowledge.isPending} title="Dar todos por vistos: dejan de reclamar atención. Los trabajos no cambian." onClick={() => acknowledge.mutate(null)}>
         <Glyph icon={ACTION_ICON.markRead} size={18} /><span>{acknowledge.isPending ? 'Marcando…' : 'Dar todos por vistos'}</span>
       </button>
-    ) : null}>
+    ) : null}</>}>
       <div className="runs-tools">
         <div className="search-row">
-          <Glyph icon={ACTION_ICON.search} size={16} className="search-glyph" />
-          <input type="search" className="input" value={search} placeholder="Lo que pediste, carpeta…" aria-label="Buscar trabajos" onChange={(event) => setSearch(event.target.value)} />
+          <div className="search-box">
+            <Glyph icon={ACTION_ICON.search} size={16} className="search-glyph" />
+            <input type="search" className="input" value={search} placeholder="Lo que pediste, carpeta…" aria-label="Buscar trabajos" onChange={(event) => setSearch(event.target.value)} />
+          </div>
+          <AiSearchButton scope="runs" query={search} />
         </div>
         <div className="chips" role="group" aria-label="Qué trabajos se enseñan">
           <FilterChip active={filter === 'all'} onClick={() => setFilter('all')}>Todos</FilterChip>
@@ -95,7 +100,7 @@ export function RunCenterScreen({ runId }: { runId: string | null }): JSX.Elemen
         {runs.isLoading ? <Loading rows={6} label="Cargando los trabajos…" /> : null}
         <ErrorNote error={runs.error ?? acknowledge.error} onRetry={() => void runs.refetch()} />
         {!runs.isLoading && !runs.error && shown.length === 0 ? (
-          search ? <Empty tight icon={ACTION_ICON.search} title="Ningún trabajo con esas palabras" hint={more ? 'Se ha buscado en los más recientes. Puedes traer más antiguos.' : 'Prueba con otra palabra o con la carpeta.'} />
+          search ? <Empty tight icon={ACTION_ICON.search} title="Ningún trabajo con esas palabras" hint={more ? 'Se ha buscado en los más recientes. Puedes traer más antiguos.' : 'Si no recuerdas las palabras, descríbelo.'} action={<button type="button" className="btn primary" onClick={() => openAiSearch('runs', search)}><Glyph icon={ACTION_ICON.aiSearch} />Buscar con IA</button>} />
             : filter === 'active' ? <Empty tight icon={NAV_ICON.runs} title="No hay nada en marcha" />
               : filter === 'attention' ? <Empty tight icon={ACTION_ICON.approve} title="Nada que revisar" hint="Lo que falle o se quede sin tiempo aparece aquí hasta que lo des por visto." />
                 : <Empty icon={NAV_ICON.runs} title="Todavía no se ha mandado nada" hint="Lo que mandes desde una sesión queda aquí, con lo que hizo y lo que tardó." action={<Link to="/" className="btn primary">Ir a Sesiones</Link>} />

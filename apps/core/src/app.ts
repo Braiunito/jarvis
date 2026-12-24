@@ -11,6 +11,7 @@ import { toJarvisError } from './platform/errors.js';
 import { IDENTITY_HEADER, internalSecret, REQUEST_ID_HEADER, verifyIdentityHeader } from './auth-boundary/identity.js';
 import { newRequestId } from './platform/ids.js';
 import { registerFleetRoutes } from './fleet/routes.js';
+import { registerAiRoutes } from './ai/routes.js';
 import { registerSessionRoutes } from './sessions/routes.js';
 import { registerWorkspaceRoutes } from './workspaces/routes.js';
 import { registerRunRoutes } from './runs/routes.js';
@@ -131,6 +132,7 @@ export function buildApp({ services, logger = false, trustAllIdentities = false 
   registerHealthRoutes(app, services);
   registerFleetRoutes(app, services);
   registerSessionRoutes(app, services);
+  registerAiRoutes(app, services);
   registerWorkspaceRoutes(app, services);
   registerRunRoutes(app, services);
   registerAttachmentRoutes(app, services);

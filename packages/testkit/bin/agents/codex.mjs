@@ -91,5 +91,16 @@ function exec() {
   emit({ type: 'turn.completed', usage: { input_tokens: 10, output_tokens: 4 } });
 }
 
+/** `codex exec --ephemeral -`: una pregunta suelta que entra por la entrada y no deja sesión. */
+async function ephemeral() {
+  const { oneShotAnswer, readStdin } = await import('./one-shot.mjs');
+  const { text, error } = oneShotAnswer(await readStdin());
+  emit({ type: 'thread.started', thread_id: 'thread-ephemeral' });
+  if (error) emit({ type: 'turn.failed', error: { message: error } });
+  else emit({ type: 'item.completed', item: { id: 'item_0', type: 'agent_message', text } });
+  process.exit(error ? 1 : 0);
+}
+
 if (argv[0] === 'app-server') appServer();
+else if (argv.includes('--ephemeral')) void ephemeral();
 else exec();

@@ -132,7 +132,9 @@ main:focus-visible, main:focus { outline: none; }
 input[type="checkbox"], input[type="radio"] { accent-color: var(--key); }
 progress { accent-color: var(--key); }
 
-.search-row { position: relative; display: flex; }
+.search-row, .search-box { position: relative; display: flex; }
+.search-box { flex: 1; min-width: 0; }
+.search-row > .icon-btn { flex: none; }
 .search-row .search-glyph { position: absolute; left: 12px; top: 50%; translate: 0 -50%; color: var(--faint); pointer-events: none; }
 .search-row .input { padding-left: 36px; border-color: transparent; background: var(--sheet); border-radius: 999px; }
 .search-row .input::-webkit-search-cancel-button { -webkit-appearance: none; }

@@ -40,6 +40,7 @@ export interface RunRow {
   result_ok: number | null;
   result_summary: string | null;
   acknowledged_at: string | null;
+  title: string | null;
   acknowledged_by: string | null;
   starts_session: number | null;
   effort: string | null;
@@ -93,6 +94,7 @@ export const toRun = (row: RunRow): Run => ({
   acknowledgedAt: row.acknowledged_at ?? null,
   startsSession: row.starts_session === 1,
   promptPreview: promptPreview(row.prompt),
+  title: row.title ?? null,
 });
 
 export interface NewRunRecord {
@@ -235,6 +237,10 @@ export class RunRepository {
     const placeholders = statuses.map(() => '?').join(', ');
     return (this.#db.prepare(`SELECT * FROM runs WHERE status IN (${placeholders}) ORDER BY created_at`)
       .all(...statuses) as RunRow[]).map(toRun);
+  }
+
+  setTitle(runId: string, title: string | null): void {
+    this.#db.prepare('UPDATE runs SET title = ? WHERE id = ?').run(title, runId);
   }
 
   /** Los modelos que se han pedido al mandar trabajo, con la última vez que se pidió cada uno. */

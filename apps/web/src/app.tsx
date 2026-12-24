@@ -25,6 +25,7 @@ import { AccountButton } from './ui/account.jsx';
 import { Link, Loading, relativeTime } from './ui/bits.jsx';
 import { CommandPalette, openCommandPalette } from './ui/command-palette.jsx';
 import { NewSessionDialog } from './ui/new-session.jsx';
+import { AiSearch } from './ui/ai/search.jsx';
 import { ACTION_ICON, BELL_ICON, Glyph, IMPORTANCE_ICON, NAV_ICON, type LucideIcon } from './ui/icons.jsx';
 import { alertTarget } from './ui/alert-target.js';
 import { HealthShield, MeContext, type Me } from './ui/health-shield.jsx';
@@ -284,6 +285,7 @@ function Shell(): JSX.Element {
       </main>
       <CommandPalette />
       <NewSessionDialog />
+      <AiSearch />
       <Announcer />
     </div>
   );

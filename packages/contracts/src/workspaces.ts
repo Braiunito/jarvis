@@ -13,6 +13,8 @@ export const Workspace = Type.Object({
   cwd: Type.Union([Type.String(), Type.Null()]),
   sourceRoot: Type.Union([Type.String(), Type.Null()]),
   title: Type.Union([Type.String(), Type.Null()]),
+  /** Lo escribió una persona: nada automático lo cambia. */
+  titledByUser: Type.Optional(Type.Boolean()),
   createdBy: Type.String(),
   createdAt: Iso8601,
   updatedAt: Iso8601,

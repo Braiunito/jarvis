@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { CoreServices } from '../src/services.js';
 import type { Workspace } from '@jarvis/contracts';
-import { SideQuestions, sideAnswer, sideContext, sideInvocation } from '../src/sessions/side-question.js';
+import { SideQuestions, sideContext, sideInvocation } from '../src/sessions/side-question.js';
 import Fastify from 'fastify';
 import { registerWorkspaceRoutes } from '../src/workspaces/routes.js';
 
@@ -11,13 +11,10 @@ vi.mock('@jarvis/agent-adapters', async (original) => ({
 }));
 
 describe('preguntas laterales efímeras', () => {
-  it('usa los modos sin persistencia y valida la respuesta de ambos proveedores', () => {
+  it('usa los modos sin persistencia, y OpenCode, que no lo tiene, no entra', () => {
     expect(sideInvocation('codex')).toContain('--ephemeral');
-    expect(sideInvocation('claude')).toContain('--no-session-persistence');
-    expect(sideInvocation('claude')).toContain('--tools');
-    expect(sideAnswer('codex', '{"type":"item.completed","item":{"type":"agent_message","text":"Hola"}}')).toBe('Hola');
-    expect(sideAnswer('claude', '{"result":"Hola","is_error":false}')).toBe('Hola');
-    expect(() => sideAnswer('claude', '{"result":"límite","is_error":true}')).toThrow('límite');
+    expect(sideInvocation('claude')).toEqual(expect.arrayContaining(['--no-session-persistence', '--tools']));
+    expect(() => sideInvocation('opencode')).toThrow('disponible para Codex y Claude');
   });
 
   it('incluye el contexto reciente y omite las instrucciones internas del canvas', () => {

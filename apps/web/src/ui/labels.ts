@@ -6,7 +6,7 @@
  * una etiqueta tiene que decir **qué puede hacer el agente**, no cómo se llama la bandera de la
  * CLI por dentro.
  */
-import type { AlertImportance, AlertOriginKind, PermissionProfile, RunStatus } from '@jarvis/contracts';
+import type { AiEngineId, AlertImportance, AlertOriginKind, PermissionProfile, RunStatus } from '@jarvis/contracts';
 import { sessionText } from './session-text.js';
 
 export interface PermissionLabel {
@@ -103,6 +103,9 @@ export const USAGE_WINDOW: Record<string, string> = {
   secondary: 'secundaria',
 };
 
+/** Cómo se llama cada IA en la interfaz. */
+export const AI_NAME: Readonly<Record<AiEngineId, string>> = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode' };
+
 export const usageWindowName = (label: string): string => USAGE_WINDOW[label] ?? label;
 
 /** Por debajo de esto, lo que queda deja de ser un dato y pasa a ser un aviso. */
@@ -116,8 +119,8 @@ export const USAGE_LOW_PERCENT = 15;
  * cuál. El identificador sigue estando, debajo y en monoespaciada, que es donde hace falta cuando
  * hay que citarlo.
  */
-export function runTitle(run: { promptPreview?: string | null; id: string }, max = 72): string {
-  const text = sessionText(run.promptPreview) ?? '';
+export function runTitle(run: { title?: string | null; promptPreview?: string | null; id: string }, max = 72): string {
+  const text = run.title ?? sessionText(run.promptPreview) ?? '';
   if (!text) return `trabajo ${run.id.slice(0, 8)}`;
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
 }

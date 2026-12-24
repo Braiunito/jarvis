@@ -175,6 +175,8 @@ export const Run = Type.Object({
    * sigue sin salir del core, que es donde tiene que estar.
    */
   promptPreview: Type.Union([Type.String({ maxLength: 500 }), Type.Null()]),
+  /** El nombre que le puso la IA, si alguien se lo pidió. */
+  title: Type.Optional(Type.Union([Type.String(), Type.Null()])),
 });
 export type Run = Static<typeof Run>;
 

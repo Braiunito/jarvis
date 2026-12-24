@@ -12,6 +12,13 @@ type Result = { status: 'running' | 'completed' | 'failed'; answer?: string; err
 
 const EVENT = 'jarvis:btw';
 
+/** Lo que más se quiere saber al volver a una conversación, a un toque. */
+const QUICK = [
+  ['Ponme al día', 'Ponme al día en pocas líneas: qué se pidió, qué está hecho y por dónde va.'],
+  ['¿Qué falta?', '¿Qué queda pendiente o sin comprobar? Dímelo en una lista corta, empezando por lo más importante.'],
+  ['¿Qué cambió?', '¿Qué ficheros o partes se han cambiado y para qué? Una línea por cada una.'],
+] as const;
+
 /** Abre la pregunta aparte de una conversación. Devuelve `false` si ya hay una en curso. */
 export const askAside = (workspaceId: string, question = ''): boolean =>
   window.dispatchEvent(new CustomEvent(EVENT, { cancelable: true, detail: { workspaceId, question } }));
@@ -54,7 +61,7 @@ export function SideQuestion({ workspaceId, model }: { workspaceId: string; mode
   async function ask(override?: string): Promise<void> {
     const text = (override ?? question).trim();
     if (!text || busy) return;
-    setSending(true); setResult(null); setJob(null); setSubmitted(text);
+    setSending(true); setResult(null); setJob(null); setSubmitted(QUICK.find(([, asked]) => asked === text)?.[0] ?? text);
     try {
       const created = await post<{ id: string }>(base, { question: text, ...(model ? { model } : {}) });
       setResult({ status: 'running', limited: false }); setJob(created.id); setQuestion('');
@@ -88,6 +95,9 @@ export function SideQuestion({ workspaceId, model }: { workspaceId: string; mode
               : <><Markdown source={result.answer ?? ''} />{result.limited ? <p className="tiny faint">Se usó una parte del contexto disponible.</p> : null}</>}
         </div>
       ) : null}
+      <div className="chip-wrap" role="group" aria-label="Preguntas rápidas">
+        {QUICK.map(([label, asked]) => <button key={label} type="button" className="chip-btn" disabled={busy} onClick={() => void ask(asked)}>{label}</button>)}
+      </div>
       <textarea className="textarea" aria-label="Tu pregunta aparte" maxLength={4000} value={question} data-autofocus placeholder="¿Qué quieres saber?"
         onChange={(event) => setQuestion(event.target.value)}
         onKeyDown={(event) => { if (isSubmitKey(event)) { event.preventDefault(); void ask(); } }} />

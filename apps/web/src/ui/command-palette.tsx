@@ -9,6 +9,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useHosts, useOpenWorkspace, useSessions, useWorkspaces } from '../api/queries.js';
 import { navigate } from '../router.js';
 import { terminalHref } from '../api/links.js';
+import { openAiSearch } from './ai/open-search.js';
 import { openNewSession } from './new-session.jsx';
 import { ACTION_ICON, Glyph, NAV_ICON, PROVIDER_ICON, type LucideIcon } from './icons.jsx';
 import { rank, type Candidate } from './palette-rank.js';
@@ -99,8 +100,10 @@ function Finder({ onDone }: { onDone: () => void }): JSX.Element {
     const shown = asked ? rank(entries, asked).slice(0, 30) : entries.filter((entry, index) => entry.group !== 'Seguir con' || index < 6);
     const byGroup = new Map<string, Entry[]>();
     for (const entry of shown) byGroup.set(entry.group, [...(byGroup.get(entry.group) ?? []), entry]);
+    // Siempre la última: es para cuando nada de lo de arriba era.
+    if (asked.length >= 3) byGroup.set('Si no aparece', [{ key: 'ai', group: 'Si no aparece', icon: ACTION_ICON.aiSearch, label: `Buscar «${asked}» con IA`, words: '', go: () => { onDone(); openAiSearch('sessions', asked); } }]);
     return [...byGroup];
-  }, [asked, entries]);
+  }, [asked, entries, onDone]);
   const flat = groups.flatMap(([, rows]) => rows);
   const active = flat.find((entry) => entry.key === picked) ?? flat[0];
 

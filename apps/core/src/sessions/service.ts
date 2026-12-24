@@ -12,6 +12,7 @@ import type { WorkspaceRepository } from '../workspaces/repository.js';
 import { freshnessFrom, rowToSummary, type IndexRow, type SessionIndex, type SessionQuery } from './index-client.js';
 import { modelCatalog, type ModelUse } from './models.js';
 import { matchesCard, prefixQuery, searchTerms } from './search.js';
+import { refKey, type SessionNames } from './names.js';
 import { TranscriptCache } from './transcript-cache.js';
 
 /** Los mensajes que pide la consola al abrir una conversación (`TRANSCRIPT_PAGE` en la web). */
@@ -34,6 +35,8 @@ export interface SessionServiceDeps {
   bastionHost: string;
   /** Los modelos pedidos al mandar trabajo desde aquí. Los conoce el repositorio de runs. */
   modelsUsed?: () => ModelUse[];
+  /** Los nombres que puso la IA. */
+  names?: SessionNames;
 }
 
 export class SessionService {
@@ -77,17 +80,19 @@ export class SessionService {
       index.status?.().catch(() => ({ lastScanAt: null })) ?? Promise.resolve({ lastScanAt: null }),
     ]);
 
-    const known = new Map(workspaces.all().map((workspace) => [
-      `${workspace.ref.host}|${workspace.ref.provider}|${workspace.ref.sessionId}`,
-      workspace,
-    ]));
+    const known = new Map(workspaces.all().map((workspace) => [refKey(workspace.ref), workspace]));
+    const named = this.#deps.names?.all();
 
     const toSession = (row: IndexRow): SessionSummary => {
       const summary = rowToSummary(row, bastionHost);
-      const key = `${summary.ref.host}|${summary.ref.provider}|${summary.ref.sessionId}`;
+      const key = refKey(summary.ref);
       const workspace = known.get(key);
+      const name = named?.get(key);
       return {
         ...summary,
+        // El de la IA gana al del índice, que copia el primer mensaje. El de una persona va en `workspaceTitle`.
+        title: name ?? summary.title,
+        ...(workspace?.titledByUser ? { namedBy: 'user' as const } : name ? { namedBy: 'ai' as const } : {}),
         workspaceId: workspace?.id ?? null,
         workspaceTitle: workspace?.title ?? null,
         isFork: workspace?.isFork ?? false,
@@ -110,8 +115,7 @@ export class SessionService {
     let sessions: SessionSummary[] = list.rows.map(toSession);
     if (hits) {
       const found = new Map<string, SessionSummary>();
-      const keyOf = (session: SessionSummary): string =>
-        `${session.ref.host}|${session.ref.provider}|${session.ref.sessionId}`;
+      const keyOf = (session: SessionSummary): string => refKey(session.ref);
       for (const session of sessions) if (matchesCard(session, terms)) found.set(keyOf(session), session);
       for (const session of hits.rows.map(toSession)) if (!found.has(keyOf(session))) found.set(keyOf(session), session);
       sessions = [...found.values()].sort((a, b) =>

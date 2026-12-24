@@ -15,6 +15,10 @@ import { WorkspaceRepository } from './workspaces/repository.js';
 import { WorkspaceService } from './workspaces/use-cases.js';
 import { HttpSessionIndex, type SessionIndex } from './sessions/index-client.js';
 import { SessionService } from './sessions/service.js';
+import { SessionNames } from './sessions/names.js';
+import { AiService } from './ai/service.js';
+import { Finder } from './ai/finder.js';
+import { NamingService } from './ai/names.js';
 import { CwdResolver } from './sessions/cwd-resolver.js';
 import { FleetService } from './fleet/service.js';
 import { RunRepository } from './runs/repository.js';
@@ -59,6 +63,10 @@ export interface CoreServices {
   terminal: TerminalService;
   imports: ImportService;
   titles: TitleService;
+  /** Las suscripciones del bastión, para cosas pequeñas. */
+  ai: AiService;
+  naming: NamingService;
+  finder: Finder;
   metrics: MetricsService;
   alerts: AlertService;
   /** Avisa cuando la salud cambia; arranca con `main.ts`, no al construir. */
@@ -98,8 +106,9 @@ export function buildServices(options: BuildServicesOptions = {}): CoreServices 
     baseUrl: config.indexUrl, token: config.indexToken, timeoutMs: config.indexTimeoutMs,
   });
   const runRepository = new RunRepository(db);
+  const names = new SessionNames(db);
   const sessions = new SessionService({
-    index, workspaces: workspaceRepository, clock, bastionHost: config.bastionHost,
+    index, workspaces: workspaceRepository, clock, bastionHost: config.bastionHost, names,
     modelsUsed: () => runRepository.modelsUsed(),
   });
   const fleet = new FleetService({ db, clock, capabilities, hosts: config.hosts, bastionHost: config.bastionHost });
@@ -192,6 +201,16 @@ export function buildServices(options: BuildServicesOptions = {}): CoreServices 
       })
       : null,
   });
+  const ai = new AiService({
+    db, clock, sshConfig, host: config.aiHost, models: config.aiModels,
+    capabilities: (host) => fleet.describe(host),
+    usage: (engine, host) => usage.lastKnown(engine, host),
+  });
+  const naming = new NamingService({
+    ai, clock, sessions, names, titles, runs: runRepository, workspaces: workspaceRepository,
+    promptOf: (runId) => runs.promptOf(runId), gatherMs: config.aiGatherMs,
+  });
+  const finder = new Finder({ ai, clock, sessions, runs: runRepository });
   /**
    * La cuota se aprende del propio trabajo: cada ejecución de Claude cuenta cuánto le queda a la
    * cuenta, y eso es más fresco —y mucho más barato— que el sondeo que abre un TTY y raspa una
@@ -213,6 +232,7 @@ export function buildServices(options: BuildServicesOptions = {}): CoreServices 
     // Quien recibe el aviso abre la conversación acto seguido: que ya esté leída.
     const workspace = workspaceRepository.findById(run.workspaceId);
     if (workspace) sessions.warm(workspace.ref);
+    naming.afterRun(run);
     // Y avisar. El nombre se lee antes de que el título nuevo llegue, que va en segundo plano: el
     // de ahora es el que la persona reconoce, porque es el que estaba viendo.
     if (config.alertsRuns) {
@@ -253,7 +273,7 @@ export function buildServices(options: BuildServicesOptions = {}): CoreServices 
   return {
     config, db, clock, sshConfig, audit, capabilities, workspaceRepository, workspaces, cwdResolver,
     index, sessions, fleet, runRepository, runs, supervisor, attachments, usage, health, terminal,
-    retention, imports, titles, metrics, alerts, healthWatch,
+    retention, imports, titles, ai, naming, finder, metrics, alerts, healthWatch,
     close() {
       supervisor.stop();
       retention.stop();

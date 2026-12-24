@@ -188,7 +188,10 @@ renombra lo que no sirve —hashes, el `<environment_context>` que arrastra Code
 un título escrito por una persona gana siempre. Hay ventana de frescura para que entrar dos veces
 no cueste dos llamadas al modelo ni cambie el nombre mientras lo miras.
 
-Los trabajos se titulan con el mensaje que se envió, no con su identificador: `rt40nhvqeujq` no le
+Y cuando se quieren todos de una vez, la varita de Sesiones y de Trabajo los pone con las suscripciones
+abiertas en el bastión: [La IA de la casa](ai-service.md).
+
+Mientras nadie les ponga nombre, los trabajos se titulan con el mensaje que se envió, no con su identificador: `rt40nhvqeujq` no le
 dice nada a nadie. El identificador queda debajo, que es donde hace falta al citarlo.
 
 ## Dónde está cada cosa
@@ -209,6 +212,7 @@ apps/web/src/ui/              piezas compartidas
   bits.tsx                    vacíos, cargas y errores, con sus tres reglas
   icons.tsx, labels.ts        un icono por concepto y el vocabulario, cada uno en un solo sitio
   announce.tsx                la única región `aria-live` de la aplicación
+  ai/                         renombrar, buscar y ordenar con IA
   chat/, room/, terminal/     las piezas de cada una de las tres pantallas donde se escribe
 apps/web/src/api/queries.ts   TanStack Query: los datos del servidor, sin store global
 apps/web/src/api/run-stream.ts   los eventos de un trabajo en directo, por SSE

@@ -172,7 +172,7 @@ export function titleFromPrompt(prompt: string): string {
   return cleanTitle(words || 'trabajo sin título');
 }
 
-function cleanTitle(text: string): string {
+export function cleanTitle(text: string): string {
   return text
     .replace(/^["'«»\s]+|["'«».\s]+$/g, '')
     .replace(/\s+/g, ' ')
@@ -241,6 +241,20 @@ export class TitleService {
     this.#deps.db.prepare(
       "UPDATE workspaces SET title = ?, title_source = 'user', titled_at = ?, updated_at = ? WHERE id = ?",
     ).run(cleanTitle(title), at, at, workspaceId);
+  }
+
+  namedByUser(workspaceId: string): boolean { return this.#read(workspaceId)?.title_source === 'user'; }
+
+  /** El que pone la IA cuando se le pide. Devuelve el que había, o null si lo escribió una persona. */
+  setByAi(workspaceId: string, title: string): { title: string | null; source: string } | null {
+    const row = this.#read(workspaceId);
+    return row && this.#write(workspaceId, cleanTitle(title)) ? { title: row.title, source: row.title_source } : null;
+  }
+
+  /** Deja el nombre que había, si el de ahora sigue siendo el que se puso. */
+  restore(workspaceId: string, written: string, previous: { title: string | null; source: string }): void {
+    this.#deps.db.prepare("UPDATE workspaces SET title = ?, title_source = ? WHERE id = ? AND title = ? AND title_source = 'auto'")
+      .run(previous.title, previous.source, workspaceId, cleanTitle(written));
   }
 
   /**

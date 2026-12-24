@@ -22,6 +22,14 @@ if (argv[0] === 'auth' && argv[1] === 'status') {
   process.exit(0);
 }
 
+// Una pregunta suelta, sin guardar sesión: el encargo entra por la entrada y sale un único JSON.
+if (argv.includes('--no-session-persistence')) {
+  const { oneShotAnswer, readStdin } = await import('./one-shot.mjs');
+  const { text, error } = oneShotAnswer(await readStdin());
+  process.stdout.write(`${JSON.stringify({ type: 'result', is_error: Boolean(error), result: error ?? text })}\n`);
+  process.exit(error ? 1 : 0);
+}
+
 const promptIndex = argv.indexOf('-p');
 // Con `--input-format stream-json` el encargo no va en la línea de comandos: llega por la entrada.
 const streaming = argv.includes('--input-format');

@@ -17,7 +17,7 @@
  */
 import type { JSX } from 'react';
 import {
-  AtSign, Fingerprint, Handshake, KeyRound, Lock, NotebookPen, Reply, ScrollText, UserPlus,
+  Asterisk, AtSign, Fingerprint, Handshake, KeyRound, Lock, NotebookPen, Reply, ScrollText, UserPlus,
   Activity, Ban, Bell, BellDot, BellOff, BellRing, Boxes, Cable, ChevronDown, ChevronLeft,
   ChevronRight, ChevronUp, Cpu, ChevronsDown, Check, CircleCheck, CircleHelp, CircleSlash,
   CircleStop, CircleX, Clock, Copy, Download, ExternalLink, Eye, FolderOpen, Gauge, GitFork,
@@ -26,7 +26,7 @@ import {
   ShieldAlert, ShieldCheck, ShieldOff, Sparkles, SquareTerminal, Timer, TimerOff, TriangleAlert,
   Wrench, X, Zap, Braces, Folder, Info, OctagonAlert, Trash2, CheckCheck, Smartphone, Webhook,
   Bot, ArrowDown, ArrowLeft, ArrowUp, Ellipsis, FileText, Globe, Image, MessagesSquare, Monitor,
-  Moon, Quote, Square, Sun, Users, type LucideIcon,
+  Moon, Quote, Square, Sun, Users, type LucideIcon, Undo2, WandSparkles,
 } from 'lucide-react';
 import type { AlertImportance, AlertOriginKind, PermissionProfile, RunStatus } from '@jarvis/contracts';
 import type { StepClass } from './activity.js';
@@ -150,7 +150,7 @@ export const ALERT_ORIGIN_ICON: Record<AlertOriginKind, LucideIcon> = {
 
 /** Cada agente con su forma: en una lista de sesiones se distinguen sin leer el nombre. */
 export const PROVIDER_ICON: Record<string, LucideIcon> = {
-  claude: Sparkles,
+  claude: Asterisk,
   codex: Braces,
   opencode: Boxes,
 };
@@ -221,6 +221,10 @@ export const ACTION_ICON = {
   context: NotebookPen,
   agreements: Handshake,
   aside: MessagesSquare,
+  /** Lo que hace una IA a petición: buscar, y poner nombre u ordenar un texto. */
+  aiSearch: Sparkles,
+  aiWrite: WandSparkles,
+  undo: Undo2,
   themeAuto: Monitor,
   themeLight: Sun,
   themeDark: Moon,

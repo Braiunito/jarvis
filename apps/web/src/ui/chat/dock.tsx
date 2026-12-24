@@ -13,13 +13,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Attachment, PermissionProfile, Provider, Run } from '@jarvis/contracts';
 import { useRunStream } from '../../api/run-stream.js';
 import { useCreateRun, useSaveDraft, useSendNow, useTarget } from '../../api/queries.js';
+import { usePolish } from '../ai/polish.jsx';
 import { announce } from '../announce.jsx';
 import { ErrorNote } from '../bits.jsx';
 import { Choices } from '../choices.jsx';
 import { Composer } from '../composer.jsx';
 import type { Engine } from '../engine.js';
 import { attachForkContext, decodeForkDraft, encodeForkDraft } from '../fork-metadata.js';
-import { ACTION_ICON, Glyph, PERMISSION_ICON, STATUS_ICON } from '../icons.jsx';
+import { ACTION_ICON, Glyph, PERMISSION_ICON, RUN_STATUS_ICON, STATUS_ICON } from '../icons.jsx';
 import { effortLabel, engineLabel, isRunLive, modelLabel, PERMISSION } from '../labels.js';
 import { EffortPicker, isUsableModel, ModelPicker } from '../model-picker.jsx';
 import { readPermissionPreference, savePermissionPreference } from '../permission-preference.js';
@@ -108,6 +109,8 @@ export function Dock({ workspaceId, provider, host, runs, draft, attachments, en
     pending.current = { save: store, timer: window.setTimeout(() => { pending.current = null; store(); }, 600) };
   };
 
+  const polish = usePolish(body, write);
+
   // ---- mandar ----
   const sent = useRef(0);
   const live = runs.find((run) => isRunLive(run.status) && run.status !== 'queued');
@@ -170,6 +173,7 @@ export function Dock({ workspaceId, provider, host, runs, draft, attachments, en
       ) : null}
       {context ? <p className="dock-note"><Glyph icon={ACTION_ICON.fork} size={14} />Lleva el contexto de la conversación original</p> : null}
       {elsewhere ? <p className="dock-note"><Glyph icon={STATUS_ICON.host} size={14} />Se ejecuta desde {elsewhere}, trabajando sobre {host}</p> : null}
+      {polish.note}
       <Composer value={body} onChange={write} onSubmit={() => void send(body)} onFiles={tray.add}
         placeholder={live ? 'Añade algo más…' : '¿Qué quieres que haga?'} label="Qué quieres que haga el agente"
         submitLabel="Enviar" submitting={createRun.isPending} disabled={tray.busy || !modelOk} allowEmpty={tray.ready.length > 0}
@@ -183,6 +187,8 @@ export function Dock({ workspaceId, provider, host, runs, draft, attachments, en
             <span className="visually-hidden">Modelo: </span><span className="truncate">{engineText}</span>{level ? <span className="picker-extra">{effortLabel(level)}</span> : null}
           </button>
           <span className="grow" />
+          {polish.offered || polish.busy ? <button type="button" className="icon-btn polish" aria-label={polish.busy ? 'Ordenando el mensaje…' : 'Ordenar el mensaje con IA'} title="Ordenar el mensaje con IA: más claro, sin perder nada" disabled={polish.busy} onClick={polish.run}>
+            <Glyph icon={polish.busy ? RUN_STATUS_ICON.running : ACTION_ICON.aiWrite} size={18} className={polish.busy ? 'spin' : undefined} /></button> : null}
         </>} />
       <ErrorNote error={createRun.error ?? sendNow.error ?? (target.error && !live ? target.error : null)} />
 

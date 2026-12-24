@@ -12,6 +12,7 @@ export interface WorkspaceRow {
   cwd: string | null;
   source_root: string | null;
   title: string | null;
+  title_source: string;
   created_by: string;
   created_at: string;
   updated_at: string;
@@ -31,6 +32,7 @@ export const toWorkspace = (row: WorkspaceRow): Workspace => ({
   cwd: row.cwd,
   sourceRoot: row.source_root,
   title: row.title,
+  titledByUser: row.title_source === 'user',
   createdBy: row.created_by,
   createdAt: row.created_at,
   updatedAt: row.updated_at,

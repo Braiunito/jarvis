@@ -4,6 +4,17 @@ Todas las entradas describen **qué cambió para quien usa esto**, no qué fiche
 
 ## [0.1.0] — en curso · migración desde LiteChat
 
+### Añadido — tus suscripciones de IA, al servicio de Jarvis (2026-12-24)
+
+- **Renombrar.** La varita de Sesiones y la de Trabajo ponen un nombre corto y reconocible a todo lo que se ve
+  en esa lista. Enseña el antes y el después y se deshace. Los nombres que escribiste tú no se tocan.
+- **Buscar con IA.** Describe lo que recuerdas —«lo del login que fallaba en la app del gimnasio»— y te dice qué
+  sesiones o trabajos encajan, y por qué. Está junto a la lupa, en «Ir a» y cuando una búsqueda no encuentra nada.
+- **Ordenar el mensaje.** Con un mensaje largo o dictado, la varita de la caja lo deja claro antes de mandarlo.
+- **Preguntas rápidas** en «Preguntar aparte»: «Ponme al día», «¿Qué falta?» y «¿Qué cambió?».
+- Usa Claude, Codex u OpenCode, los que estén abiertos en el bastión, y **no crea sesiones ni trabajos**.
+  *(Opcional: que cada trabajo que termine se nombre solo. Migración 35: volver a la versión anterior exige restaurar la copia.)*
+
 ### Cambiado — la consola, rehecha para el teléfono y para ver lo que pasa (2026-12-24)
 
 - **Se ve lo que hace el agente.** Cada trabajo es una cinta: un tramo por cada cosa que hizo, con su
@@ -28,6 +39,7 @@ Todas las entradas describen **qué cambió para quien usa esto**, no qué fiche
 
 ### Arreglado (2026-12-24)
 
+- En el teléfono, el botón de borrar la búsqueda quedaba encima del de tu cuenta.
 - Tras enviar, la conversación podía quedarse en «En cola» con el agente ya trabajando.
 - Un corte del servidor —un despliegue— dejaba quieta para siempre la pantalla abierta: ahora se
   vuelve a conectar sola, en un trabajo y en una sala.

@@ -25,6 +25,12 @@ const outside = (event: { clientX: number; clientY: number }, dialog: HTMLElemen
   return event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
 };
 
+/** Para el botón que sustituye a otro que tenía el foco: lo recoge si se quedó en ninguna parte. */
+export const catchFocus = (element: HTMLElement | null): void => {
+  const at = document.activeElement;
+  if (element && (at === document.body || at instanceof HTMLDialogElement)) element.focus({ preventScroll: true });
+};
+
 export interface SheetProps {
   open: boolean;
   onClose: () => void;

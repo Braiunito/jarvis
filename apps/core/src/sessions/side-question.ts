@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isModelId, JarvisError, readMessage, type RunEvent, type TranscriptMessage, type Workspace } from '@jarvis/contracts';
 import { remoteScript, sshExec, sshFailureReason } from '@jarvis/agent-adapters';
+import { NoAnswer, readAnswer } from '../ai/engines.js';
 import type { CoreServices } from '../services.js';
 
 const MAX_CONTEXT = 48_000;
@@ -19,28 +20,14 @@ export function sideContext(messages: TranscriptMessage[], events: RunEvent[], a
   return [...lines, ...(activePrompt ? [`Petición del trabajo en curso (vista previa): ${activePrompt}`] : []), ...recent].join('\n\n').slice(-MAX_CONTEXT);
 }
 
+/**
+ * No es la de `ai/engines.ts`: ésta corre en la máquina de la sesión y con su cuenta, que puede depender
+ * de sus ajustes y llevar una versión que no conozca las opciones nuevas.
+ */
 export function sideInvocation(provider: string, model?: string): string[] {
   if (provider === 'codex') return ['codex', 'exec', '--ephemeral', '--ignore-user-config', '--disable', 'shell_tool', '--disable', 'unified_exec', '--disable', 'apps', '--sandbox', 'read-only', '--skip-git-repo-check', '--json', ...(model ? ['--model', model] : []), '-'];
   if (provider === 'claude') return ['claude', '--print', '--no-session-persistence', '--tools', '', '--strict-mcp-config', '--output-format', 'json', ...(model ? ['--model', model] : [])];
   throw new JarvisError('BAD_REQUEST', 'La pregunta lateral está disponible para Codex y Claude.');
-}
-
-export function sideAnswer(provider: string, output: string): string {
-  if (provider === 'claude') {
-    const result = JSON.parse(output) as { result?: unknown; is_error?: boolean };
-    if (result.is_error || typeof result.result !== 'string' || !result.result.trim()) throw new Error(typeof result.result === 'string' ? result.result : 'El agente no devolvió una respuesta.');
-    return result.result;
-  }
-  let text = '';
-  for (const line of output.split('\n')) {
-    try {
-      const event = JSON.parse(line) as { type?: string; item?: { type?: string; text?: string }; error?: { message?: string } };
-      if (event.type === 'item.completed' && event.item?.type === 'agent_message' && event.item.text) text = event.item.text;
-      if (event.type === 'turn.failed') throw new Error(event.error?.message ?? 'El agente no pudo responder.');
-    } catch (error) { if (error instanceof SyntaxError) continue; throw error; }
-  }
-  if (!text.trim()) throw new Error('El agente no devolvió una respuesta.');
-  return text;
 }
 
 export class SideQuestions {
@@ -50,7 +37,7 @@ export class SideQuestions {
   start(workspace: Workspace, owner: string, question: unknown, model: unknown): string {
     if (typeof question !== 'string' || !question.trim() || question.length > 4000) throw new JarvisError('BAD_REQUEST', 'Escribe una pregunta de hasta 4000 caracteres.');
     if (model !== undefined && (typeof model !== 'string' || !isModelId(model))) throw new JarvisError('BAD_REQUEST', 'El modelo no es válido.');
-    sideInvocation(workspace.ref.provider, model as string | undefined);
+    sideInvocation(workspace.ref.provider);
     for (const [id, job] of this.jobs) if (Date.now() - job.created > TTL) this.jobs.delete(id);
     if ([...this.jobs.values()].filter((job) => job.owner === owner && job.status === 'running').length >= 2) throw new JarvisError('BAD_REQUEST', 'Ya hay dos preguntas laterales en curso.');
     const id = randomUUID();
@@ -79,8 +66,10 @@ export class SideQuestions {
       if (workspace.sourceRoot && target.executionHost === workspace.ref.host) env[workspace.ref.provider === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR'] = workspace.sourceRoot;
       const command = remoteScript({ argv: sideInvocation(workspace.ref.provider, model), env, pathExtra: this.services.sshConfig.remotePath, execFinal: true });
       const result = await sshExec({ host: target.executionHost, command, config: this.services.sshConfig }, { input: prompt, timeoutMs: 120_000 });
-      if (result.code !== 0) throw new Error(sshFailureReason(result));
-      job.answer = sideAnswer(workspace.ref.provider, result.stdout).slice(0, 40_000);
+      try { job.answer = readAnswer(workspace.ref.provider, result.stdout).slice(0, 40_000); } catch (error) {
+        if (error instanceof NoAnswer && result.code !== 0) throw new Error(sshFailureReason(result));
+        throw error;
+      }
       job.status = 'completed';
     } catch (error) {
       job.error = error instanceof Error ? error.message.slice(0, 500) : 'No se pudo responder la pregunta lateral.';
