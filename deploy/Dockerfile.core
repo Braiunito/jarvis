@@ -52,6 +52,10 @@ COPY --from=build /app/package.json ./
 # `bin/jarvis backup` falla con MODULE_NOT_FOUND y remata con un consejo que no se puede seguir.
 COPY scripts ./scripts
 
+# El programa que ve vídeos y escucha audios. El core no lo ejecuta aquí: se lo manda a la máquina que
+# tiene la suscripción, que así no necesita tenerlo instalado (MEDIA-01).
+COPY skills/jarvis-media/jarvis-media ./skills/jarvis-media/jarvis-media
+
 # Un usuario sin privilegios; el volumen de datos es suyo.
 RUN mkdir -p /var/lib/jarvis-core && chown -R node:node /var/lib/jarvis-core /app
 USER node

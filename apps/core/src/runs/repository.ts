@@ -43,6 +43,7 @@ export interface RunRow {
   title: string | null;
   acknowledged_by: string | null;
   starts_session: number | null;
+  media: number;
   effort: string | null;
   reported_model: string | null;
   reported_effort: string | null;
@@ -120,6 +121,7 @@ export interface NewRunRecord {
   deadlineAt: string | null;
   /** Estrena la conversación en vez de continuarla. */
   startsSession?: boolean;
+  media?: boolean;
 }
 
 export interface EventInput {
@@ -142,13 +144,13 @@ export class RunRepository {
       (id, workspace_id, created_by, provider, session_id, prompt, work_host, execution_host,
        strategy, strategy_reason, cwd, permission_profile, model, status, attempt, parent_run_id,
        remote_name, remote_spool_dir, remote_cursor_bytes, last_event_seq, created_at, deadline_at,
-       starts_session, effort)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, 0, -1, ?, ?, ?, ?)`).run(
+       starts_session, effort, media)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, 0, -1, ?, ?, ?, ?, ?)`).run(
       record.id, record.workspaceId, record.createdBy, record.provider, record.sessionId,
       record.prompt, record.workHost, record.executionHost, record.strategy, record.strategyReason,
       record.cwd, record.permissionProfile, record.model, record.attempt, record.parentRunId,
       record.remoteName, record.remoteSpoolDir, record.createdAt, record.deadlineAt,
-      record.startsSession ? 1 : 0, record.effort ?? null,
+      record.startsSession ? 1 : 0, record.effort ?? null, record.media ? 1 : 0,
     );
   }
 

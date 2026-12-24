@@ -113,6 +113,8 @@ services:
       JARVIS_AI_CLAUDE_MODEL: ${JARVIS_AI_CLAUDE_MODEL:-haiku}
       JARVIS_AI_CODEX_MODEL: ${JARVIS_AI_CODEX_MODEL:-}
       JARVIS_AI_OPENCODE_MODEL: ${JARVIS_AI_OPENCODE_MODEL:-}
+      # Con qué modelo ve los vídeos y escucha los audios que le pasan los agentes. Vacío, GPT-6.3 Astra.
+      JARVIS_MEDIA_MODEL: ${JARVIS_MEDIA_MODEL:-}
       # Las notificaciones push. El core sale a los servicios de push de cada navegador (FCM,
       # Mozilla, Apple) firmando con VAPID; el par lo genera él si no se fija aquí.
       JARVIS_PUSH_SUBJECT: ${JARVIS_PUSH_SUBJECT:-mailto:jarvis@localhost.localdomain}

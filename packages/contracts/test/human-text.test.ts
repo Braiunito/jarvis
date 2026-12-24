@@ -42,6 +42,7 @@ describe('lo que inyecta el arnés se va, y lo escrito en el mismo mensaje no', 
     expect(text('mira el log\n\n<jarvis_canvas_instructions>x</jarvis_canvas_instructions>\n\n<jarvis_room_instructions>y</jarvis_room_instructions>')).toBe('mira el log');
     expect(text('mira el log\n\n<jarvis_canvas_instructions>\nJarvis puede mostrar')).toBe('mira el log');
     expect(humanLine('mira el log <jarvis_canvas_instructions> Jarvis pue')).toBe('mira el log');
+    expect(text('mira el vídeo\n\n<jarvis_medios>usa ver_medio</jarvis_medios>\n\n<jarvis_canvas_instructions>x</jarvis_canvas_instructions>')).toBe('mira el vídeo');
     expect(humanLine('mira el log <jarvis_canv')).toBe('mira el log');
     expect(humanLine('mira el log <jarvis_canvas_instructions> a </jarvis_canvas_instructions> <jarvis_room_instructions> b')).toBe('mira el log');
     expect(humanLine('mira el log <jarvis_canvas_instructions> a </jarvis_canvas_instructions> <jarvis_room')).toBe('mira el log');

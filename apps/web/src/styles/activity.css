@@ -53,9 +53,19 @@ button.step-line:hover { background: var(--tint); }
 .steps-more { width: 100%; min-height: 32px; padding: 4px 6px 4px 36px; border-radius: var(--r-s); color: var(--soft); font-size: 0.875rem; font-weight: 600; }
 .steps-more:hover { background: var(--tint); color: var(--ink); }
 @media (pointer: coarse) { .steps-more { min-height: 44px; } }
+.step-report { margin: 0 6px 8px 36px; }
 .step-detail { display: grid; gap: 8px; padding: 2px 6px 10px 36px; }
 .raw figcaption { display: flex; align-items: center; justify-content: space-between; font-size: 0.8125rem; font-weight: 600; color: var(--soft); }
 .raw pre { margin: 0; max-height: 280px; overflow: auto; padding: 9px 11px; border-radius: var(--r-s); background: var(--sunken); font-family: var(--font-mono); font-size: 0.8125rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; overscroll-behavior: contain; }
+
+/* ---- lo que se vio en un vídeo ---- */
+.media-report { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.media-wanted { color: var(--soft); overflow-wrap: anywhere; }
+.media-frame { margin: 0; display: grid; gap: 6px; }
+.media-frame img { display: block; width: auto; max-width: 100%; max-height: 60svh; border-radius: var(--r-m, var(--r-s)); background: var(--sunken); }
+.media-frame figcaption { font-size: 0.875rem; color: var(--soft); overflow-wrap: anywhere; }
+.media-frame time { margin-right: 8px; font-family: var(--font-tight); font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+.media-files { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /* La marca lleva los mismos colores que la cinta. */
 .brand-mark { stroke-width: 2; stroke-linejoin: round; }

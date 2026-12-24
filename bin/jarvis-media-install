@@ -1,0 +1,14 @@
+#!/bin/sh
+# Pone la skill jarvis-media para Claude, Codex y OpenCode en esta máquina, y el programa en el PATH.
+# Se puede repetir: deja la versión de este repositorio. Ver docs/media.md.
+set -eu
+from="$(cd "$(dirname "$0")/../skills/jarvis-media" && pwd)"
+for home in "$HOME/.claude" "$HOME/.codex" "$HOME/.agents"; do
+  mkdir -p "$home/skills/jarvis-media"
+  install -m 644 "$from/SKILL.md" "$home/skills/jarvis-media/SKILL.md"
+  install -m 755 "$from/jarvis-media" "$home/skills/jarvis-media/jarvis-media"
+done
+mkdir -p "$HOME/.local/bin"
+install -m 755 "$from/jarvis-media" "$HOME/.local/bin/jarvis-media"
+echo "jarvis-media instalado para Claude, Codex y OpenCode."
+for tool in ffmpeg ffprobe codex; do command -v "$tool" >/dev/null || echo "Falta $tool." >&2; done

@@ -15,6 +15,7 @@ function appServer() {
   const now = () => Math.floor(Date.now() / 1000);
   let pending = '';
   let threadId = 'thread-new';
+  let ephemerals = 0;
   const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
   const notify = (method, params) => emit({ method, params: { threadId, turnId: 'turn-1', ...params } });
   const step = async (item, end, ms) => {
@@ -35,6 +36,22 @@ function appServer() {
     notify('item/completed', { completedAtMs: Date.now(), item: { id: 'say_1', type: 'agentMessage', text: `listo: ${prompt.slice(0, 120)}` } });
     notify('turn/completed', { turn: { id: 'turn-1', status: 'completed', error: null } });
   };
+  /**
+   * Un turno con formato pedido, como los de `jarvis-media`: la transcripción o el informe.
+   * `@@sin-cuota` en el pedido lo hace fallar, y `@@lento` tardar.
+   */
+  const structured = async ({ threadId: thread, input, outputSchema }) => {
+    const said = input.map((item) => item.text ?? `[${item.type}]`).join('\n');
+    const finish = (turn) => emit({ method: 'turn/completed', params: { threadId: thread, turn: { id: 'turn-1', ...turn } } });
+    if (said.includes('@@lento')) await wait(3000);
+    if (said.includes('@@sin-cuota')) { finish({ status: 'failed', error: { message: 'Usage limit reached' } }); return; }
+    const answer = outputSchema.properties.tramos
+      ? { tramos: [{ t: '00:01', voz: '', texto: 'Hola, esto es una prueba.' }, { t: '00:04', voz: '', texto: 'El pedido sale el martes.' }] }
+      : { informe: `Se dice que **el pedido sale el martes** (00:04).\n\n{{rótulo azul}}\n\nVi ${said.split('[localImage]').length - 1} fotogramas.`, mirar: [], guardar: [{ t: '00:02', nombre: 'rótulo azul', que: 'Un rótulo azul que dice «Pedidos»' }] };
+    emit({ method: 'item/completed', params: { threadId: thread, turnId: 'turn-1', item: { id: 'say', type: 'agentMessage', text: JSON.stringify(answer) } } });
+    emit({ method: 'thread/tokenUsage/updated', params: { threadId: thread, tokenUsage: { total: { totalTokens: 1200 } } } });
+    finish({ status: 'completed', error: null });
+  };
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (chunk) => {
     pending += chunk;
@@ -47,11 +64,12 @@ function appServer() {
       if (message.method === 'initialize') {
         emit({ id: message.id, result: { userAgent: 'codex-cli/0.149 (falso)' } });
       } else if (message.method === 'thread/start' || message.method === 'thread/resume') {
-        threadId = message.params?.threadId ?? threadId;
+        threadId = message.params?.threadId ?? (message.params?.ephemeral ? `thread-${ephemerals += 1}` : threadId);
         emit({ id: message.id, result: { thread: { id: threadId }, model: message.params?.model ?? 'gpt-5-codex', reasoningEffort: 'medium' } });
       } else if (message.method === 'turn/start') {
         emit({ id: message.id, result: { turn: { id: 'turn-1', status: 'inProgress' } } });
-        void turn(message.params?.input?.[0]?.text ?? '');
+        if (message.params?.outputSchema) void structured(message.params);
+        else void turn(message.params?.input?.[0]?.text ?? '');
       } else if (message.method === 'turn/steer') {
         emit({ id: message.id, result: { turnId: 'turn-1' } });
       } else if (message.method === 'account/read') {

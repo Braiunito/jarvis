@@ -46,7 +46,13 @@ let port = 0;
 
 beforeAll(async () => {
   // 1 · El core falso coge el puerto que haya libre.
-  mudo = createServer(() => { /* acepta, guarda silencio */ });
+  mudo = createServer((req, res) => {
+    // Acepta y guarda silencio, salvo a lo que se le sube: eso lo lee entero y contesta.
+    if (!req.url?.startsWith('/api/attachments')) return;
+    let bytes = 0;
+    req.on('data', (chunk: Buffer) => { bytes += chunk.length; });
+    req.on('end', () => { res.writeHead(201, { 'content-type': 'application/json' }); res.end(JSON.stringify({ bytes })); });
+  });
   await new Promise<void>((resolve) => mudo.listen(0, '127.0.0.1', () => resolve()));
   const suyo = mudo.address() as AddressInfo;
   process.env['JARVIS_CORE_URL'] = `http://127.0.0.1:${suyo.port}`;
@@ -82,6 +88,24 @@ describe('N12 · el core que acepta y calla', () => {
     // El mensaje distingue «no llegué» de «llegué y no contestó», que se diagnostican distinto.
     expect(body.error?.message).toContain('did not answer');
   });
+
+  it('subir algo que tarda más que el plazo no se corta mientras siga llegando', async () => {
+    const parts = 8;
+    const body = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        for (let part = 0; part < parts; part += 1) {
+          controller.enqueue(new Uint8Array(1024));
+          await new Promise((resolve) => { setTimeout(resolve, config.coreTimeoutMs / 4); });
+        }
+        controller.close();
+      },
+    });
+    const response = await fetch(`http://127.0.0.1:${port}/api/attachments?name=demo.mp4`, {
+      method: 'POST', body, duplex: 'half',
+      headers: { cookie: `${SESSION_COOKIE}=${session.issue(user)}`, origin: config.origins[0]!, 'content-type': 'application/octet-stream' },
+    } as RequestInit);
+    expect([response.status, await response.json()]).toEqual([201, { bytes: parts * 1024 }]);
+  }, 15_000);
 
   it('un upgrade que no se completa corta con 504 en vez de dejar el socket abierto', async () => {
     const respuesta = await new Promise<string>((resolve, reject) => {

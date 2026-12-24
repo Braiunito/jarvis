@@ -30,6 +30,9 @@ export interface SpoolLayout {
   pid: string;
   cancel: string;
   wrapper: string;
+  /** Lo que el agente pide ver, una petición por línea, y dónde se le deja (MEDIA-01). */
+  asks: string;
+  media: string;
   tmuxName: string;
 }
 
@@ -47,6 +50,8 @@ export function spoolLayout(root: string, runId: string): SpoolLayout {
     pid: `${dir}/pid`,
     cancel: `${dir}/cancel`,
     wrapper: `${dir}/wrapper.sh`,
+    asks: `${dir}/asks.ndjson`,
+    media: `${dir}/media`,
     tmuxName: tmuxRunName(runId),
   };
 }
@@ -112,6 +117,12 @@ publish "$STATE" "\\"$FINISHED\\"" "$CODE"
 `;
 };
 
+/** Un nombre dentro del spool: nunca una ruta. */
+const spoolName = (name: string): string => {
+  if (!/^[a-z][a-z0-9._-]*$/.test(name)) throw new RunnerError(`unusable spool file name: ${name}`);
+  return name;
+};
+
 const b64 = (text: string): string => Buffer.from(text, 'utf8').toString('base64');
 
 /**
@@ -122,8 +133,10 @@ const b64 = (text: string): string => Buffer.from(text, 'utf8').toString('base64
  * el agente, que es la peor forma de fallar.
  */
 export function buildPrepareCommand({
-  layout, meta, agentCommand, cwd, files = {},
+  layout, meta, agentCommand, cwd, files = {}, dirs = [],
 }: {
+  /** Carpetas que tienen que existir en el spool antes de que el agente arranque. */
+  dirs?: string[];
   /** Ficheros de trabajo que el comando del agente espera encontrar en el spool. */
   files?: Record<string, string>;
   layout: SpoolLayout;
@@ -143,8 +156,9 @@ export function buildPrepareCommand({
     `chmod 700 ${shellQuote(layout.wrapper)}`,
     `touch ${shellQuote(layout.events)} ${shellQuote(layout.stderr)}`,
     `chmod 600 ${shellQuote(layout.events)} ${shellQuote(layout.stderr)}`,
+    ...dirs.map((name) => `mkdir -p ${shellQuote(`${layout.dir}/${spoolName(name)}`)}`),
     ...Object.entries(files).flatMap(([name, content]) => {
-      if (!/^[a-z][a-z0-9._-]*$/.test(name)) throw new RunnerError(`unusable spool file name: ${name}`);
+      spoolName(name);
       const path = shellQuote(`${layout.dir}/${name}`);
       return [`printf '%s' ${shellQuote(b64(content))} | base64 -d > ${path}`, `chmod 600 ${path}`];
     }),
@@ -177,8 +191,8 @@ export function parsePrepareOutput(stdout: string): PrepareOutcome {
  * el core, el segundo es identidad pública. Confundirlos es lo que produce duplicados.
  */
 export function buildPollCommand({
-  layout, offset, maxBytes = 512 * 1024, stderrTailBytes = 2048,
-}: { layout: SpoolLayout; offset: number; maxBytes?: number; stderrTailBytes?: number }): string {
+  layout, offset, maxBytes = 512 * 1024, stderrTailBytes = 2048, asksMaxBytes = 64 * 1024,
+}: { layout: SpoolLayout; offset: number; maxBytes?: number; stderrTailBytes?: number; asksMaxBytes?: number }): string {
   if (!Number.isSafeInteger(offset) || offset < 0) throw new RunnerError('offset must be a non-negative integer');
   const events = shellQuote(layout.events);
   return [
@@ -187,8 +201,9 @@ export function buildPollCommand({
     // La cola de stderr viaja siempre: cuando un run falla sin escribir un solo evento, esto es
     // lo único que explica por qué, y pedirlo después sería una segunda vuelta que puede no llegar.
     `ERR=$(tail -c ${stderrTailBytes} ${shellQuote(layout.stderr)} 2>/dev/null | base64 | tr -d '\\n' || true)`,
+    `ASKS=$(head -c ${asksMaxBytes} ${shellQuote(layout.asks)} 2>/dev/null | base64 | tr -d '\\n' || true)`,
     `if tmux has-session -t ${shellQuote(`=${layout.tmuxName}`)} 2>/dev/null; then ALIVE=1; else ALIVE=0; fi`,
-    `printf '${SPOOL_MARKER}\\nsize %s\\nalive %s\\nstatus %s\\nstderr %s\\ndata\\n' "$SIZE" "$ALIVE" "$${'{'}STATUS:--}" "$${'{'}ERR:--}"`,
+    `printf '${SPOOL_MARKER}\\nsize %s\\nalive %s\\nstatus %s\\nstderr %s\\nasks %s\\ndata\\n' "$SIZE" "$ALIVE" "$${'{'}STATUS:--}" "$${'{'}ERR:--}" "$${'{'}ASKS:--}"`,
     `tail -c +${offset + 1} ${events} 2>/dev/null | head -c ${maxBytes} || true`,
   ].join('\n');
 }
@@ -208,6 +223,8 @@ export interface PollResult {
   status: RemoteStatus | null;
   /** Cola de `stderr.log`, para poder explicar un fallo que no llegó a producir eventos. */
   stderr: string;
+  /** Lo que el agente ha pedido ver, en NDJSON y desde el principio: quien lo lee descarta lo repetido. */
+  asks: string;
   chunk: string;
 }
 
@@ -224,12 +241,16 @@ export function parsePollOutput(stdout: string): PollResult {
   let alive = false;
   let status: RemoteStatus | null = null;
   let stderr = '';
+  let asks = '';
   for (const line of header.split('\n')) {
     if (line.startsWith('size ')) size = Number(line.slice(5).trim()) || 0;
     else if (line.startsWith('alive ')) alive = line.slice(6).trim() === '1';
     else if (line.startsWith('stderr ')) {
       const encoded = line.slice(7).trim();
       if (encoded && encoded !== '-') stderr = Buffer.from(encoded, 'base64').toString('utf8');
+    } else if (line.startsWith('asks ')) {
+      const encoded = line.slice(5).trim();
+      if (encoded && encoded !== '-') asks = Buffer.from(encoded, 'base64').toString('utf8');
     } else if (line.startsWith('status ')) {
       const encoded = line.slice(7).trim();
       if (encoded && encoded !== '-') {
@@ -243,7 +264,7 @@ export function parsePollOutput(stdout: string): PollResult {
       }
     }
   }
-  return { size, alive, status, stderr, chunk };
+  return { size, alive, status, stderr, asks, chunk };
 }
 
 /**

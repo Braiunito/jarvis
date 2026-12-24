@@ -298,6 +298,8 @@ export class RunSupervisor {
     if (isTerminalStatus(current.status)) return;
 
     const remoteState = poll.status?.state ?? null;
+    // Lo que el agente espera que alguien vea por él. Si ya no corre, no lo espera nadie.
+    if (poll.asks && poll.alive && (!remoteState || remoteState === 'running') && current.status !== 'cancelling') runs.noteAsks(current, poll.asks);
     const cursorRow = repository.row(run.id);
     const drained = cursorRow ? cursorRow.remote_cursor_bytes >= poll.size : false;
 

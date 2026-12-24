@@ -189,6 +189,8 @@ export const CreateRunRequest = Type.Object({
   model: Type.Optional(Type.Union([ModelId, Type.Null()])),
   effort: Type.Optional(Type.Union([Effort, Type.Null()])),
   attachmentIds: Type.Optional(Type.Array(Type.String())),
+  /** Pedirle al agente que vea o escuche los vídeos y audios de este mensaje (MEDIA-01). */
+  media: Type.Optional(Type.Boolean()),
   /*
    * Aquí **no** hay `startsSession`, y su ausencia es la garantía.
    *

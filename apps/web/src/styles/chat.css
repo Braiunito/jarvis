@@ -163,6 +163,7 @@
 .composer-row { display: flex; align-items: center; gap: 2px; padding: 0 6px 6px; min-width: 0; }
 .composer-row .icon-btn { width: 40px; height: 40px; color: var(--soft); }
 .composer-clip { cursor: pointer; }
+.composer-row .media-toggle[aria-pressed="true"] { background: var(--tint-strong); color: var(--mine); }
 .composer-clip:focus-within { outline: 2px solid var(--focus); outline-offset: -2px; }
 .picker {
   --tone: var(--soft);
@@ -176,8 +177,14 @@
 .picker.engine { flex: 0 1 auto; min-width: 44px; margin-left: 6px; }
 .picker-extra { font-weight: 500; opacity: 0.85; }
 .composer-row > .grow { flex: 1 0 4px; }
-/* Con un botón más en la fila, las píldoras ceden su aire antes que el nombre del modelo. */
-@media (max-width: 479px) { .composer-row:has(.polish) { gap: 0; } .composer-row:has(.polish) .picker { padding: 0 8px; gap: 4px; } .composer-row:has(.polish) .picker.engine { margin-left: 2px; } }
+/* En el teléfono los botones y las píldoras ceden su aire antes que el nombre del modelo; con uno más, el permiso se queda en su icono y su color. */
+@media (max-width: 479px) {
+  .composer-row { gap: 0; }
+  .composer-row .icon-btn { width: 36px; }
+  .composer-row .picker { padding: 0 9px; gap: 4px; }
+  .composer-row .picker.engine { margin-left: 4px; }
+  .composer-row:has(.polish) .picker-permission { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
 @media (pointer: coarse) {
   .composer-row .picker { position: relative; min-height: 36px; }
   .composer-row .picker::after { content: ""; position: absolute; inset: -4px 0; }

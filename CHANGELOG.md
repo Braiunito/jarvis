@@ -4,6 +4,18 @@ Todas las entradas describen **qué cambió para quien usa esto**, no qué fiche
 
 ## [0.1.0] — en curso · migración desde LiteChat
 
+### Añadido — ver vídeos y escuchar audios (2026-12-24)
+
+- **Cualquier agente puede ver un vídeo.** Claude, Codex y OpenCode se lo pasan a GPT-6.3 Astra, con tu suscripción, y
+  reciben una carpeta: informe, transcripción con tiempos y los fotogramas que hagan falta. Lo hacen solos cuando lo
+  necesitan.
+- **O se lo pides tú**, con el botón de la claqueta en la caja de escribir. Se enciende solo al adjuntar un vídeo o un
+  audio.
+- **Abrir el informe**, desde el paso en la conversación, con sus fotogramas y la transcripción para bajar.
+- **Adjuntos de hasta 500 MiB** si son vídeo o audio; lo demás sigue en 20.
+- **También en la terminal**: la skill `jarvis-media` (`bin/jarvis-media-install`). *(docs/media.md. Migración 37: volver a la
+  versión anterior exige restaurar la copia.)*
+
 ### Añadido — tu WhatsApp, sólo para leer (2026-12-24)
 
 - **Una sección nueva.** Vinculas una cuenta como en WhatsApp Web, le pones nombre y queda abierta en el servidor:

@@ -4,7 +4,12 @@
  *
  * El comportamiento se dirige desde el propio prompt para que un test end-to-end pueda pedir un
  * fallo o un cuelgue sin canales laterales: `@@fail`, `@@hang`, `@@slow:<n>`, `@@big:<kib>`.
+ * `@@medio <ruta>` manda ver ese fichero con la herramienta de Jarvis; `@@medio adjunto`, el primero que venga.
  */
+import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+
 const argv = process.argv.slice(2);
 
 /**
@@ -106,6 +111,30 @@ function interactive() {
   setInterval(() => {}, 60_000);
 }
 
+/** Llama a la herramienta de verdad, por MCP, como la CLI: si no se la dieron o no está aprobada, no puede. */
+async function callMedia(args) {
+  const option = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : '');
+  const no = (text) => ({ content: [{ type: 'text', text }], isError: true });
+  if (!option('--mcp-config')) return no('No such tool available: mcp__jarvis__ver_medio');
+  if (option('--allowedTools') !== 'mcp__jarvis__ver_medio') return no('Permission denied');
+  const { command, args: serverArgs } = JSON.parse(readFileSync(option('--mcp-config'), 'utf8')).mcpServers.jarvis;
+  const server = spawn(command, serverArgs, { stdio: ['pipe', 'pipe', 'inherit'] });
+  const lines = createInterface({ input: server.stdout });
+  const send = (record) => server.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...record })}\n`);
+  send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-falso', version: '1' } } });
+  for await (const line of lines) {
+    const record = JSON.parse(line);
+    if (record.id === 1) {
+      send({ method: 'notifications/initialized' });
+      send({ id: 2, method: 'tools/call', params: { name: 'ver_medio', arguments: args } });
+    } else if (record.id === 2) {
+      server.stdin.end();
+      return record.result;
+    }
+  }
+  return no('the server closed');
+}
+
 async function main() {
   if (promptIndex === -1) {
     interactive();
@@ -161,6 +190,15 @@ async function main() {
       id: 'tu_big', name: 'Bash', input: { command: 'cat huge.log' } }] } });
     emit({ type: 'user', session_id: sessionId, message: { content: [{ type: 'tool_result',
       tool_use_id: 'tu_big', content: 'x'.repeat(big * 1024) }] } });
+  }
+
+  const medio = /@@medio (\S+)(?: (.+))?/.exec(prompt);
+  if (medio) {
+    const ruta = medio[1] === 'adjunto' ? /^- ".*" \(.*\): (\/\S+)$/m.exec(prompt)?.[1] ?? '' : medio[1];
+    const input = { ruta, que: medio[2] ?? 'qué se dice' };
+    emit({ type: 'assistant', session_id: sessionId, message: { content: [{ type: 'tool_use', id: 'tu_medio', name: 'mcp__jarvis__ver_medio', input }] } });
+    const { content, isError } = await callMedia(input);
+    emit({ type: 'user', session_id: sessionId, message: { content: [{ type: 'tool_result', tool_use_id: 'tu_medio', content, is_error: isError }] } });
   }
 
   emit({ type: 'assistant', session_id: sessionId,

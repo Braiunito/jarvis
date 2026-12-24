@@ -55,12 +55,12 @@ export class RemoteRunner {
     }
   }
 
-  async prepare({ host, runId, meta, agentCommand, cwd, spoolRoot, files }: {
+  async prepare({ host, runId, meta, agentCommand, cwd, spoolRoot, files, dirs }: {
     host: string; runId: string; meta: RunnerMeta; agentCommand: string; cwd: string | null; spoolRoot?: string;
-    files?: Record<string, string>;
+    files?: Record<string, string>; dirs?: string[];
   }): Promise<{ outcome: PrepareOutcome; layout: SpoolLayout }> {
     const layout = this.layout(runId, spoolRoot);
-    const command = buildPrepareCommand({ layout, meta, agentCommand, cwd, ...(files ? { files } : {}) });
+    const command = buildPrepareCommand({ layout, meta, agentCommand, cwd, ...(files ? { files } : {}), ...(dirs ? { dirs } : {}) });
     const result = await this.#exec(host, command, 60_000);
     if (result.code !== 0) {
       const reason = sshFailureReason(result);

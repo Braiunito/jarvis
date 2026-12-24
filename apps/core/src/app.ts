@@ -16,6 +16,7 @@ import { registerSessionRoutes } from './sessions/routes.js';
 import { registerWorkspaceRoutes } from './workspaces/routes.js';
 import { registerRunRoutes } from './runs/routes.js';
 import { registerAttachmentRoutes } from './attachments/routes.js';
+import { registerMediaRoutes } from './media/routes.js';
 import { registerUsageRoutes } from './usage/routes.js';
 import { registerHealthRoutes } from './health/routes.js';
 import { registerTerminalRoutes } from './terminal/routes.js';
@@ -137,6 +138,7 @@ export function buildApp({ services, logger = false, trustAllIdentities = false 
   registerWorkspaceRoutes(app, services);
   registerRunRoutes(app, services);
   registerAttachmentRoutes(app, services);
+  registerMediaRoutes(app, services);
   registerMachineRoomRoutes(app, services);
   registerUsageRoutes(app, services);
   registerTerminalRoutes(app, services);

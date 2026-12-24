@@ -52,4 +52,6 @@ Así lo usa [WhatsApp](whatsapp.md), con sus propias rutas: sus tareas llevan co
 Lo que llega dentro de un prompt son datos de otros: se marca como tal y **la respuesta se valida siempre** antes
 de usarla (`readNames`, `readMatches`). En la web, `useAiTask` guarda la tarea fuera de la hoja que la lanzó.
 
+Ver vídeos y escuchar audios es otro servicio sobre la misma cuenta: [media.md](media.md).
+
 «Preguntar aparte» (`/btw`) no pasa por aquí: corre en la máquina de su sesión, con su cuenta.

@@ -9,9 +9,9 @@
  * Los tipos y los `seq` son los mismos que los del registro completo: es el mismo evento con menos
  * dentro, así que quien lo lee no necesita otro lector.
  */
-import type { RunEvent } from '@jarvis/contracts';
+import { mediaIdIn, type RunEvent } from '@jarvis/contracts';
 
-const INPUT_KEYS = ['description', 'command', 'file_path', 'notebook_path', 'path', 'pattern', 'query', 'url', 'subject', 'skill', 'name'] as const;
+const INPUT_KEYS = ['description', 'command', 'file_path', 'notebook_path', 'path', 'pattern', 'query', 'url', 'subject', 'skill', 'name', 'ruta', 'que'] as const;
 const RAW_KEYS = [
   'subtype', 'task_id', 'tool_use_id', 'is_backgrounded', 'status', 'duration_ms', 'last_tool_name',
   'attempt', 'max_retries', 'error_status', 'tool_name', 'compact_result',
@@ -47,9 +47,12 @@ function outlinePayload(type: string, value: unknown): unknown {
   switch (type) {
     case 'agent.tool': {
       const tool = record(payload['tool']);
+      // De lo que contestó sólo hace falta saber si dejó un informe que se pueda abrir.
+      const media = typeof tool['output'] === 'string' ? mediaIdIn(tool['output']) : null;
       return {
         tool: {
           ...pick(tool, ['id', 'name', 'status', 'hint']),
+          ...(media ? { media } : {}),
           ...(tool['input'] === undefined ? {} : { input: toolInput(tool['input']) }),
         },
       };

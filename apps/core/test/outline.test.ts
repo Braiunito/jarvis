@@ -16,6 +16,14 @@ describe('outline', () => {
     expect(end!.payload).toEqual({ tool: { id: 'a', status: 'error' } });
   });
 
+  it('de un vídeo visto pasa qué informe abrir, y no el informe', () => {
+    const [, end] = outline([
+      ev(0, 'agent.tool', { tool: { id: 'a', name: 'mcp__jarvis__ver_medio', status: 'started', input: { ruta: '/a.mp4', que: 'qué falla' } } }),
+      ev(1, 'agent.tool', { tool: { id: 'a', status: 'completed', output: 'El informe.\n\nCarpeta: /s/runs/r1/media/0123456789abcdef\n- informe.md' } }),
+    ]);
+    expect(end!.payload).toEqual({ tool: { id: 'a', status: 'completed', media: '0123456789abcdef' } });
+  });
+
   it('entiende la orden de Codex como lista y la recorta', () => {
     const [event] = outline([ev(0, 'agent.tool', { tool: { name: 'shell', status: 'completed', input: ['bash', '-lc', `echo ${'a'.repeat(500)}`] } })]);
     const input = (event!.payload as { tool: { input: string[] } }).tool.input;

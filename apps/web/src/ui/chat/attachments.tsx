@@ -7,7 +7,9 @@
  */
 import type { JSX } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { LucideIcon } from 'lucide-react';
 import type { Attachment } from '@jarvis/contracts';
+import { isMediaFile } from '@jarvis/contracts/media';
 import { useUploadAttachment } from '../../api/queries.js';
 import { ACTION_ICON, Glyph } from '../icons.jsx';
 import { formatBytes } from './turn.jsx';
@@ -85,7 +87,7 @@ export function AttachmentStrip({ tray }: { tray: AttachmentTray }): JSX.Element
         const preview = tray.preview(file.id);
         return (
           <li key={file.id} className={`tray-item ${off ? 'off' : ''}`} title={file.displayName}>
-            <Thumb preview={preview} image={file.mimeType.startsWith('image/')} />
+            <Thumb preview={preview} icon={iconOf(file.displayName, file.mimeType)} />
             <span className="tray-text"><span className="truncate">{file.displayName}</span><small>{off ? 'No se envía' : formatBytes(file.sizeBytes)}</small></span>
             <button type="button" className="icon-btn" aria-label={`${off ? 'Incluir' : 'Quitar'} ${file.displayName}`} onClick={() => tray.toggle(file.id)}>
               <Glyph icon={off ? ACTION_ICON.new : ACTION_ICON.reject} size={16} />
@@ -95,7 +97,7 @@ export function AttachmentStrip({ tray }: { tray: AttachmentTray }): JSX.Element
       })}
       {tray.uploads.map((item) => (
         <li key={item.key} className={`tray-item ${item.error ? 'failed' : 'uploading'}`} title={item.error ?? item.file.name}>
-          <Thumb preview={item.preview} image={item.file.type.startsWith('image/')} />
+          <Thumb preview={item.preview} icon={iconOf(item.file.name, item.file.type)} />
           <span className="tray-text"><span className="truncate">{item.file.name}</span>
             {item.error ? <small role="alert">{item.error}</small> : <progress max={1} value={item.progress} aria-label={`Subiendo ${item.file.name}`} />}</span>
           {item.error ? <button type="button" className="icon-btn" aria-label={`Volver a subir ${item.file.name}`} onClick={() => tray.retry(item.key)}><Glyph icon={ACTION_ICON.retry} size={16} /></button> : null}
@@ -106,6 +108,8 @@ export function AttachmentStrip({ tray }: { tray: AttachmentTray }): JSX.Element
   );
 }
 
-const Thumb = ({ preview, image }: { preview: string | null; image: boolean }): JSX.Element => (preview
+const iconOf = (name: string, mime: string): LucideIcon => (mime.startsWith('image/') ? ACTION_ICON.image : isMediaFile(name, mime) ? ACTION_ICON.media : ACTION_ICON.attach);
+
+const Thumb = ({ preview, icon }: { preview: string | null; icon: LucideIcon }): JSX.Element => (preview
   ? <img className="tray-thumb" src={preview} alt="" />
-  : <span className="tray-thumb"><Glyph icon={image ? ACTION_ICON.image : ACTION_ICON.attach} size={17} /></span>);
+  : <span className="tray-thumb"><Glyph icon={icon} size={17} /></span>);

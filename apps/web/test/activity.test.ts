@@ -27,6 +27,17 @@ describe('readActivity', () => {
     expect(steps[0]).toMatchObject({ cls: 'read', status: 'ok' });
   });
 
+  it('un vídeo que mandó ver se cuenta por lo que pidió, y dice qué informe se abre', () => {
+    const input = { ruta: '/srv/demo.mp4', que: 'dónde falla' };
+    const running = readActivity([start(1, 'a', 'mcp__jarvis__ver_medio', input)]).steps[0]!;
+    expect([running.cls, running.doing, running.target, running.media]).toEqual(['read', 'Viendo y escuchando', 'dónde falla', '']);
+    const whole = readActivity([start(1, 'a', 'mcp__jarvis__ver_medio', input), end(60, 'a', 'completed', 'x\n\nCarpeta: /s/r1/media/0123456789abcdef\n- informe.md')]).steps[0]!;
+    expect([stepLabel(whole), whole.media]).toEqual(['Vio y escuchó dónde falla', '0123456789abcdef']);
+    const outlined = readActivity([start(1, 'a', 'jarvis_ver_medio', input), ev(60, 'agent.tool', { tool: { id: 'a', status: 'completed', media: '0123456789abcdef' } })]).steps[0]!;
+    expect(outlined.media).toBe('0123456789abcdef');
+    expect(readActivity([start(1, 'b', 'Read', { file_path: '/a' }), end(2, 'b', 'completed', '/s/media/0123456789abcdef')]).steps[0]!.media).toBeUndefined();
+  });
+
   it('un trabajo compactado conserva qué herramientas usó', () => {
     const { steps } = readActivity([
       ev(1, 'agent.tool', { compacted: true, digest: 'sha256:x', originalBytes: 9000, summary: 'Edit: a.ts', tool: { id: 'a', name: 'Edit', status: 'started', hint: '/srv/app/src/a.ts' } }),

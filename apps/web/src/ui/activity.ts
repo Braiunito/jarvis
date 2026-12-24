@@ -15,6 +15,7 @@
  */
 import type { RunEvent } from '@jarvis/contracts';
 import { assistantNotice, readMessage } from '@jarvis/contracts/human-text';
+import { isMediaTool, mediaIdIn } from '@jarvis/contracts/media';
 
 /** La clase de un paso decide su color y su forma en la cinta. */
 export type StepClass = 'read' | 'edit' | 'run' | 'web' | 'agent' | 'other' | 'think';
@@ -40,6 +41,8 @@ export interface Step {
   background: boolean;
   /** Lo último que contó un agente encargado o una tarea larga. */
   progress: string | null;
+  /** Mandó ver un vídeo o un audio: `''` mientras lo ven, y después el informe que se puede abrir. */
+  media?: string;
 }
 
 export type FlowItem =
@@ -116,6 +119,7 @@ function shell(input: unknown, hint: string): Told {
 /** Qué hizo una herramienta, en palabras. Lo que no se conoce se cuenta por su nombre. */
 export function tellTool(name: string, input: unknown, hint = ''): Told {
   const data = bag(input);
+  if (isMediaTool(name)) return told('read', 'Vio y escuchó', 'Viendo y escuchando', str(data['que']) || str(data['ruta']) || hint);
   const path = shortPath(str(data['file_path']) || str(data['notebook_path']) || str(data['path']) || (hint.includes('/') && !hint.includes(' ') ? hint : ''));
   switch (name) {
     case 'Read': case 'NotebookRead': return told('read', 'Leyó', 'Leyendo', path || hint);
@@ -284,6 +288,7 @@ export function readActivity(events: readonly RunEvent[]): Activity {
       key: id || `e${event.seq}`, seq: event.seq, ...words, status, from: at, to: status === 'running' ? null : at,
       input: inputText(input), output: outputText(tool['output']), truncated: tool['truncated'] === true,
       background: bag(input)['run_in_background'] === true, progress: null,
+      ...(isMediaTool(str(tool['name'])) ? { media: reportOf(tool) } : {}),
     };
     if (id) byTool.set(id, step);
     addStep(step);
@@ -291,6 +296,7 @@ export function readActivity(events: readonly RunEvent[]): Activity {
     function finish(target: Step): void {
       // Codex no dice qué busca hasta que ha buscado.
       if (!target.target && str(tool['name'])) target.target = tellTool(str(tool['name']), tool['input'], str(tool['hint'])).target;
+      if (target.media === '') target.media = reportOf(tool);
       target.output = outputText(tool['output']) ?? target.output;
       target.truncated ||= tool['truncated'] === true;
       if (status === 'running') return;
@@ -336,6 +342,8 @@ export function readActivity(events: readonly RunEvent[]): Activity {
 
   return { items, steps, from, last, outcome, model };
 }
+
+const reportOf = (tool: Bag): string => str(tool['media']) || (mediaIdIn(typeof tool['output'] === 'string' ? tool['output'] : '') ?? '');
 
 function parsePreview(preview: unknown): unknown {
   // Una entrada recortada llega como el principio de su JSON: lo primero suele ser justo la ruta.

@@ -11,6 +11,7 @@
 import type { JSX } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Attachment, PermissionProfile, Provider, Run } from '@jarvis/contracts';
+import { isMediaFile } from '@jarvis/contracts/media';
 import { useRunStream } from '../../api/run-stream.js';
 import { useCreateRun, useSaveDraft, useSendNow, useTarget } from '../../api/queries.js';
 import { usePolish } from '../ai/polish.jsx';
@@ -79,6 +80,9 @@ export function Dock({ workspaceId, provider, host, runs, draft, attachments, en
   const sendNow = useSendNow();
   const saveDraft = useSaveDraft(workspaceId);
   const tray = useAttachments(workspaceId, attachments);
+  // Con un vídeo o un audio adjunto se enciende solo; lo que se toque manda hasta que el mensaje salga.
+  const [media, setMedia] = useState<boolean | null>(null);
+  const watch = media ?? tray.ready.some((file) => isMediaFile(file.displayName, file.mimeType));
 
   // ---- el borrador ----
   const [restored] = useState(() => {
@@ -135,14 +139,16 @@ export function Dock({ workspaceId, provider, host, runs, draft, attachments, en
       const { run } = await createRun.mutateAsync({
         prompt,
         permissionProfile: profile,
-        idempotencyKey: `${workspaceId}:${version.current}:${sent.current}:${fingerprint(JSON.stringify([prompt, profile, model, effort, attachmentIds]))}`,
+        idempotencyKey: `${workspaceId}:${version.current}:${sent.current}:${fingerprint(JSON.stringify([prompt, profile, model, effort, attachmentIds, ...(watch ? ['media'] : [])]))}`,
         ...(model ? { model } : {}),
         ...(effort ? { effort } : {}),
         ...(attachmentIds.length ? { attachmentIds } : {}),
+        ...(watch ? { media: true } : {}),
       });
       // El borrador sólo se limpia cuando el servidor ya tiene el trabajo.
       sent.current += 1;
       setContext(null);
+      setMedia(null);
       writeMirror(workspaceId, null);
       saveDraft.mutate({ body: '', expectedVersion: version.current });
       announce('Mensaje enviado');
@@ -173,6 +179,7 @@ export function Dock({ workspaceId, provider, host, runs, draft, attachments, en
       ) : null}
       {context ? <p className="dock-note"><Glyph icon={ACTION_ICON.fork} size={14} />Lleva el contexto de la conversación original</p> : null}
       {elsewhere ? <p className="dock-note"><Glyph icon={STATUS_ICON.host} size={14} />Se ejecuta desde {elsewhere}, trabajando sobre {host}</p> : null}
+      {watch ? <p className="dock-note"><Glyph icon={ACTION_ICON.media} size={14} />GPT-6.3 Astra verá y escuchará los vídeos y audios de este mensaje</p> : null}
       {polish.note}
       <Composer value={body} onChange={write} onSubmit={() => void send(body)} onFiles={tray.add}
         placeholder={live ? 'Añade algo más…' : '¿Qué quieres que haga?'} label="Qué quieres que haga el agente"
@@ -180,8 +187,9 @@ export function Dock({ workspaceId, provider, host, runs, draft, attachments, en
         before={<AttachmentStrip tray={tray} />}
         controls={<>
           <button type="button" className="icon-btn" aria-label="Atajos" title="Atajos" onClick={() => setSheet('phrases')}><Glyph icon={ACTION_ICON.phrases} size={18} /></button>
+          <button type="button" className="icon-btn media-toggle" aria-label="Ver y escuchar vídeos y audios" title="Ver y escuchar vídeos y audios" aria-pressed={watch} onClick={() => setMedia(!watch)}><Glyph icon={ACTION_ICON.media} size={18} /></button>
           <button ref={permissionButton} type="button" className={`picker ${permission.tone}`} aria-haspopup="dialog" title={permission.help} onClick={() => setSheet('permission')}>
-            <Glyph icon={PERMISSION_ICON[profile]} size={15} /><span className="visually-hidden">Permiso: </span><span>{permission.name}</span>
+            <Glyph icon={PERMISSION_ICON[profile]} size={15} /><span className="visually-hidden">Permiso: </span><span className="picker-permission">{permission.name}</span>
           </button>
           <button ref={engineButton} type="button" className="picker engine" aria-haspopup="dialog" title={engineLabel(model || engine.model, level, provider)} onClick={() => setSheet('engine')}>
             <span className="visually-hidden">Modelo: </span><span className="truncate">{engineText}</span>{level ? <span className="picker-extra">{effortLabel(level)}</span> : null}

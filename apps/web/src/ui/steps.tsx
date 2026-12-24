@@ -10,6 +10,7 @@ import { useState } from 'react';
 import { clock, type Step } from './activity.js';
 import { CopyButton } from './bits.jsx';
 import { ACTION_ICON, Glyph, STEP_ICON } from './icons.jsx';
+import { MediaSheet } from './media-sheet.jsx';
 import { useNow } from './use-now.js';
 
 /** Más pasos que éstos seguidos se resumen: los primeros, y el resto a un toque. */
@@ -38,6 +39,7 @@ export function StepList({ steps, live = false }: { steps: Step[]; live?: boolea
 
 function StepRow({ step }: { step: Step }): JSX.Element {
   const [open, setOpen] = useState(false);
+  const [report, setReport] = useState(false);
   const running = step.status === 'running';
   const now = useNow(running);
   const ms = (step.to ?? now) - step.from;
@@ -56,6 +58,10 @@ function StepRow({ step }: { step: Step }): JSX.Element {
       {detail
         ? <button type="button" className="step-line" aria-expanded={open} onClick={() => setOpen((value) => !value)}>{line}</button>
         : <div className="step-line">{line}</div>}
+      {step.media ? <>
+        <button type="button" className="btn small step-report" onClick={() => setReport(true)}>Abrir el informe</button>
+        <MediaSheet id={step.media} open={report} onClose={() => setReport(false)} />
+      </> : null}
       {open ? (
         <div className="step-detail">
           {step.input ? <Raw label="Pidió" text={step.input} /> : null}

@@ -28,6 +28,7 @@ import { RunService } from './runs/service.js';
 import { RunSupervisor } from './runs/supervisor.js';
 import { RetentionSupervisor } from './runs/retention.js';
 import { AttachmentService } from './attachments/service.js';
+import { MediaService } from './media/service.js';
 import { UsageService } from './usage/service.js';
 import { HealthService } from './health/service.js';
 import { TerminalService } from './terminal/service.js';
@@ -61,6 +62,8 @@ export interface CoreServices {
   supervisor: RunSupervisor;
   retention: RetentionSupervisor;
   attachments: AttachmentService;
+  /** Quien ve los vídeos y escucha los audios que le pasan los agentes. */
+  media: MediaService;
   usage: UsageService;
   health: HealthService;
   terminal: TerminalService;
@@ -126,6 +129,12 @@ export function buildServices(options: BuildServicesOptions = {}): CoreServices 
   const attachments = new AttachmentService({
     db, clock, sshConfig, root: config.attachmentRoot,
     maxBytes: config.attachmentMaxBytes, quotaBytes: config.attachmentQuotaBytes, ttlMs: config.attachmentTtlMs,
+    mediaMaxBytes: config.attachmentMediaMaxBytes, mediaQuotaBytes: config.attachmentMediaQuotaBytes,
+  });
+  const media = new MediaService({
+    db, clock, sshConfig, host: config.aiHost, model: config.mediaModel, remotePath: config.remotePath,
+    nameOf: (path) => attachments.nameOf(path),
+    onWarn: (message) => console.warn(`[jarvis] ${message}`),
   });
 
   /**
@@ -138,7 +147,7 @@ export function buildServices(options: BuildServicesOptions = {}): CoreServices 
   });
 
   const runs = new RunService({
-    repository: runRepository, runner, workspaces, capabilities, bus, audit, clock, sshConfig, attachments,
+    repository: runRepository, runner, workspaces, capabilities, bus, audit, clock, sshConfig, attachments, media,
     cwd: cwdResolver,
     limits: {
       maxConcurrentRuns: config.maxConcurrentRuns,
@@ -283,13 +292,14 @@ export function buildServices(options: BuildServicesOptions = {}): CoreServices 
 
   return {
     config, db, clock, sshConfig, audit, capabilities, workspaceRepository, workspaces, cwdResolver,
-    index, sessions, fleet, runRepository, runs, supervisor, attachments, usage, health, terminal,
+    index, sessions, fleet, runRepository, runs, supervisor, attachments, media, usage, health, terminal,
     retention, imports, titles, ai, naming, finder, metrics, alerts, healthWatch, whatsapp, whatsappReader,
     close() {
       supervisor.stop();
       retention.stop();
       healthWatch.stop();
       whatsapp.stop();
+      media.stop();
       db.close();
     },
   };

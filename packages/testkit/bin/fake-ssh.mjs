@@ -10,6 +10,7 @@
  *   bastion  claude, codex, opencode, tmux, git, python3
  *   serverB  tmux, git, python3 — sin CLI de agente: fuerza estrategia A
  *   serverC  claude, git, python3 — sin tmux
+ *   studio   codex, ffmpeg, python3 — sin tmux: sólo ve vídeos y escucha audios
  *   deadhost rechaza la conexión (código 255, como ssh)
  *
  * Raíz de trabajo: $JARVIS_FAKE_SSH_ROOT (por defecto /tmp/jarvis-fake-ssh).
@@ -24,9 +25,10 @@ const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = process.env.JARVIS_FAKE_SSH_ROOT || '/tmp/jarvis-fake-ssh';
 
 const HOSTS = {
-  bastion: { agents: ['claude', 'codex', 'opencode'], tmux: true },
+  bastion: { agents: ['claude', 'codex', 'opencode'], tmux: true, media: true },
   serverB: { agents: [], tmux: true },
   serverC: { agents: ['claude'], tmux: false },
+  studio: { agents: ['codex'], tmux: false, media: true },
 };
 
 const argv = process.argv.slice(2);
@@ -78,7 +80,7 @@ const link = (target, path) => {
 // se consigue enlazando a mano lo que ese host declara tener.
 const POSIX_TOOLS = ['sh', 'base64', 'find', 'grep', 'tail', 'head', 'wc', 'cat', 'date', 'mv',
   'rm', 'mkdir', 'chmod', 'touch', 'kill', 'env', 'sleep', 'tr', 'ls', 'sed', 'dirname',
-  'xargs', 'stat', 'cut', 'wait',
+  'xargs', 'stat', 'cut', 'wait', 'tar',
   // `script` y `timeout` son los que le dan un TTY desechable al sondeo de cuota: sin ellos ese
   // camino se salta entero y en local parece que la cuenta no tiene datos.
   'script', 'timeout'];
@@ -108,6 +110,7 @@ if (spec.tmux) {
 for (const agent of spec.agents) {
   link(join(here, 'agents', `${agent}.mjs`), join(homeBin, agent));
 }
+for (const tool of spec.media ? ['ffmpeg', 'ffprobe'] : []) link(join(here, 'media', `${tool}.mjs`), join(homeBin, tool));
 try { chmodSync(binDir, 0o755); } catch { /* no importa */ }
 
 /**

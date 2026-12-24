@@ -347,6 +347,41 @@ test('adjuntar, dejar fuera, volver a incluir y mandarlo con el trabajo', async 
   await expect(sheet(page).locator('.detail-files')).toContainText('notas.txt');
 });
 
+test('un vídeo adjunto se manda a ver, y su informe se abre con sus fotogramas', async ({ page }) => {
+  await openSession(page, 'timeout del pool');
+  const watch = page.getByRole('button', { name: 'Ver y escuchar vídeos y audios' });
+  const note = page.getByText('GPT-6.3 Astra verá y escuchará');
+  await expect(watch).toHaveAttribute('aria-pressed', 'false');
+  await page.getByLabel('Adjuntar ficheros').setInputFiles({ name: 'demo.mp4', mimeType: 'video/mp4', buffer: Buffer.from('un vídeo') });
+  // Se enciende solo; se puede apagar, y volver a encender.
+  await expect(watch).toHaveAttribute('aria-pressed', 'true', { timeout: 20_000 });
+  await expect(note).toBeVisible();
+  await watch.click();
+  await expect(note).toHaveCount(0);
+  await watch.click();
+  // Con un botón más, la fila de la caja sigue cabiendo.
+  const row = page.locator('.composer-row');
+  expect(await row.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+
+  const sent = page.waitForRequest((request) => request.url().endsWith('/api/runs') && request.method() === 'POST');
+  await page.getByLabel(PROMPT).fill('@@medio adjunto cuándo sale el pedido');
+  await page.getByRole('button', { name: 'Enviar', exact: true }).click();
+  expect((await sent).postDataJSON()).toMatchObject({ media: true });
+  await expect(watch).toHaveAttribute('aria-pressed', 'false');
+
+  const turn = page.locator('.turn').last();
+  await expect(turn).toContainText('respuesta a:', { timeout: 30_000 });
+  const steps = turn.locator('.ribbon-row');
+  if (await steps.getAttribute('aria-expanded') === 'false') await steps.click();
+  await turn.getByRole('button', { name: 'Abrir el informe' }).click();
+  await expect(sheet(page)).toContainText('demo.mp4');
+  await expect(sheet(page)).toContainText('el pedido sale el martes');
+  const frame = sheet(page).getByRole('img', { name: 'Un rótulo azul que dice «Pedidos»' });
+  await expect.poll(() => frame.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  await expect(sheet(page).getByRole('link', { name: 'Transcripción' })).toBeVisible();
+  await closeSheet(page);
+});
+
 test('bifurcar abre otra pestaña con la conversación hasta ahí', async ({ page, context }) => {
   await openSession(page, 'timeout del pool');
   const opened = context.waitForEvent('page');

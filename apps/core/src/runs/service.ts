@@ -15,7 +15,7 @@ import type {
 } from '@jarvis/contracts';
 import { canTransition, canInject, isEffortFor, isModelId, isTerminalStatus, JarvisError, PERMISSION_PROFILES } from '@jarvis/contracts';
 import {
-  BRIDGE_SCRIPT, explainResumeFailure, getAdapter, remoteScript, resolveTarget, strategyPreamble, tmuxRunName,
+  BRIDGE_SCRIPT, explainResumeFailure, getAdapter, mediaToolLaunch, remoteScript, resolveTarget, strategyPreamble, tmuxRunName,
   type BridgeRequest, type CapabilityCache, type RunnerMeta, type SshConfig,
 } from '@jarvis/agent-adapters';
 import type { Clock } from '../platform/clock.js';
@@ -27,6 +27,7 @@ import type { RunEventBus } from './events-bus.js';
 import type { EventInput, RunRepository } from './repository.js';
 import type { RemoteRunner } from './remote-runner.js';
 import type { AttachmentService } from '../attachments/service.js';
+import { mediaPrompt, type MediaService } from '../media/service.js';
 import { ROOM_INSTRUCTIONS } from './room-instructions.js';
 
 export interface RunServiceDeps {
@@ -39,6 +40,8 @@ export interface RunServiceDeps {
   clock: Clock;
   sshConfig: SshConfig;
   attachments?: AttachmentService;
+  /** Quien ve los vídeos y escucha los audios que piden los agentes (MEDIA-01). */
+  media?: Pick<MediaService, 'available' | 'note' | 'release'>;
   /**
    * Encuentra el directorio de una sesión cuyo workspace no lo sabe (TEC-11). Opcional: sin él
    * todo sigue funcionando, sólo que una sesión sin `cwd` volverá a fallar con «no encuentro esa
@@ -226,6 +229,7 @@ export class RunService {
       model: request.model ?? null,
       effort: request.effort ?? null,
       attachmentIds: request.attachmentIds ?? [],
+      ...(request.media === true ? { media: true } : {}),
       user: user.userId,
     })).digest('hex');
 
@@ -313,6 +317,7 @@ export class RunService {
       parentRunId: null,
       remoteName: tmuxRunName(runId),
       startsSession: startsSession,
+      media: request.media === true,
       remoteSpoolDir: this.#deps.runner.layout(runId, spoolRoot).dir,
       createdAt: at,
       deadlineAt: new Date(clock.nowMs() + limits.runTimeoutMs).toISOString(),
@@ -464,6 +469,7 @@ export class RunService {
      */
     const steered = Boolean(repository.row(runId)?.steered_into_run_id);
     if (isTerminalStatus(to)) {
+      this.#deps.media?.release(runId);
       this.#settleSteering(runId);
       if (this.#deps.attachments && !steered) {
         // Los adjuntos de un run terminado ya no le hacen falta a nadie.
@@ -530,7 +536,10 @@ export class RunService {
     if (!canInject(run, target)) {
       throw conflict('el turno en marcha no admite este mensaje a mitad de camino');
     }
-    const text = [this.#deps.attachments?.promptFor(runId), row.prompt].filter(Boolean).join('\n\n');
+    const text = [
+      this.#deps.attachments?.promptFor(runId), row.prompt,
+      row.media ? mediaPrompt(await this.#mediaReady(target.executionHost), true) : null,
+    ].filter(Boolean).join('\n\n');
     // Se reserva antes de salir hacia la máquina: la confirmación puede llegar antes que la respuesta.
     if (!repository.claimSteer(runId, target.id)) return this.require(runId);
     audit();
@@ -611,8 +620,11 @@ export class RunService {
    * Con `bridgeDir`, la CLI corre detrás del puente y el turno admite mensajes nuevos; sin él, se
    * lanza directamente con el encargo en la línea de comandos.
    */
-  buildAgent(run: Run, prompt: string, attachmentContext: string | null, bridgeDir: string | null): {
-    command: string; files?: Record<string, string>;
+  buildAgent(run: Run, prompt: string, attachmentContext: string | null, bridgeDir: string | null, { mediaDir = null, mediaContext = null }: {
+    /** El spool donde vive la herramienta de ver vídeos y escuchar audios, si la tiene. */
+    mediaDir?: string | null; mediaContext?: string | null;
+  } = {}): {
+    command: string; injectable: boolean; files?: Record<string, string>; dirs?: string[];
   } {
     const adapter = getAdapter(run.provider);
     const preamble = strategyPreamble({
@@ -625,7 +637,7 @@ export class RunService {
     const canvasInstructions = `<jarvis_canvas_instructions>
 Jarvis puede mostrar visuales HTML interactivos como canvas dentro del chat. Cuando un visual ayude o el usuario lo solicite, inclúyelo en tu respuesta dentro de un bloque Markdown con lenguaje jarvis-canvas: empieza con \`\`\`jarvis-canvas y termina con \`\`\`. Incluye HTML autocontenido con CSS y JavaScript en línea. El canvas corre aislado, sin acceso a red ni a archivos de Jarvis. El contenido se conserva en la conversación.
 </jarvis_canvas_instructions>`;
-    const finalPrompt = [preamble, attachmentContext, prompt, canvasInstructions, ROOM_INSTRUCTIONS].filter(Boolean).join('\n\n');
+    const finalPrompt = [preamble, attachmentContext, prompt, mediaContext, canvasInstructions, ROOM_INSTRUCTIONS].filter(Boolean).join('\n\n');
 
     // Bajo estrategia A el agente corre en el bastión y la sesión pertenece a otra máquina: su
     // transcript no está aquí, así que `--resume` fallaría y `sourceRoot` apuntaría a un path del
@@ -647,6 +659,8 @@ Jarvis puede mostrar visuales HTML interactivos como canvas dentro del chat. Cua
       effort: run.effort ?? null,
       resume,
     });
+    const media = mediaDir ? mediaToolLaunch(run.provider, mediaDir) : null;
+    if (media && run.provider !== 'codex') argv.push(...media.argv);
     let request: BridgeRequest | null = null;
     if (bridgeDir && run.provider === 'claude') {
       // El encargo es el argumento que sigue a `-p`: por el puente entra por la entrada.
@@ -654,7 +668,7 @@ Jarvis puede mostrar visuales HTML interactivos como canvas dentro del chat. Cua
     } else if (bridgeDir && run.provider === 'codex') {
       request = {
         provider: 'codex',
-        argv: ['codex', 'app-server'],
+        argv: ['codex', 'app-server', ...(media?.argv ?? [])],
         prompt: finalPrompt,
         codex: {
           threadId: resume ? run.sessionId : null,
@@ -667,16 +681,31 @@ Jarvis puede mostrar visuales HTML interactivos como canvas dentro del chat. Cua
     const command = remoteScript({
       argv: request ? ['python3', `${bridgeDir}/bridge.py`, bridgeDir as string] : argv,
       cwd: run.cwd,
-      env,
+      env: { ...env, ...media?.env },
       pathExtra: this.#deps.limits.remotePath,
       stdinFromNull: true,
       // El PID que se publica tiene que ser el del agente (o el del puente, que le pasa las
       // señales), no el de un shell intermedio: es el que recibe la señal de «parar».
       execFinal: true,
     });
-    return request
-      ? { command, files: { 'bridge.py': BRIDGE_SCRIPT, 'request.json': JSON.stringify(request) } }
-      : { command };
+    return {
+      command,
+      injectable: Boolean(request),
+      files: { ...media?.files, ...(request ? { 'bridge.py': BRIDGE_SCRIPT, 'request.json': JSON.stringify(request) } : {}) },
+      dirs: media?.dirs ?? [],
+    };
+  }
+
+  /** Si un agente de esa máquina puede mandar ver un vídeo: la herramienta es Python, y hace falta quien mire. */
+  async #mediaReady(host: string): Promise<boolean> {
+    if (!this.#deps.media || !(await this.#deps.capabilities.detect(host)).binaries['python3']) return false;
+    return this.#deps.media.available();
+  }
+
+  /** Lo que un trabajo en marcha ha pedido ver. */
+  noteAsks(run: Run, asks: string): void {
+    const spoolRoot = this.#spoolRootOf(run);
+    this.#deps.media?.note(run, this.#deps.runner.layout(run.id, spoolRoot).dir, asks);
   }
 
   async prepare(runId: string): Promise<Run> {
@@ -728,14 +757,17 @@ Jarvis puede mostrar visuales HTML interactivos como canvas dentro del chat. Cua
 
     try {
       // OpenCode no tiene por dónde recibir un mensaje a mitad de turno; los otros dos, sí.
-      const bridged = (run.provider === 'claude' || run.provider === 'codex')
-        && Boolean((await this.#deps.capabilities.detect(run.executionHost)).binaries['python3']);
-      const agent = this.buildAgent(run, row.prompt, attachmentContext,
-        bridged ? runner.layout(runId, spoolRoot).dir : null);
-      repository.setInjectable(runId, Boolean(agent.files));
+      const python = Boolean((await this.#deps.capabilities.detect(run.executionHost)).binaries['python3']);
+      const bridged = (run.provider === 'claude' || run.provider === 'codex') && python;
+      const spoolDir = runner.layout(runId, spoolRoot).dir;
+      const media = await this.#mediaReady(run.executionHost);
+      const agent = this.buildAgent(run, row.prompt, attachmentContext, bridged ? spoolDir : null, {
+        mediaDir: media ? spoolDir : null, mediaContext: mediaPrompt(media, row.media === 1),
+      });
+      repository.setInjectable(runId, agent.injectable);
       const { outcome } = await runner.prepare({
         host: run.executionHost, runId, meta, agentCommand: agent.command, cwd: run.cwd,
-        ...(agent.files ? { files: agent.files } : {}),
+        ...(agent.files ? { files: agent.files } : {}), ...(agent.dirs ? { dirs: agent.dirs } : {}),
         ...(spoolRoot ? { spoolRoot } : {}),
       });
       // `already-running` no es un error: es exactamente lo que la idempotencia debe producir si
@@ -1043,6 +1075,7 @@ Jarvis puede mostrar visuales HTML interactivos como canvas dentro del chat. Cua
       permissionProfile: previous.permissionProfile,
       model: previous.model,
       effort: previous.effort ?? null,
+      ...(row?.media ? { media: true } : {}),
     }, user, requestId);
     this.#deps.repository.db.prepare('UPDATE runs SET parent_run_id = ?, attempt = ? WHERE id = ?')
       .run(previous.id, previous.attempt + 1, created.run.id);

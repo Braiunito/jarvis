@@ -1046,4 +1046,30 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX idx_whatsapp_accounts_owner ON whatsapp_accounts (owner, created_at);
     `,
   },
+  {
+    version: 37,
+    name: 'media_jobs',
+    sql: `
+      -- Los vídeos y audios que un trabajo mandó ver (MEDIA-01). La carpeta está en el spool del trabajo,
+      -- en host:dir, y se va con él; el informe se queda aquí.
+      CREATE TABLE media_jobs (
+        id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+        host TEXT NOT NULL,
+        dir TEXT NOT NULL,
+        name TEXT NOT NULL,
+        ask TEXT NOT NULL,
+        status TEXT NOT NULL,
+        report TEXT,
+        data TEXT,
+        error TEXT,
+        created_at TEXT NOT NULL,
+        finished_at TEXT
+      );
+      CREATE INDEX idx_media_jobs_run ON media_jobs (run_id);
+
+      -- La persona pidió que se vieran los vídeos y audios de este mensaje.
+      ALTER TABLE runs ADD COLUMN media INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];

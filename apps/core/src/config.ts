@@ -97,6 +97,9 @@ export function buildConfig(env: NodeJS.ProcessEnv = process.env) {
     usageProbeTimeoutMs: Number(env['JARVIS_USAGE_PROBE_TIMEOUT_MS'] || 20_000),
 
     attachmentMaxBytes: Number(env['JARVIS_ATTACHMENT_MAX_BYTES'] || 20 * 1024 * 1024),
+    /** Un vídeo de teléfono no cabe en veinte megas: los vídeos y audios tienen su propio tope. */
+    attachmentMediaMaxBytes: Number(env['JARVIS_ATTACHMENT_MEDIA_MAX_BYTES'] || 500 * 1024 * 1024),
+    attachmentMediaQuotaBytes: Number(env['JARVIS_ATTACHMENT_MEDIA_QUOTA_BYTES'] || 1024 * 1024 * 1024),
     attachmentQuotaBytes: Number(env['JARVIS_ATTACHMENT_QUOTA_BYTES'] || 50 * 1024 * 1024),
     attachmentTtlMs: Number(env['JARVIS_ATTACHMENT_TTL_MS'] || 6 * 3600 * 1000),
 
@@ -133,6 +136,9 @@ export function buildConfig(env: NodeJS.ProcessEnv = process.env) {
       codex: env['JARVIS_AI_CODEX_MODEL'] || '',
       opencode: env['JARVIS_AI_OPENCODE_MODEL'] || '',
     },
+
+    /** Con qué modelo se ven los vídeos y se escuchan los audios (MEDIA-01). Vacío, el de `jarvis-media`. */
+    mediaModel: env['JARVIS_MEDIA_MODEL'] || '',
 
     /** La puerta de sólo lectura del motor de WhatsApp (ADR-0011). Vacía, este Jarvis no tiene WhatsApp. */
     whatsappUrl: env['JARVIS_WHATSAPP_URL'] || '',

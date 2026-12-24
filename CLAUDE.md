@@ -29,6 +29,12 @@ Jarvis tiene una bandeja de alertas que llegan como notificación al teléfono d
 (ignorado por git), en `~/.claude/CLAUDE.md` y en `~/.config/jarvis/alerts.env` de esta máquina, y
 en `deploy/.env` de zeus. Nunca escribirla en un fichero versionado, en un commit ni en un test.
 
+## Ver un vídeo o escuchar un audio
+
+Contrato `MEDIA-01` ([docs/media.md](docs/media.md)): se le pasa a GPT-6.3 Astra, que lo hace mejor, y devuelve una
+carpeta con informe, transcripción y fotogramas. Dentro de un trabajo de Jarvis, la herramienta `ver_medio`; en una
+terminal, `skills/jarvis-media/jarvis-media fichero "qué hace falta"`.
+
 ## Desplegar
 
 Producción vive en zeus como usuario `zeus`; el modo es `JARVIS_MODE=host-tls` y sin él se cae el

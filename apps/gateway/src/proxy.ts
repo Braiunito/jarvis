@@ -118,6 +118,8 @@ export function proxyToCore(
   });
 
   const headerTimer = setTimeout(() => upstream.destroy(timeoutError()), config.coreTimeoutMs);
+  // El plazo es de silencio: subir un vídeo a una máquina lejana tarda más que eso y no está parado.
+  req.on('data', () => headerTimer.refresh());
 
   upstream.on('error', (error) => {
     clearTimeout(headerTimer);

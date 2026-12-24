@@ -27,7 +27,7 @@ import {
   Wrench, X, Zap, Braces, Folder, Info, OctagonAlert, Trash2, CheckCheck, Smartphone, Webhook,
   Bot, ArrowDown, ArrowLeft, ArrowUp, Ellipsis, FileText, Globe, Image, MessagesSquare, Monitor,
   Moon, Quote, Square, Sun, Users, type LucideIcon, Undo2, WandSparkles,
-  FileVideo, Link2Off, Megaphone, MessageCircle, Mic, Phone, QrCode, Sticker,
+  Clapperboard, FileVideo, Link2Off, Megaphone, MessageCircle, Mic, Phone, QrCode, Sticker,
 } from 'lucide-react';
 import type { AlertImportance, AlertOriginKind, PermissionProfile, RunStatus, WhatsappChat, WhatsappLinkState, WhatsappMessage } from '@jarvis/contracts';
 import type { StepClass } from './activity.js';
@@ -213,6 +213,8 @@ export const ACTION_ICON = {
   latest: ArrowDown,
   halt: Square,
   image: Image,
+  /** Ver un vídeo o escuchar un audio. */
+  media: Clapperboard,
   phrases: Quote,
   reply: Reply,
   mention: AtSign,

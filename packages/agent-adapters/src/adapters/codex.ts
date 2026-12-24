@@ -42,7 +42,14 @@ interface CodexItem {
   arguments?: unknown;
   prompt?: string | null;
   error?: { message?: string } | null;
+  /** Lo que contestó una herramienta MCP. */
+  result?: { content?: unknown } | null;
 }
+
+const mcpText = (result: CodexItem['result']): string | undefined => {
+  if (!Array.isArray(result?.content)) return undefined;
+  return result.content.map((part) => (typeof part?.text === 'string' ? part.text : `[${String(part?.type ?? 'contenido')}]`)).join('\n');
+};
 
 /**
  * Qué herramienta es un ítem de Codex, con el mismo nombre que le da Claude cuando es la misma cosa:
@@ -142,7 +149,7 @@ export const codexAdapter: AgentAdapter = {
         if (item.type === 'contextCompaction') return { type: 'raw', payload: { subtype: 'compacted' }, note: 'context compacted' };
         const call = toolCall(item);
         if (call) {
-          const output = item.aggregated_output ?? item.output ?? item.error?.message;
+          const output = item.aggregated_output ?? item.output ?? item.error?.message ?? mcpText(item.result);
           return {
             type: 'tool',
             tool: { ...(item.id ? { id: item.id } : {}), ...call, ...(output === undefined ? {} : { output }), status: failed(item) ? 'error' : 'completed' },
