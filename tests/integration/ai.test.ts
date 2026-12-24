@@ -4,7 +4,7 @@
  * Lo que no puede fallar: que no quede ni un trabajo ni una sesión por haberla usado, que el nombre que
  * escribió una persona no se toque y que todo lo que se renombra se pueda dejar como estaba.
  */
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -180,5 +180,33 @@ describe('ordenar un mensaje', () => {
     const { body } = await call<{ id: string }>('POST', '/api/ai/polish', { text: 'hola' });
     expect(() => services.ai.job(body.id, 'otra-persona')).toThrow('ya no está disponible');
     expect((await call('GET', '/api/ai/jobs/no-existe')).status).toBe(404);
+  });
+});
+
+describe('el modo efímero', () => {
+  /** Todo lo que hay escrito en la base, tabla por tabla. */
+  const everything = (): string => (services.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>)
+    .map(({ name }) => { try { return JSON.stringify(services.db.prepare(`SELECT * FROM "${name}"`).all()); } catch { return ''; } }).join('\n');
+  const onDisk = (dir: string): string => (existsSync(dir) ? readdirSync(dir, { recursive: true, withFileTypes: true }) : [])
+    .filter((entry) => entry.isFile()).map((entry) => `${entry.name}\n${readFileSync(join(entry.parentPath, entry.name), 'utf8')}`).join('\n');
+
+  it.each(['claude', 'codex', 'opencode'] as const)('%s contesta y no queda ni una palabra en ninguna parte', async (engine) => {
+    const secret = `ornitorrinco-${engine}`;
+    const { body: { id } } = await call<{ id: string }>('POST', '/api/ai/quick', { engine, messages: [{ role: 'user', text: 'hola' }, { role: 'assistant', text: 'dime' }, { role: 'user', text: `qué es un ${secret}` }], timeZone: 'Europe/Madrid' });
+    const job = await waitFor(async () => (await call<{ job: AiJob }>('GET', `/api/ai/jobs/${id}`)).body.job, (one) => one.status !== 'running', { what: 'la respuesta', timeoutMs: 20_000 });
+    expect(job).toMatchObject({ status: 'completed', engine, kind: 'quick' });
+    expect(job.text).toContain(secret);
+
+    expect((await app.inject({ method: 'DELETE', url: `/api/ai/jobs/${id}` })).statusCode).toBe(204);
+    expect((await call('GET', `/api/ai/jobs/${id}`)).status).toBe(404);
+    expect(everything()).not.toContain(secret);
+    expect(onDisk(root)).not.toContain(secret);
+    expect(services.runs.listRecent()).toEqual([]);
+    expect(services.workspaceRepository.all()).toEqual([]);
+  });
+
+  it('cuenta por qué no pudo, y rechaza lo que no es una pregunta', async () => {
+    expect(await settled('/api/ai/quick', { engine: 'claude', messages: [{ role: 'user', text: '@@sin-cuota' }] })).toMatchObject({ status: 'failed', error: 'Claude: Usage limit reached' });
+    expect((await call('POST', '/api/ai/quick', { messages: [] })).status).toBe(400);
   });
 });

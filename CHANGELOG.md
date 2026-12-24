@@ -4,6 +4,13 @@ Todas las entradas describen **qué cambió para quien usa esto**, no qué fiche
 
 ## [0.1.0] — en curso · migración desde LiteChat
 
+### Añadido — modo efímero (2026-12-24)
+
+- **Preguntar algo de pasada sin dejar registro.** El fantasma del carril —en el teléfono, arriba en Sesiones— abre una
+  charla que no crea sesión ni trabajo y no sale en ninguna lista. Se va al borrarla, al recargar o al cerrar la pestaña.
+- **Con Claude, Codex u OpenCode**, o la que más cuota tenga. Claude y Codex buscan en internet si la respuesta depende
+  de algo actual. Ninguna toca máquinas, ficheros ni chats. *(docs/ai-service.md.)*
+
 ### Añadido — dictar por voz (2026-12-24)
 
 - **Un micrófono en la caja de escribir**, en las conversaciones y en la Sala. Se toca, se habla, y cada frase cae

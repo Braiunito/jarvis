@@ -7,7 +7,8 @@
  *     nosotros, y se borra al salir —también si falla o si se corta la conexión—. Se lanza desde la
  *     carpeta personal porque en cualquier otra apunta un proyecto nuevo que nadie borra.
  *
- * Ninguna tiene herramientas: la respuesta es texto y nada más.
+ * Ninguna tiene herramientas: la respuesta es texto y nada más. La excepción es una charla (`chat`), en la
+ * que Claude y Codex pueden buscar en internet, y sólo eso.
  */
 import { randomBytes } from 'node:crypto';
 import { JarvisError, type AiEngineId } from '@jarvis/contracts';
@@ -18,18 +19,19 @@ const SYSTEM = 'Eres una función dentro de una herramienta. Devuelves lo que se
 /** El corte de verdad lo pone quien llama; éste evita que un proceso se quede en la máquina si se cae la red. */
 const REMOTE_TIMEOUT_S = 150;
 
-export function oneShot(engine: AiEngineId, model = ''): OneShot {
+/** `chat` son las instrucciones de una charla. Codex y OpenCode no tienen dónde ponerlas: van con el mensaje (`withChat`). */
+export function oneShot(engine: AiEngineId, model = '', chat = ''): OneShot {
   // Una sesión de éstas no es trabajo de nadie: que los hooks de la máquina no avisen por ella.
   const env = { JARVIS_ALERTS_HOOK: 'off' };
   switch (engine) {
     case 'claude':
-      return { env, argv: ['claude', '--print', '--no-session-persistence', '--tools', '', '--strict-mcp-config',
+      return { env, argv: ['claude', '--print', '--no-session-persistence', '--tools', ...(chat ? ['WebSearch', '--allowedTools', 'WebSearch'] : ['']), '--strict-mcp-config',
         // Sin ajustes, hooks ni CLAUDE.md: responde antes y gasta diez veces menos.
-        '--setting-sources', '', '--system-prompt', SYSTEM, '--output-format', 'json', ...(model ? ['--model', model] : [])] };
+        '--setting-sources', '', '--system-prompt', chat || SYSTEM, '--output-format', 'json', ...(model ? ['--model', model] : [])] };
     case 'codex':
       return { env, argv: ['codex', 'exec', '--ephemeral', '--ignore-user-config', '--ignore-rules',
         ...['shell_tool', 'unified_exec', 'apps', 'hooks', 'plugins'].flatMap((feature) => ['--disable', feature]),
-        '--sandbox', 'read-only', '--skip-git-repo-check', '-c', 'model_reasoning_effort="low"', '-c', 'web_search="disabled"',
+        '--sandbox', 'read-only', '--skip-git-repo-check', '-c', 'model_reasoning_effort="low"', '-c', `web_search="${chat ? 'live' : 'disabled'}"`,
         '--json', ...(model ? ['--model', model] : []), '-'] };
     case 'opencode': {
       const session = `ses_jarvis${randomBytes(10).toString('hex')}`;
@@ -42,6 +44,9 @@ export function oneShot(engine: AiEngineId, model = ''): OneShot {
     default: throw new JarvisError('BAD_REQUEST', `No hay ninguna IA que se llame ${String(engine)}.`);
   }
 }
+
+export const withChat = (engine: AiEngineId, prompt: string, chat = ''): string =>
+  (chat && engine !== 'claude' ? `<instrucciones>\n${chat}\n</instrucciones>\n\n${prompt}` : prompt);
 
 /** La respuesta de una CLI, o el motivo que dio para no contestar. */
 export class NoAnswer extends Error {}

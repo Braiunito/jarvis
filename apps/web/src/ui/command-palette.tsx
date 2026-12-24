@@ -25,6 +25,7 @@ const PLACES: Array<{ label: string; words: string; to: string; icon: LucideIcon
   { label: 'Sesiones', words: 'inicio portada buscar', to: '/', icon: NAV_ICON.sessions },
   { label: 'Trabajo', words: 'runs trabajos en curso historial', to: '/runs', icon: NAV_ICON.runs },
   { label: 'Sala de máquinas', words: 'room agentes chat', to: '/machine-room', icon: NAV_ICON.room },
+  { label: 'Pregunta efímera', words: 'efimero rapida casual incognito sin registro duda chat', to: '/quick', icon: NAV_ICON.quick },
   { label: 'Terminal', words: 'consola tmux ssh', to: '/terminal', icon: NAV_ICON.terminal },
   { label: 'WhatsApp', words: 'chats mensajes conversaciones telefono', to: '/whatsapp', icon: NAV_ICON.whatsapp },
   { label: 'Alertas', words: 'avisos notificaciones campana', to: '/alerts', icon: NAV_ICON.alerts },

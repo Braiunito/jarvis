@@ -48,7 +48,7 @@ export function useRoute(): Route & { navigate: typeof navigate } {
 
 /** Las pantallas que se abren desde otra: lo que hay a su izquierda es de donde se viene. */
 const depth = (path: string): number =>
-  (/^\/(?:(?:w|runs|alerts|machine-room)\/.|whatsapp\/[^/]+\/.)/.test(path) || path.startsWith('/health') ? 1 : 0);
+  (/^\/(?:(?:w|runs|alerts|machine-room)\/.|whatsapp\/[^/]+\/.)/.test(path) || path.startsWith('/health') || path.startsWith('/quick') ? 1 : 0);
 
 function move(change: () => void, direction: 'forward' | 'back' | null): void {
   if (!direction || typeof document.startViewTransition !== 'function' || !matches(PHONE) || prefersStill()) { change(); return; }

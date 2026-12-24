@@ -33,6 +33,17 @@ export interface AiNamesRequest { engine?: AiEngineChoice; sessions?: SessionRef
 export interface AiSearchRequest { engine?: AiEngineChoice; query: string; scope: 'sessions' | 'runs' }
 export interface AiPolishRequest { engine?: AiEngineChoice; text: string }
 
+/** El modo efímero. La conversación la tiene el navegador y viaja entera: el core no la recuerda. */
+export interface AiQuickMessage { role: 'user' | 'assistant'; text: string }
+export interface AiQuickRequest {
+  engine?: AiEngineChoice;
+  messages: AiQuickMessage[];
+  /** La de quien pregunta: «hoy» y «ahora» son los suyos y no los del servidor. */
+  timeZone?: string;
+}
+/** Lo más largo que puede ser una pregunta. */
+export const QUICK_MAX_CHARS = 12_000;
+
 /** Cuántas cosas se pueden nombrar de una vez. */
 export const AI_NAMES_MAX = 300;
 
@@ -48,7 +59,7 @@ export interface AiMatch { why: string; session?: SessionSummary; run?: Run }
 
 export interface AiJob {
   id: string;
-  kind: 'names' | 'search' | 'polish' | 'whatsapp';
+  kind: 'names' | 'search' | 'polish' | 'whatsapp' | 'quick';
   status: 'running' | 'completed' | 'failed';
   /** Quién contestó; mientras tanto, a quién se le está preguntando. */
   engine: AiEngineId | null;

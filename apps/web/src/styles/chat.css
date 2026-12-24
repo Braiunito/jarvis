@@ -285,3 +285,7 @@
   .chat-foot { padding-inline: max(8px, var(--safe-l)) max(8px, var(--safe-r)); padding-bottom: calc(8px + var(--safe-b)); }
   .picker-extra { display: none; }
 }
+
+/* ---- el modo efímero ---- */
+.quick-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; overflow-wrap: anywhere; }
+.quick-error .btn { flex: none; }

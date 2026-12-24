@@ -10,6 +10,7 @@ pequeñas: poner nombres, buscar, ordenar un mensaje. No hace falta otra clave n
 | Sesiones y Trabajo, la varita | **Renombrar** lo que se ve en esa lista, con su filtro y su búsqueda. Enseña el antes y el después, y se deshace. |
 | Al lado de la lupa, y en «Ir a» | **Buscar con IA**: se describe lo que se recuerda y dice qué encaja y por qué. |
 | La caja de escribir, con un mensaje largo | **Ordenar el mensaje** antes de mandarlo. No manda nada; se lee y se deshace. |
+| **Efímero**, en el carril (`/quick`) | **Preguntar algo de pasada**: una charla que no se guarda. Ver abajo. |
 | La casilla de la hoja de renombrar | **Poner nombre solo** a cada trabajo que termina y a su sesión. Apagado de fábrica. |
 
 Renombrar va por pantalla y no sobre las dos listas a la vez para que lo que se ve y lo que cambia sean lo
@@ -20,13 +21,24 @@ mismo. El nombre es de Jarvis: en la máquina no cambia nada. **El que escribió
 - **No deja rastro.** Una pregunta de éstas no es un trabajo ni una sesión: no sale en ninguna lista. Claude y
   Codex se lanzan sin guardar la conversación; OpenCode siempre la guarda, así que se borra al salir, también
   si falla. La tarea y su resultado viven en la memoria del core una hora.
-- **No toca nada.** Claude y OpenCode van sin herramientas. Codex no tiene esa opción: va en sólo lectura y sin
+- **No toca nada.** Claude y OpenCode van sin herramientas, salvo buscar en internet en el modo efímero. Codex no tiene esa opción: va en sólo lectura y sin
   consola, aplicaciones, extensiones ni búsqueda web.
 - **Sólo usa las cuentas del bastión.** En otras máquinas puede haber cuentas de otras personas.
 - **En automático elige entre Claude y Codex**, la que más cuota tenga, y si falla prueba la otra. OpenCode sólo
   se usa si se elige: habla con el modelo que tenga puesto, que puede ser de un tercero.
 
 Sí gasta cuota, y lo que se manda —títulos, carpetas y principio de los mensajes— lo lee el proveedor de esa cuenta.
+
+## El modo efímero
+
+Una charla para dudas rápidas. Se elige con qué IA, sin cambiar la que se usa para lo demás.
+
+- **La conversación sólo está en la pestaña**, en una variable (`apps/web/src/api/quick.ts`): ni en `localStorage`, ni en
+  la URL. Se manda entera con cada pregunta. Aguanta cambiar de pantalla; se va al borrar, recargar, cerrar o salir.
+- **El core no la escribe en ningún sitio.** La respuesta espera en memoria a que la recojan y entonces se borra
+  (`DELETE /api/ai/jobs/:id`); si no viene nadie, a los 10 minutos. Una prueba busca el texto en toda la base y en disco.
+- **Puede buscar en internet** con Claude y Codex, y nada más. OpenCode no.
+- **Lo que no promete**: el proveedor recibe la pregunta y la trata según la política de esa cuenta.
 
 ## Ajustes
 

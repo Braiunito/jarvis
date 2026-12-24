@@ -16,6 +16,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import type { Alert } from '@jarvis/contracts';
 import { get, post, UnauthenticatedError } from './api/client.js';
+import { clearQuick } from './api/quick.js';
 import { onWorkerMessage } from './api/push.js';
 import { keys, useAlertBadge, useAlertPreview, useMarkAlertsRead, useMetrics, useRuns } from './api/queries.js';
 import { navigate, useRoute } from './router.js';
@@ -38,6 +39,7 @@ import { EnrollScreen } from './screens/enroll.jsx';
 import { Boundary } from './ui/boundary.jsx';
 import { SessionsPane, SessionsScreen } from './screens/explorer.jsx';
 import { HomeScreen } from './screens/home.jsx';
+import { QuickScreen } from './screens/quick.jsx';
 import { WorkspaceScreen } from './screens/workspace.jsx';
 
 // Lo que no se usa en cada visita llega cuando se abre: la terminal sola pesa como todo el chat.
@@ -141,6 +143,7 @@ function Rail({ tucked, onToggle }: { tucked: boolean; /** Nada donde no hay lis
       {onToggle ? <button type="button" className="rail-toggle" aria-label="Barra lateral" aria-expanded={!tucked}
         title={`${tucked ? 'Mostrar' : 'Ocultar'} la barra lateral (Ctrl B)`} onClick={onToggle}><Glyph icon={ACTION_ICON.sidebar} size={19} /></button> : null}
       {sessions}{work}{room}{terminal}
+      <RailLink to="/quick" icon={NAV_ICON.quick} label="Efímero" active={section === 'quick'} />
       <RailLink to="/whatsapp" icon={NAV_ICON.whatsapp} label="WhatsApp" active={section === 'whatsapp'} />
       <span className="rail-gap" />
       <button type="button" className="rail-item" onClick={openCommandPalette} title="Buscar (Ctrl K)"
@@ -228,7 +231,7 @@ function useWorkerMessages(): void {
 }
 
 const SECTION_NAME: Record<string, string> = {
-  w: 'la conversación', runs: 'Trabajo', terminal: 'la terminal', health: 'Salud', alerts: 'Alertas', 'machine-room': 'la Sala', whatsapp: 'WhatsApp',
+  w: 'la conversación', runs: 'Trabajo', terminal: 'la terminal', health: 'Salud', alerts: 'Alertas', 'machine-room': 'la Sala', whatsapp: 'WhatsApp', quick: 'el modo efímero',
 };
 
 function Shell(): JSX.Element {
@@ -245,6 +248,7 @@ function Shell(): JSX.Element {
   // Lo que ocupa la pantalla entera del teléfono: allí la barra de abajo estorba más que ayuda.
   const inRoom = section === 'machine-room' && Boolean(id);
   const inThread = section === 'whatsapp' && Boolean(item);
+  const inQuick = section === 'quick';
   const inTty = section === 'terminal' && route.query.has('open');
   const known = section in SECTION_NAME && (section !== 'w' || Boolean(id));
 
@@ -260,6 +264,7 @@ function Shell(): JSX.Element {
 
   const screen: ReactNode = (() => {
     if (inChat) return <WorkspaceScreen workspaceId={id!} />;
+    if (inQuick) return <QuickScreen />;
     if (section === 'runs') return <RunCenterScreen runId={id ?? null} />;
     if (section === 'terminal') return <TerminalScreen query={route.query} />;
     if (section === 'health') return <HealthScreen />;
@@ -279,13 +284,13 @@ function Shell(): JSX.Element {
    * carril y los demás destinos sobrevivan: lo que falla es una pantalla, no la aplicación.
    */
   return (
-    <div className={`shell ${panes ? 'with-pane' : ''} ${sidebar.tucked ? 'tucked' : ''} ${inChat ? 'in-chat' : ''} ${inRoom ? 'in-room' : ''} ${inThread ? 'in-thread' : ''} ${inTty ? 'in-tty' : ''} ${live ? 'is-live' : ''}`}>
+    <div className={`shell ${panes ? 'with-pane' : ''} ${sidebar.tucked ? 'tucked' : ''} ${inChat || inQuick ? 'in-chat' : ''} ${inRoom ? 'in-room' : ''} ${inThread ? 'in-thread' : ''} ${inTty ? 'in-tty' : ''} ${live ? 'is-live' : ''}`}>
       <a className="skip-link" href="#contenido" onClick={(event) => {
         event.preventDefault();
         main.current?.focus();
         main.current?.scrollIntoView();
       }}>Saltar al contenido</a>
-      {phone && (inChat || inRoom || inThread || inTty) ? null : <Rail tucked={sidebar.tucked} onToggle={wide ? sidebar.toggle : null} />}
+      {phone && (inChat || inQuick || inRoom || inThread || inTty) ? null : <Rail tucked={sidebar.tucked} onToggle={wide ? sidebar.toggle : null} />}
       {panes ? <Boundary what="la lista de sesiones"><SessionsPane activeId={inChat ? id! : null} /></Boundary> : null}
       <main id="contenido" tabIndex={-1} ref={main}>
         <Boundary what={known ? SECTION_NAME[section]! : 'Sesiones'} key={known ? section : 'home'}>
@@ -314,6 +319,8 @@ export function App(): JSX.Element {
   }, []);
 
   useEffect(refresh, [refresh]);
+  // Sin nadie dentro no queda nada de la charla efímera: la pestaña puede cambiar de manos.
+  useEffect(() => { if (checked && !me) clearQuick(); }, [checked, me]);
   // Salir borra también lo que se había leído: la siguiente persona empieza de cero.
   useEffect(() => {
     const onLogout = (): void => { void post('/auth/logout').catch(() => undefined).finally(() => { queryClient.clear(); setMe(null); }); };

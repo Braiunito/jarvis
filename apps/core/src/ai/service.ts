@@ -9,7 +9,7 @@ import type { Database as Db } from 'better-sqlite3';
 import { AI_ENGINES, JarvisError, type AiEngine, type AiEngineChoice, type AiEngineId, type AiJob, type AiSettings, type AiState, type HostCapabilities, type UsageSnapshot } from '@jarvis/contracts';
 import { remoteScript, sshExec, sshFailureReason, type SshConfig } from '@jarvis/agent-adapters';
 import type { Clock } from '../platform/clock.js';
-import { NoAnswer, oneShot, readAnswer } from './engines.js';
+import { NoAnswer, oneShot, readAnswer, withChat } from './engines.js';
 
 const TTL = 60 * 60_000;
 /** Cuánto se deja de probar primero con una que acaba de fallar. */
@@ -83,15 +83,15 @@ export class AiService {
 
   // ---- preguntar ----
 
-  async ask(prompt: string, choice: AiEngineChoice, { timeoutMs = 120_000, onEngine }: { timeoutMs?: number; onEngine?: (engine: AiEngineId) => void } = {}): Promise<string> {
-    if (this.#busy >= AT_ONCE) await new Promise<void>((resolve) => { this.#waiting.push(resolve); });
+  async ask(prompt: string, choice: AiEngineChoice, { timeoutMs = 120_000, onEngine, chat }: { timeoutMs?: number; onEngine?: (engine: AiEngineId) => void; /** Instrucciones de una charla: puede buscar en internet y pasa delante de lo que espera. */ chat?: string } = {}): Promise<string> {
+    if (this.#busy >= AT_ONCE) await new Promise<void>((resolve) => { if (chat) this.#waiting.unshift(resolve); else this.#waiting.push(resolve); });
     this.#busy += 1;
     try {
       let failure: unknown;
       for (const engine of await this.order(choice)) {
         onEngine?.(engine);
         try {
-          const answer = await this.#run(engine, prompt, timeoutMs);
+          const answer = await this.#run(engine, prompt, timeoutMs, chat);
           this.#resting.delete(engine);
           return answer;
         } catch (error) {
@@ -106,11 +106,11 @@ export class AiService {
     }
   }
 
-  async #run(engine: AiEngineId, prompt: string, timeoutMs: number): Promise<string> {
+  async #run(engine: AiEngineId, prompt: string, timeoutMs: number, chat?: string): Promise<string> {
     const { host, sshConfig, models } = this.#deps;
-    const { argv, env } = oneShot(engine, models[engine]);
+    const { argv, env } = oneShot(engine, models[engine], chat);
     const command = remoteScript({ argv, env, pathExtra: sshConfig.remotePath, execFinal: true });
-    const result = await sshExec({ host, command, config: sshConfig }, { input: prompt, timeoutMs });
+    const result = await sshExec({ host, command, config: sshConfig }, { input: withChat(engine, prompt, chat), timeoutMs });
     try { return readAnswer(engine, result.stdout); } catch (error) {
       // Sin motivo propio, el de la conexión; con él, manda el que dio la CLI.
       if (error instanceof NoAnswer && result.code !== 0) throw new Error(sshFailureReason(result));
@@ -120,7 +120,7 @@ export class AiService {
 
   // ---- la tarea ----
 
-  start(owner: string, kind: AiJob['kind'], work: (job: AiJob) => Promise<void>): string {
+  start(owner: string, kind: AiJob['kind'], work: (job: AiJob) => Promise<void>, ttl = TTL): string {
     const now = this.#deps.clock.nowMs();
     for (const [id, kept] of this.#jobs) if (now - kept.created > TTL) this.#jobs.delete(id);
     if ([...this.#jobs.values()].some((kept) => kept.owner === owner && kept.job.kind === 'names' && kind === 'names' && kept.job.status === 'running')) {
@@ -128,6 +128,8 @@ export class AiService {
     }
     const job: AiJob = { id: randomUUID(), kind, status: 'running', engine: null, done: 0, total: 0 };
     this.#jobs.set(job.id, { owner, created: now, job });
+    // Lo que dura menos que las demás se borra a su hora, sin esperar a que alguien pida otra cosa.
+    if (ttl < TTL) setTimeout(() => this.#jobs.delete(job.id), ttl).unref();
     void work(job).then(() => { job.status = 'completed'; }, (error: unknown) => {
       job.status = 'failed';
       job.error = (error instanceof Error ? error.message : 'No se pudo.').slice(0, 500);
@@ -139,6 +141,12 @@ export class AiService {
     const kept = this.#jobs.get(id);
     if (!kept || kept.owner !== owner) throw new JarvisError('NOT_FOUND', 'Eso ya no está disponible.');
     return kept.job;
+  }
+
+  /** Olvidar ya una charla efímera: se recogió, o no se quiere. Repetirlo no es un error. */
+  forget(id: string, owner: string): void {
+    const kept = this.#jobs.get(id);
+    if (kept?.owner === owner && kept.job.kind === 'quick') this.#jobs.delete(id);
   }
 }
 

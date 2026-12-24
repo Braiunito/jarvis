@@ -27,7 +27,7 @@ import {
   Wrench, X, Zap, Braces, Folder, Info, OctagonAlert, Trash2, CheckCheck, Smartphone, Webhook,
   Bot, ArrowDown, ArrowLeft, ArrowUp, Ellipsis, FileText, Globe, Image, MessagesSquare, Monitor,
   Moon, Quote, Square, Sun, Users, createLucideIcon, type LucideIcon, Undo2, WandSparkles,
-  Clapperboard, FileVideo, Link2Off, Megaphone, MessageCircle, Mic, Phone, QrCode, Sticker,
+  Clapperboard, FileVideo, Ghost, Link2Off, Megaphone, MessageCircle, Mic, Phone, QrCode, Sticker,
 } from 'lucide-react';
 import type { AlertImportance, AlertOriginKind, PermissionProfile, RunStatus, WhatsappChat, WhatsappLinkState, WhatsappMessage } from '@jarvis/contracts';
 import type { StepClass } from './activity.js';
@@ -108,6 +108,8 @@ export const NAV_ICON = {
   room: Users,
   terminal: SquareTerminal,
   whatsapp: Whatsapp,
+  /** Lo que no deja rastro. */
+  quick: Ghost,
   health: Shield,
   alerts: Bell,
 } as const;

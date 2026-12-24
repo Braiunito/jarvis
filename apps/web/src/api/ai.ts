@@ -16,7 +16,7 @@ const reason = (error: unknown): string => (error instanceof Error && error.mess
 const pause = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 /** Lo que se le puede pedir: por su nombre, o la ruta entera de otra sección que también la usa. */
-export type AiPath = 'names' | 'search' | 'polish' | `/api/whatsapp/${string}`;
+export type AiPath = 'names' | 'search' | 'polish' | 'quick' | `/api/whatsapp/${string}`;
 
 /** Lanza una tarea y la sigue hasta que acaba. Un corte de red no la da por perdida: se vuelve a preguntar. */
 export async function runAi(path: AiPath, body: object, onJob: (job: AiJob) => void = () => {}): Promise<AiJob> {

@@ -184,7 +184,7 @@ export function SessionsScreen(): JSX.Element {
     route.navigate(host ? `/?g=${encodeURIComponent(host)}` : '/', { replace: true });
   };
   return <>
-    <TopBar title="Sesiones" actions={<><RenameSessions state={state} />{phone ? null : <NewButton />}</>}>
+    <TopBar title="Sesiones" actions={<>{phone ? <Link to="/quick" className="icon-btn" aria-label="Pregunta efímera" title="Pregunta efímera"><Glyph icon={NAV_ICON.quick} size={20} /></Link> : null}<RenameSessions state={state} />{phone ? null : <NewButton />}</>}>
       <SessionSearch state={state} account={phone} />
       <HostChips state={state} onChoose={choose} />
     </TopBar>
