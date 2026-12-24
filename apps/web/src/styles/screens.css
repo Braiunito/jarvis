@@ -130,7 +130,7 @@
 
 .tty { position: relative; display: flex; flex-direction: column; height: 100dvh; min-width: 0; background: #0c1713; color: #dfeae4; }
 .tty .topbar { position: static; flex: none; background: #0c1713; border-bottom: 1px solid #22372e; }
-.tty .topbar h1 { font-size: 1.0625rem; line-height: 1.2; }
+.tty .topbar .topbar-title h1 { font-size: 1.0625rem; line-height: 1.2; }
 .tty .topbar-sub { color: #a9beb3; }
 .tty .topbar-sub strong { color: #dfeae4; }
 .tty .icon-btn { color: #dfeae4; }

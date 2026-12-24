@@ -4,7 +4,7 @@
 .shell.in-chat main { background: var(--sheet); }
 .shell.in-chat main > .topbar { background: var(--sheet); border-bottom: 1px solid var(--line); }
 .chat-title { display: flex; align-items: center; gap: 6px; }
-.topbar h1.chat-title { font-size: 1.125rem; line-height: 1.2; }
+.topbar-title h1.chat-title { font-size: 1.125rem; line-height: 1.2; }
 .chat-title button { min-width: 0; font-weight: inherit; border-radius: 4px; }
 /* Con el dedo se toca también la línea de debajo: 44 px sin que la barra crezca. */
 @media (pointer: coarse) { .chat-title button { position: relative; z-index: 1; padding-block: 5px 18px; margin-block: -5px -18px; } }
@@ -75,6 +75,8 @@
 @media (hover: hover) and (pointer: fine) and (min-width: 1360px) {
   .flow .answer.brief .answer-actions { display: flex; position: absolute; top: -6px; left: 100%; padding-left: 4px; margin: 0; opacity: 0; transition: opacity var(--fast); }
   .flow .answer.brief:is(:hover, :focus-within) .answer-actions { opacity: 1; }
+  /* Ese panel se desplaza: el botón de al lado tiene que caber dentro. */
+  .run-aside .flow .answer.brief { margin-right: 24px; }
 }
 .fold-btn { white-space: nowrap; }
 .answer-meta { margin-left: auto; min-width: 0; display: flex; white-space: nowrap; gap: 10px; font-size: 0.8125rem; color: var(--faint); font-variant-numeric: tabular-nums; text-align: right; }
@@ -209,9 +211,11 @@
 .aside-result { display: grid; gap: 8px; }
 .aside-question { justify-self: end; max-width: 88%; padding: 8px 13px; border-radius: 16px 16px 5px 16px; background: var(--mine); color: var(--on-mine); }
 .other-model { padding: 4px 10px 8px; }
-.usage { display: grid; gap: 9px; padding: 12px 14px; border-radius: var(--r-m); background: var(--tint); }
+.usage { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; padding: 12px 14px; border-radius: var(--r-m); background: var(--tint); }
 .usage-account { display: flex; align-items: center; gap: 7px; font-size: 0.9375rem; }
-.usage-row { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; font-size: 0.9375rem; }
+.usage-account .truncate { flex: 0 1 auto; }
+.usage-name { min-width: 0; overflow-wrap: anywhere; }
+.usage-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; font-size: 0.9375rem; }
 .usage-row strong { font-family: var(--font-tight); }
 .usage-bar { grid-column: 1 / -1; height: 6px; margin: 3px 0; border-radius: 3px; background: var(--tint-strong); overflow: hidden; }
 .usage-bar > i { display: block; height: 100%; border-radius: 3px; background: var(--ink); }

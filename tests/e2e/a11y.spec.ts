@@ -243,3 +243,26 @@ test('con el teclado abierto, lo que se escribe y lo último que se dijo siguen 
   const foot = await page.locator('.chat-foot').boundingBox();
   expect(await bottom('.turn')).toBeLessThanOrEqual(foot!.y + 2);
 });
+
+/** Los nombres los ponen las personas, los agentes y las IA: ninguno puede ensanchar la página. */
+test('un nombre larguísimo se corta en su sitio y no ensancha la pantalla', async ({ page }) => {
+  await login(page);
+  const long = 'Rediseño del calendario de reservas de la biblioteca y revisión de cada ficha pendiente de la semana';
+  const id = (await openSession(page, 'timeout del pool')).split('/w/')[1]!;
+  const now = new Date().toISOString();
+  // Una sesión trabajando es la única fila que pinta su propia tarjeta: se simula para que no termine a mitad.
+  await page.route(/\/api\/(runs|workspaces|sessions)(\?|$)/, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json() as { runs?: Array<Record<string, unknown>>; workspaces?: Array<{ title: string }>; sessions?: Array<{ workspaceTitle: string }> };
+    body.runs?.unshift({ id: 'r-largo', workspaceId: id, provider: 'claude', status: 'running', promptPreview: long, workHost: 'bastion', executionHost: 'bastion', cwd: `/srv/${'carpeta'.repeat(12)}`, permissionProfile: 'safe', createdAt: now, startedAt: now, finishedAt: null });
+    for (const workspace of body.workspaces ?? []) workspace.title = long;
+    for (const session of body.sessions ?? []) session.workspaceTitle = long;
+    await route.fulfill({ response, json: body });
+  });
+  for (const path of ['/', '/runs']) {
+    await page.goto(path);
+    await expect(page.getByText(long).first()).toBeVisible();
+    if (path === '/') await expect(page.locator('.live-row').first()).toBeVisible();
+    expect(await overflow(page), path).toEqual([]);
+  }
+});

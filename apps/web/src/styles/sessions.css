@@ -36,7 +36,8 @@
 
 /* En marcha: lo único de la lista que se mueve. */
 .live-list { padding-bottom: 4px; }
-.live-row { display: grid; gap: 5px; padding: 11px 12px 10px; margin: 0 0 6px; border-radius: var(--r-m); background: var(--sheet); color: inherit; text-decoration: none; box-shadow: var(--shadow); }
+/* La columna mide lo que hay, no lo que ocupe el título: uno largo ensanchaba la página entera. */
+.live-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; padding: 11px 12px 10px; margin: 0 0 6px; border-radius: var(--r-m); background: var(--sheet); color: inherit; text-decoration: none; box-shadow: var(--shadow); }
 .live-row:hover { background: var(--raised); }
 .live-row[aria-current="page"] { box-shadow: inset 0 0 0 2px var(--key); }
 .live-head { display: flex; align-items: baseline; gap: 10px; }
@@ -55,8 +56,8 @@
 /* ---- la portada ---- */
 .shell.with-pane main { background: var(--sheet); border-left: 1px solid var(--line); }
 .shell.with-pane main .topbar { background: var(--sheet); }
-.home { display: grid; gap: 26px; align-content: start; max-width: 860px; }
-.home-live { display: grid; gap: 8px; }
+.home { display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; align-content: start; max-width: 860px; }
+.home-live { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .home-live .live-row { background: var(--ground); box-shadow: none; padding: 16px 18px 14px; gap: 8px; margin: 0; }
 .home-live .live-row .ribbon { height: 14px; }
 .home-live .live-head strong { font-size: 1.125rem; }

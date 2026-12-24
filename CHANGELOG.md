@@ -39,6 +39,8 @@ Todas las entradas describen **qué cambió para quien usa esto**, no qué fiche
 
 ### Arreglado (2026-12-24)
 
+- Una sesión en marcha con un nombre largo ensanchaba la página: en el teléfono todo encogía y se cortaba por
+  la derecha. Lo mismo en la portada de escritorio, en la Sala y en los detalles de una sesión.
 - En el teléfono, el botón de borrar la búsqueda quedaba encima del de tu cuenta.
 - Tras enviar, la conversación podía quedarse en «En cola» con el agente ya trabajando.
 - Un corte del servidor —un despliegue— dejaba quieta para siempre la pantalla abierta: ahora se

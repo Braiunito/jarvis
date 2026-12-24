@@ -44,7 +44,7 @@
 .room { position: relative; display: flex; flex-direction: column; height: 100dvh; min-width: 0; background: var(--sheet); }
 .room.full { position: fixed; inset: 0; z-index: 40; }
 .room > .topbar { position: static; flex: none; background: var(--sheet); border-bottom: 1px solid var(--line); }
-.room > .topbar h1 { font-size: 1.125rem; line-height: 1.2; }
+.room > .topbar .topbar-title h1 { font-size: 1.125rem; line-height: 1.2; }
 .room > .topbar .icon-btn { position: relative; }
 .room > .topbar .icon-btn.on { background: var(--tint-strong); }
 .room > .topbar .icon-btn .dot { position: absolute; top: 5px; right: 5px; box-shadow: 0 0 0 2px var(--sheet); }
@@ -74,13 +74,13 @@
 .room-new { display: flex; align-items: center; gap: 12px; margin: 16px 0 4px; font-size: 0.875rem; font-weight: 600; color: var(--link); }
 .room-new::before, .room-new::after { content: ""; flex: 1; height: 1px; background: currentColor; opacity: 0.45; }
 
-.room-msg { display: grid; justify-items: start; margin-top: 14px; max-width: min(100%, 740px); width: fit-content; min-width: 0; }
+.room-msg { display: grid; grid-template-columns: minmax(0, auto); justify-items: start; margin-top: 14px; max-width: min(100%, 740px); width: fit-content; min-width: 0; }
 .room-msg.joined { margin-top: 3px; }
 .room-msg.right { margin-left: auto; justify-items: end; }
 .room-msg.left { padding-right: clamp(10px, 7%, 60px); }
 .room-msg.right { padding-left: clamp(10px, 7%, 60px); }
-.room-who { display: flex; align-items: center; gap: 7px; min-height: 30px; font-size: 0.9375rem; }
-.room-who strong { color: var(--crew); font-weight: 700; }
+.room-who { display: flex; align-items: center; gap: 7px; max-width: 100%; min-height: 30px; font-size: 0.9375rem; }
+.room-who strong { color: var(--crew); font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
 .room-who .faint { font-size: 0.8125rem; }
 .room-msg.right .room-who { flex-direction: row-reverse; }
 .room-bubble { min-width: 92px; max-width: 100%; padding: 8px 13px 4px; border-radius: 4px 16px 16px 16px; background: color-mix(in oklab, var(--crew) 13%, var(--sheet)); overflow-wrap: anywhere; }
@@ -151,7 +151,7 @@
 .composer-row .room-urgent.on { background: color-mix(in oklab, var(--danger) 16%, transparent); color: var(--danger); }
 
 /* ---- al lado: lo compartido y las máquinas ---- */
-.room-info { display: grid; gap: 14px; align-content: start; }
+.room-info { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }
 .room-info > * { min-width: 0; }
 .room-entry { min-height: 44px; padding-block: 6px; }
 .room-entry .row-meta { display: flex; align-items: center; gap: 6px; }
@@ -164,7 +164,7 @@
 .room-side .room-face .robot-face { fill: var(--ground); }
 .room-side .room-face .robot-mouth { stroke: var(--ground); }
 .room-side .room-face.online::after { box-shadow: 0 0 0 2px var(--ground); }
-.room-member-text { flex: 1; min-width: 0; display: grid; line-height: 1.3; }
+.room-member-text { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); line-height: 1.3; }
 .room-member-text strong { font-weight: 600; }
 .room-presence { flex: none; }
 .room-presence.online { color: var(--ok); font-weight: 600; }
