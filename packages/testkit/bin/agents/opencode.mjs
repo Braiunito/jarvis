@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** Un `opencode run` falso: los registros que emite opencode 2.4 con --format json. */
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 const argv = process.argv.slice(2);
 const prompt = argv[argv.length - 1] ?? '';
@@ -10,7 +10,7 @@ const sessionID = sessionIndex !== -1 ? argv[sessionIndex + 1] : 'ses_new';
 const emit = (record) => process.stdout.write(`${JSON.stringify(record)}\n`);
 
 // Como el de verdad, guarda toda sesión que empieza: quien no quiera dejar rastro tiene que borrarla.
-const kept = join(process.env.HOME ?? '.', '.opencode-falso');
+const kept = process.env.OPENCODE_DB ? dirname(process.env.OPENCODE_DB) : join(process.env.HOME ?? '.', '.opencode-falso');
 if (argv[0] === 'session' && argv[1] === 'delete') {
   const file = join(kept, argv.at(-1));
   if (!existsSync(file)) process.exit(1);

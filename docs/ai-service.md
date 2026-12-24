@@ -37,6 +37,8 @@ Una charla para dudas rápidas. Se elige con qué IA, sin cambiar la que se usa 
   la URL. Se manda entera con cada pregunta. Aguanta cambiar de pantalla; se va al borrar, recargar, cerrar o salir.
 - **El core no la escribe en ningún sitio.** La respuesta espera en memoria a que la recojan y entonces se borra
   (`DELETE /api/ai/jobs/:id`); si no viene nadie, a los 10 minutos. Una prueba busca el texto en toda la base y en disco.
+- **OpenCode va sobre una copia de su base en `/dev/shm`**, que se tira al salir: borrar la sesión no basta, porque sqlite
+  deja el texto en el fichero hasta que lo pisa. Si la máquina no tiene Python, ahí OpenCode no contesta.
 - **Puede buscar en internet** con Claude y Codex, y nada más. OpenCode no.
 - **Lo que no promete**: el proveedor recibe la pregunta y la trata según la política de esa cuenta.
 

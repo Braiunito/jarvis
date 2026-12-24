@@ -83,7 +83,7 @@ const POSIX_TOOLS = ['sh', 'base64', 'find', 'grep', 'tail', 'head', 'wc', 'cat'
   'xargs', 'stat', 'cut', 'wait', 'tar',
   // `script` y `timeout` son los que le dan un TTY desechable al sondeo de cuota: sin ellos ese
   // camino se salta entero y en local parece que la cuenta no tiene datos.
-  'script', 'timeout'];
+  'script', 'timeout', 'mktemp'];
 for (const tool of POSIX_TOOLS) {
   for (const candidate of [`/usr/bin/${tool}`, `/bin/${tool}`]) {
     if (existsSync(candidate)) { link(candidate, join(binDir, tool)); break; }

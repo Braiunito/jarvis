@@ -17,7 +17,16 @@ describe('una charla sin rastro', () => {
     const codex = oneShot('codex', '', 'Sé breve').argv;
     expect(codex).toEqual(expect.arrayContaining(['--ephemeral', 'read-only', 'shell_tool', 'web_search="live"']));
     expect(oneShot('codex').argv).toContain('web_search="disabled"');
-    expect(JSON.parse(oneShot('opencode', '', 'Sé breve').env['OPENCODE_CONFIG_CONTENT']!)).toEqual({ permission: { '*': 'deny' } });
+  });
+
+  it('OpenCode trabaja sobre una copia en memoria que se tira, y su base no se entera', () => {
+    const { argv, env } = oneShot('opencode', 'casa/modelo; rm -rf x', 'Sé breve');
+    expect(argv[2]).toContain('mktemp -d /dev/shm/');
+    expect(argv[2]).toContain(`trap 'rm -rf "$box"' EXIT`);
+    expect(argv[2]).toContain('OPENCODE_DB="$box/opencode.db"');
+    expect(argv[2]).not.toContain('casa/modelo');
+    expect(argv[5]).toContain('mode=ro');
+    expect(JSON.parse(env['OPENCODE_CONFIG_CONTENT']!)).toEqual({ permission: { '*': 'deny' } });
   });
 
   it('las instrucciones van con el mensaje donde la CLI no tiene dónde ponerlas', () => {

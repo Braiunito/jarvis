@@ -194,6 +194,7 @@ describe('el modo efímero', () => {
     const secret = `ornitorrinco-${engine}`;
     const { body: { id } } = await call<{ id: string }>('POST', '/api/ai/quick', { engine, messages: [{ role: 'user', text: 'hola' }, { role: 'assistant', text: 'dime' }, { role: 'user', text: `qué es un ${secret}` }], timeZone: 'Europe/Madrid' });
     const job = await waitFor(async () => (await call<{ job: AiJob }>('GET', `/api/ai/jobs/${id}`)).body.job, (one) => one.status !== 'running', { what: 'la respuesta', timeoutMs: 20_000 });
+    expect(job.error).toBeUndefined();
     expect(job).toMatchObject({ status: 'completed', engine, kind: 'quick' });
     expect(job.text).toContain(secret);
 
@@ -203,6 +204,7 @@ describe('el modo efímero', () => {
     expect(onDisk(root)).not.toContain(secret);
     expect(services.runs.listRecent()).toEqual([]);
     expect(services.workspaceRepository.all()).toEqual([]);
+    expect(readdirSync('/dev/shm').filter((name) => name.startsWith('jarvis-quick'))).toEqual([]);
   });
 
   it('cuenta por qué no pudo, y rechaza lo que no es una pregunta', async () => {

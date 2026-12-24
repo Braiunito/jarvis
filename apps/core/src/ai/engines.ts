@@ -13,6 +13,19 @@
 import { randomBytes } from 'node:crypto';
 import { JarvisError, type AiEngineId } from '@jarvis/contracts';
 
+/**
+ * Borrar la sesión no basta para una charla: sqlite deja el texto en su fichero hasta que lo pisa otra cosa.
+ * Así que trabaja sobre una copia en memoria (`/dev/shm`) que se tira al salir. Copia, y no una base vacía,
+ * porque ahí guarda OpenCode sus credenciales; y sólo la lee, por si hay otro OpenCode abierto.
+ */
+const COPY_OPENCODE_DB = `import os, sqlite3, sys
+source = os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share'), 'opencode', 'opencode.db')
+if os.path.exists(source):
+    origin = sqlite3.connect('file:' + source + '?mode=ro', uri=True)
+    copy = sqlite3.connect(sys.argv[1])
+    origin.backup(copy)
+    copy.close()`;
+
 export interface OneShot { argv: string[]; env: Record<string, string> }
 
 const SYSTEM = 'Eres una función dentro de una herramienta. Devuelves lo que se te pide, sin preámbulos ni despedidas, y no usas herramientas.';
@@ -36,6 +49,10 @@ export function oneShot(engine: AiEngineId, model = '', chat = ''): OneShot {
     case 'opencode': {
       const session = `ses_jarvis${randomBytes(10).toString('hex')}`;
       const run = `opencode run --standalone --archived --session ${session} --format json${model ? ' --model "$1"' : ''}`;
+      if (chat) return {
+        env: { ...env, OPENCODE_CONFIG_CONTENT: '{"permission":{"*":"deny"}}' },
+        argv: ['sh', '-c', `umask 077; box=$(mktemp -d /dev/shm/jarvis-quick.XXXXXX) || exit 1; trap 'rm -rf "$box"' EXIT; trap 'exit 129' HUP INT TERM; cd && python3 -c "$2" "$box/opencode.db" && OPENCODE_DB="$box/opencode.db" timeout ${REMOTE_TIMEOUT_S} ${run}`, 'sh', model, COPY_OPENCODE_DB],
+      };
       return {
         env: { ...env, OPENCODE_CONFIG_CONTENT: '{"permission":{"*":"deny"}}' },
         argv: ['sh', '-c', `trap 'opencode session delete --standalone ${session} >/dev/null 2>&1' EXIT; trap 'exit 129' HUP INT TERM; cd && timeout ${REMOTE_TIMEOUT_S} ${run}`, 'sh', model],
