@@ -332,12 +332,9 @@ describe('A8 · el resumen sobrevive a que la salida llegue a trozos', () => {
   });
 });
 
-it('incluye la memoria de sala junto al canvas en el prompt del agente', () => {
-  const run = services.runRepository.find(seedRun());
-  expect(run).toBeTruthy();
-  const command = services.runs.buildAgentCommand(run!, 'Hola', null);
-  expect(command).toContain('jarvis_canvas_instructions');
-  expect(command).toContain('jarvis_room_instructions');
-  expect(command).toContain('/api/machine-room');
-  expect(command).toContain('Puedes consultar y participar por iniciativa propia');
+it('sin herramientas, lo de los visuales va en el mensaje y no se ofrece lo que no tiene', () => {
+  const command = services.runs.buildAgentCommand(services.runRepository.find(seedRun())!, 'Hola', null);
+  expect(command).toContain('jarvis_instrucciones');
+  expect(command).toContain('jarvis-canvas');
+  expect(command).not.toContain('sala_leer');
 });

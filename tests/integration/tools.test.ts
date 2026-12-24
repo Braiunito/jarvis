@@ -1,0 +1,267 @@
+/**
+ * TOOLS-01 de punta a punta: un agente usa las herramientas de Jarvis desde su trabajo.
+ *
+ * El trabajo corre en su tmux y habla MCP de verdad; el WhatsApp es de mentira y con gente que no existe.
+ */
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { FastifyInstance } from 'fastify';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { FakeSessionIndex, fakeSshPath, indexRow, startFakeWhatsapp, waitFor, type FakeWhatsapp } from '@jarvis/testkit';
+import { defaultSshConfig, sshExec } from '@jarvis/agent-adapters';
+import { PRIVATE_NOTE, type Alert, type Run, type RunEvent, type WhatsappAccount } from '@jarvis/contracts';
+import { buildApp } from '../../apps/core/src/app.js';
+import { openDatabase } from '../../apps/core/src/platform/db.js';
+import { buildServices, type CoreServices } from '../../apps/core/src/services.js';
+import { buildGate } from '../../apps/core/src/whatsapp/gate.js';
+
+const root = mkdtempSync(join(tmpdir(), 'jarvis-herramientas-'));
+process.env['JARVIS_FAKE_SSH_ROOT'] = join(root, 'fake-ssh');
+const MARTA = '5490000000001@s.whatsapp.net';
+const OBRA = '120363000000000001@g.us';
+
+let services: CoreServices;
+let app: FastifyInstance;
+let fake: FakeWhatsapp;
+let gate: Server;
+
+async function boot(): Promise<void> {
+  services = buildServices({
+    db: openDatabase({ path: join(root, 'core.db') }), index: new FakeSessionIndex([indexRow()]) as never,
+    config: {
+      database: join(root, 'core.db'), hosts: ['bastion'], bastionHost: 'bastion', aiHost: 'bastion', sshCommand: fakeSshPath(), knownHostsFile: '',
+      spoolRoot: join(root, 'spool'), attachmentRoot: join(root, 'attachments'), pollIntervalMs: 100, interruptGraceMs: 800, whatsappUrl: `http://127.0.0.1:${(gate.address() as AddressInfo).port}`,
+    },
+  });
+  app = buildApp({ services, trustAllIdentities: true });
+  await app.ready();
+  await services.supervisor.start();
+}
+async function shutdown(): Promise<void> {
+  services.supervisor.stop();
+  await app.close();
+  services.close();
+}
+beforeEach(async () => {
+  fake = await startFakeWhatsapp();
+  gate = buildGate({ engineUrl: fake.url, password: 'fake' });
+  await new Promise<void>((resolve) => { gate.listen(0, '127.0.0.1', resolve); });
+  await boot();
+});
+afterEach(async () => { await shutdown(); gate.close(); gate.closeAllConnections(); await fake.close(); });
+afterAll(async () => {
+  await sshExec({ host: 'bastion', command: 'tmux kill-server 2>/dev/null || true', config: defaultSshConfig({ sshCommand: fakeSshPath(), hosts: ['bastion'], knownHostsFile: '' }) }).catch(() => undefined);
+  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
+});
+
+let sessions = 0;
+async function workspace(title?: string): Promise<string> {
+  sessions += 1;
+  const opened = await app.inject({ method: 'POST', url: '/api/workspaces', payload: { ref: { host: 'bastion', provider: 'claude', sessionId: `sid-t${sessions}-${Date.now()}` }, cwd: null } });
+  const { id } = (opened.json() as { workspace: { id: string } }).workspace;
+  if (title) services.db.prepare('UPDATE workspaces SET title = ? WHERE id = ?').run(title, id);
+  return id;
+}
+async function start(prompt: string, extra: Record<string, unknown> = {}, workspaceId?: string): Promise<Run> {
+  const created = await app.inject({ method: 'POST', url: '/api/runs', payload: { workspaceId: workspaceId ?? await workspace(), prompt, permissionProfile: 'auto', ...extra } });
+  expect(created.statusCode, created.body).toBe(202);
+  return (created.json() as { run: Run }).run;
+}
+const finished = (id: string): Promise<Run> => waitFor(async () => services.runs.require(id), (run) => ['completed', 'failed', 'cancelled'].includes(run.status), { what: 'el trabajo', timeoutMs: 40_000 });
+/** Lo que contestaron las herramientas, según lo que Jarvis guardó del trabajo. */
+const outputs = (id: string): string[] => services.runs.events(id, -1).flatMap((event: RunEvent) => {
+  const tool = (event.payload as { tool?: { id?: string; output?: string } }).tool;
+  if (!/^tu_(?:medio|whatsapp|sala|avisar)/.test(tool?.id ?? '') || typeof tool?.output !== 'string') return [];
+  try { return [(JSON.parse(tool.output) as Array<{ text: string }>)[0]!.text]; } catch { return [tool.output]; }
+});
+/** Lo que vio el agente de verdad, que sólo está en su máquina. */
+const spooled = (id: string): string[] => readFileSync(join(root, 'spool', id, 'events.ndjson'), 'utf8').trim().split('\n').flatMap((line) => {
+  const record = JSON.parse(line) as { type: string; message?: { content?: Array<{ type: string; content?: Array<{ text: string }> }> } };
+  return record.type === 'user' && Array.isArray(record.message?.content) ? record.message.content.flatMap((part) => (part.type === 'tool_result' ? [part.content?.[0]?.text ?? ''] : [])) : [];
+});
+const promptOf = (id: string): string => (JSON.parse(readFileSync(join(root, 'spool', id, 'request.json'), 'utf8')) as { prompt: string }).prompt;
+const everything = (): string => JSON.stringify([...services.db.prepare('SELECT payload_json FROM run_events').all(), ...services.db.prepare('SELECT * FROM audit_events').all(), ...services.db.prepare('SELECT * FROM tool_calls').all()]);
+
+async function link(): Promise<string> {
+  const { account } = (await app.inject({ method: 'POST', url: '/api/whatsapp/accounts', payload: { name: 'Personal' } })).json<{ account: WhatsappAccount }>();
+  await app.inject({ method: 'POST', url: `/api/whatsapp/accounts/${account.id}/link`, payload: {} });
+  fake.scan(account.id);
+  return account.id;
+}
+const grants = (): unknown[] => services.db.prepare('SELECT * FROM whatsapp_grants').all();
+
+describe('las instrucciones de Jarvis', () => {
+  it('van una vez con las herramientas, y el mensaje llega tal como se escribió', async () => {
+    const run = await start('hola');
+    await finished(run.id);
+    expect(promptOf(run.id)).toBe('hola');
+    const catalog = JSON.parse(readFileSync(join(root, 'spool', run.id, 'tools.json'), 'utf8')) as { instructions: string; tools: Array<{ name: string }> };
+    expect(catalog.instructions).toContain('jarvis-canvas');
+    // Las CLI viejas cortan a los 2.048 caracteres.
+    expect(catalog.instructions.length).toBeLessThan(2048);
+    expect(catalog.tools.map((tool) => tool.name)).toEqual(['ver_medio', 'whatsapp_leer', 'whatsapp_fichero', 'sala_leer', 'sala_escribir', 'avisar']);
+  });
+
+  it('donde ese canal no existe, siguen yendo en el mensaje', () => {
+    const run = { provider: 'opencode', strategy: 'B', permissionProfile: 'auto', workHost: 'bastion', executionHost: 'bastion', cwd: null, sessionId: 's', model: null, startsSession: false } as unknown as Run;
+    expect(services.runs.buildAgent(run, 'hola', null, null, { toolsDir: '/x' }).command).toContain('jarvis_instrucciones');
+    expect(services.runs.buildAgent({ ...run, provider: 'claude' }, 'hola', null, null, {}).command).toContain('jarvis-canvas');
+  });
+});
+
+describe('WhatsApp para un agente', () => {
+  it('sin permiso no lee nada, aunque lo pida', async () => {
+    await link();
+    const run = await start('@@usa whatsapp_leer\n@@usa whatsapp_fichero {"fichero":"c1/A5"}');
+    await finished(run.id);
+    expect(outputs(run.id)).toEqual([expect.stringContaining('no te ha dejado leer WhatsApp'), expect.stringContaining('no te ha dejado leer WhatsApp')]);
+    expect(fake.requests.filter((request) => /messages|download/.test(request))).toEqual([]);
+  });
+
+  it('con permiso lee ese chat, y ni Jarvis ni su registro guardan lo que decía', async () => {
+    const account = await link();
+    fake.files.set('A5', Buffer.from('una nota de voz'));
+    const run = await start('@@usa whatsapp_leer {}\n@@usa whatsapp_fichero {"fichero":"c1/A5"}\n@@usa whatsapp_leer {"chat":"c2"}', { whatsapp: { account, chats: [MARTA], timeZone: 'America/Argentina/Buenos_Aires' } });
+    expect(services.db.prepare('SELECT chats FROM whatsapp_grants WHERE run_id = ?').get(run.id)).toEqual({ chats: JSON.stringify([MARTA]) });
+    await finished(run.id);
+    const [read, file, other] = spooled(run.id);
+    expect(promptOf(run.id)).toContain('la persona te deja leer un chat de su WhatsApp');
+    expect(promptOf(run.id)).not.toContain('Marta');
+    expect(read).toContain('Marta Ejemplo: Hola! Te paso el presupuesto del baño');
+    expect(read).toContain('[audio; fichero c1/A5]');
+    expect(read).toMatch(/Los mensajes 1 a 7 de 7.* No hay más\./);
+    expect(read!.indexOf('Hola! Te paso')).toBeLessThan(read!.indexOf('Empezamos el lunes'));
+    const path = /Está en (\/\S+\/whatsapp\.\w+)/.exec(file!)![1]!;
+    expect(existsSync(path)).toBe(true);
+    expect(other).toContain('no está entre los permitidos: c1');
+
+    expect(outputs(run.id)[0]).toContain(PRIVATE_NOTE);
+    for (const secret of ['Te paso el presupuesto', 'Marta', '850.000', MARTA]) expect(everything(), secret).not.toContain(secret);
+    expect(grants()).toEqual([]);
+    expect(fake.requests.some((request) => /send|presence|react|\/read/i.test(request))).toBe(false);
+  });
+
+  it('varios chats se eligen por su referencia, y uno largo se lee por páginas', async () => {
+    const account = await link();
+    const run = await start('@@usa whatsapp_leer\n@@usa whatsapp_leer {"chat":"c2","cuantos":50}\n@@usa whatsapp_leer {"chat":"C2","saltar":50,"cuantos":500}\n@@usa whatsapp_leer {"chat":"c1","desde":"2001-01-01","hasta":"2001-01-02"}\n@@usa whatsapp_leer {"chat":"c1","desde":"ayer"}',
+      { whatsapp: { account, chats: [MARTA, OBRA] } });
+    await finished(run.id);
+    const [list, first, rest, none, bad] = spooled(run.id);
+    expect(list).toMatch(/- c1: Marta Ejemplo \(persona\), 7 mensajes[\s\S]*- c2: Obra calle Falsa \(grupo\), 130 mensajes/);
+    expect(first).toContain('Los mensajes 1 a 50 de 130');
+    expect(first).toContain('saltar: 50');
+    expect(first).toContain('número 130');
+    expect(first).not.toMatch(/número 80$/m);
+    expect(rest).toContain('Los mensajes 51 a 130 de 130');
+    expect(rest).toMatch(/número 1$/m);
+    expect(none).toBe('No hay mensajes guardados en ese tramo.');
+    expect(bad).toContain('No entiendo la fecha');
+  });
+
+  it('el permiso lo da quien entró con su cuenta y sobre una suya', async () => {
+    const account = await link();
+    const workspaceId = await workspace();
+    const create = (whatsapp: unknown, user = { userId: 'u', username: 'test', signedIn: true }): Promise<unknown> =>
+      services.runs.create({ workspaceId, prompt: 'hola', whatsapp } as never, user, 'r');
+    await expect(create({ account, chats: [MARTA] }, { userId: 'u', username: 'test', signedIn: false })).rejects.toMatchObject({ code: 'LOGIN_REQUIRED' });
+    await expect(create({ account, chats: [MARTA] }, { userId: 'v', username: 'otra', signedIn: true })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(create({ account, chats: [] })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+    await expect(create({ account, chats: ['status@broadcast'] })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+    expect([grants(), services.runs.listRecent(500).filter((run) => run.workspaceId === workspaceId)]).toEqual([[], []]);
+  });
+
+  it('un mensaje que entra en el turno en marcha lleva su permiso con él, hasta que el turno acaba', async () => {
+    const account = await link();
+    const workspaceId = await workspace();
+    const live = await start('@@slow:25\n@@usa whatsapp_leer', {}, workspaceId);
+    await waitFor(async () => services.runs.require(live.id), (run) => run.status === 'running', { what: 'que arranque' });
+    const extra = await start('mira el chat', { whatsapp: { account, chats: [MARTA] } }, workspaceId);
+    expect((await app.inject({ method: 'POST', url: `/api/runs/${extra.id}/send-now`, payload: { mode: 'inject' } })).statusCode).toBe(202);
+    await waitFor(async () => services.runs.require(extra.id), (run) => run.steeredIntoRunId === live.id, { what: 'que entre' });
+    expect(grants()).toHaveLength(1);
+    await finished(live.id);
+    expect(spooled(live.id)[0]).toContain('Te paso el presupuesto');
+    expect(grants()).toEqual([]);
+  });
+});
+
+describe('la Sala para un agente', () => {
+  const open = async (name: string): Promise<string> => {
+    const { room } = (await app.inject({ method: 'POST', url: '/api/machine-room', payload: {} })).json<{ room: { id: string } }>();
+    await app.inject({ method: 'PUT', url: `/api/machine-room/${room.id}/name`, payload: { name } });
+    return room.id;
+  };
+  const say = async (room: string, body: string): Promise<void> => { expect((await app.inject({ method: 'POST', url: `/api/machine-room/${room}/messages`, payload: { body } })).statusCode).toBe(200); };
+  type Detail = { members: Array<{ id: string; name: string; workspace_id: string | null; ack_version: number; attention: unknown[] }>; messages: Array<{ seq: number; sender: string; body: string; recipient: string | null; approval: string | null }>; receipts: Array<{ member_id: string; read_at: string | null }> };
+  const detail = async (room: string): Promise<Detail> => (await app.inject({ method: 'GET', url: `/api/machine-room/${room}` })).json<Detail>();
+
+  it('la encuentra, la lee y escribe con su nombre, sin credenciales ni voto', async () => {
+    const room = await open('Migración de prueba');
+    await say(room, 'La base se congela a las seis.');
+    const workspaceId = await workspace('Arreglar el pool');
+    const run = await start('@@usa sala_leer\n@@usa sala_leer {"sala":"migración"}\n@@usa sala_escribir {"sala":"Migración de prueba","mensaje":"Termino antes de las cinco."}\n@@usa sala_escribir {"sala":"Migración de prueba","mensaje":"¿Corto ya la réplica?","pedir_ok":true}', {}, workspaceId);
+    await finished(run.id);
+    const [list, read, sent, asked] = outputs(run.id);
+    expect(list).toContain('- Migración de prueba');
+    expect(read).toMatch(/la persona, .*:\n {4}La base se congela a las seis\./);
+    expect(sent).toContain('como «Claude · Arreglar el pool»');
+    expect(asked).toContain('La persona ha recibido un aviso para decidir');
+
+    // Otro trabajo de la misma conversación es el mismo participante.
+    await say(room, 'Perfecto.');
+    const again = await start('@@usa sala_leer {"sala":"Migración de prueba","desde":1}', {}, workspaceId);
+    await finished(again.id);
+    expect(outputs(again.id)[0]).toContain('Perfecto.');
+    const { members, messages, receipts } = await detail(room);
+    expect(members).toHaveLength(1);
+    expect(members[0]).toMatchObject({ name: 'Claude · Arreglar el pool', workspace_id: workspaceId, ack_version: 0, attention: [] });
+    expect(messages.map((message) => [message.sender === 'user' ? 'persona' : 'agente', message.body, message.recipient, message.approval])).toEqual([
+      ['persona', 'La base se congela a las seis.', null, null], ['agente', 'Termino antes de las cinco.', null, null], ['agente', '¿Corto ya la réplica?', 'user', 'pending'], ['persona', 'Perfecto.', null, null]]);
+    expect(receipts.every((receipt) => receipt.read_at !== null)).toBe(true);
+  });
+
+  it('se queda esperando a que alguien conteste, en vez de preguntar una y otra vez', async () => {
+    const room = await open('Espera');
+    await say(room, 'uno');
+    const { messages: [first] } = await detail(room);
+    const run = await start(`@@usa sala_leer {"sala":"Espera","desde":${first!.seq},"esperar":60}`);
+    await waitFor(async () => services.db.prepare('SELECT status FROM tool_calls WHERE run_id = ?').get(run.id), Boolean, { what: 'la llamada', timeoutMs: 15_000 });
+    await say(room, 'dos');
+    await finished(run.id);
+    expect(outputs(run.id)[0]).toContain('dos');
+    expect(outputs(run.id)[0]).not.toContain('    uno');
+  });
+
+  it('en sólo lectura puede leerla, pero no escribir', async () => {
+    const room = await open('Sólo mirar');
+    const run = await start('@@usa sala_leer {"sala":"Sólo mirar"}\n@@usa sala_escribir {"sala":"Sólo mirar","mensaje":"hola"}', { permissionProfile: 'safe' });
+    await finished(run.id);
+    expect(outputs(run.id)[0]).toContain('# Sólo mirar');
+    expect(outputs(run.id)[1]).toContain('read-only');
+    expect((await detail(room)).messages).toEqual([]);
+  });
+});
+
+describe('avisar', () => {
+  it('llega como alerta que abre la conversación, con tope por trabajo', async () => {
+    const run = await start(Array.from({ length: 6 }, (_, index) => `@@usa avisar {"titulo":"Disco lleno ${index}","detalle":"Queda **1 GB**.","importancia":"alta"}`).join('\n'));
+    await finished(run.id);
+    expect(outputs(run.id)).toEqual([...Array.from({ length: 5 }, () => 'Avisado.'), expect.stringContaining('5 veces, que es el tope')]);
+    const { alerts } = (await app.inject({ method: 'GET', url: '/api/alerts?limit=50' })).json<{ alerts: Alert[] }>();
+    expect(alerts.find((alert) => alert.title === 'Disco lleno 0')).toMatchObject({ importance: 'high', link: `/w/${run.workspaceId}`, body: 'Queda **1 GB**.', origin: { kind: 'jarvis' } });
+  });
+});
+
+describe('un reinicio del core a mitad', () => {
+  it('no hace dos veces lo que ya estaba hecho', async () => {
+    const run = await start('@@usa avisar {"titulo":"Una sola vez"}\n@@slow:15');
+    await waitFor(async () => services.db.prepare("SELECT status FROM tool_calls WHERE run_id = ? AND status = 'completed'").get(run.id), Boolean, { what: 'el aviso', timeoutMs: 15_000 });
+    await shutdown();
+    await boot();
+    expect((await finished(run.id)).status).toBe('completed');
+    expect(services.db.prepare("SELECT revision, repeat_count FROM alerts WHERE title = 'Una sola vez'").all()).toEqual([{ revision: 1, repeat_count: 1 }]);
+  });
+});

@@ -30,9 +30,8 @@ export interface SpoolLayout {
   pid: string;
   cancel: string;
   wrapper: string;
-  /** Lo que el agente pide ver, una petición por línea, y dónde se le deja (MEDIA-01). */
+  /** Lo que el agente pide a Jarvis, una petición por línea (TOOLS-01). */
   asks: string;
-  media: string;
   tmuxName: string;
 }
 
@@ -51,7 +50,6 @@ export function spoolLayout(root: string, runId: string): SpoolLayout {
     cancel: `${dir}/cancel`,
     wrapper: `${dir}/wrapper.sh`,
     asks: `${dir}/asks.ndjson`,
-    media: `${dir}/media`,
     tmuxName: tmuxRunName(runId),
   };
 }
@@ -191,9 +189,9 @@ export function parsePrepareOutput(stdout: string): PrepareOutcome {
  * el core, el segundo es identidad pública. Confundirlos es lo que produce duplicados.
  */
 export function buildPollCommand({
-  layout, offset, maxBytes = 512 * 1024, stderrTailBytes = 2048, asksMaxBytes = 64 * 1024,
-}: { layout: SpoolLayout; offset: number; maxBytes?: number; stderrTailBytes?: number; asksMaxBytes?: number }): string {
-  if (!Number.isSafeInteger(offset) || offset < 0) throw new RunnerError('offset must be a non-negative integer');
+  layout, offset, asksOffset = 0, maxBytes = 512 * 1024, stderrTailBytes = 2048, asksMaxBytes = 64 * 1024,
+}: { layout: SpoolLayout; offset: number; asksOffset?: number; maxBytes?: number; stderrTailBytes?: number; asksMaxBytes?: number }): string {
+  for (const cursor of [offset, asksOffset]) if (!Number.isSafeInteger(cursor) || cursor < 0) throw new RunnerError('offset must be a non-negative integer');
   const events = shellQuote(layout.events);
   return [
     `SIZE=$(wc -c < ${events} 2>/dev/null || echo 0)`,
@@ -201,7 +199,7 @@ export function buildPollCommand({
     // La cola de stderr viaja siempre: cuando un run falla sin escribir un solo evento, esto es
     // lo único que explica por qué, y pedirlo después sería una segunda vuelta que puede no llegar.
     `ERR=$(tail -c ${stderrTailBytes} ${shellQuote(layout.stderr)} 2>/dev/null | base64 | tr -d '\\n' || true)`,
-    `ASKS=$(head -c ${asksMaxBytes} ${shellQuote(layout.asks)} 2>/dev/null | base64 | tr -d '\\n' || true)`,
+    `ASKS=$(tail -c +${asksOffset + 1} ${shellQuote(layout.asks)} 2>/dev/null | head -c ${asksMaxBytes} | base64 | tr -d '\\n' || true)`,
     `if tmux has-session -t ${shellQuote(`=${layout.tmuxName}`)} 2>/dev/null; then ALIVE=1; else ALIVE=0; fi`,
     `printf '${SPOOL_MARKER}\\nsize %s\\nalive %s\\nstatus %s\\nstderr %s\\nasks %s\\ndata\\n' "$SIZE" "$ALIVE" "$${'{'}STATUS:--}" "$${'{'}ERR:--}" "$${'{'}ASKS:--}"`,
     `tail -c +${offset + 1} ${events} 2>/dev/null | head -c ${maxBytes} || true`,
@@ -223,7 +221,7 @@ export interface PollResult {
   status: RemoteStatus | null;
   /** Cola de `stderr.log`, para poder explicar un fallo que no llegó a producir eventos. */
   stderr: string;
-  /** Lo que el agente ha pedido ver, en NDJSON y desde el principio: quien lo lee descarta lo repetido. */
+  /** Lo que el agente ha pedido, en NDJSON y desde `asksOffset`. La última línea puede venir a medias. */
   asks: string;
   chunk: string;
 }

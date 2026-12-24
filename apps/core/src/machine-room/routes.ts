@@ -21,14 +21,17 @@ export type RoomModules = { ctx: RoomContext; docs: RoomDocs; roles: RoomRoles; 
 
 const MESSAGE_COLUMNS = 'seq, sender, recipient, body, created_at, sender_status, kind, important, important_reason, incident_ref, reply_to, approval, approval_note, approval_at';
 
-export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreServices): void {
+/** Uno por core: quien escucha una sala está suscrito a este contexto, y lo que se escriba por otro no le llega. */
+export function createRoom(services: Pick<CoreServices, 'db' | 'alerts'>): RoomModules {
   const ctx = createRoomContext(services);
   const docs = createDocs(ctx);
-  const roles = createRoles(ctx);
   const tasks = createTasks(ctx);
-  const attention = createAttention(ctx, docs, tasks);
-  const board = createBoard(ctx, tasks, docs);
-  const modules: RoomModules = { ctx, docs, roles, tasks, attention, board };
+  return { ctx, docs, roles: createRoles(ctx), tasks, attention: createAttention(ctx, docs, tasks), board: createBoard(ctx, tasks, docs) };
+}
+
+export function registerMachineRoomRoutes(app: FastifyInstance, services: CoreServices): void {
+  const modules = services.room;
+  const { ctx, docs, roles, tasks, attention } = modules;
   const db = ctx.services.db;
   const prefix = '/api/machine-room';
 

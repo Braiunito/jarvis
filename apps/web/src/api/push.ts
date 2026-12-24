@@ -129,6 +129,33 @@ export class PushPermissionError extends Error {
   }
 }
 
+/** El navegador no consiguió darse de alta en su servicio de notificaciones: a Jarvis no le llegó nada. */
+export class PushServiceError extends Error {
+  constructor(readonly detail: string) {
+    super(pushServiceHelp(detail));
+    this.name = 'PushServiceError';
+  }
+}
+
+/** Qué mirar, según el navegador: el suyo («push service error») no le dice nada a nadie. */
+export function pushServiceHelp(detail: string, userAgent = navigator.userAgent, brave = 'brave' in navigator): string {
+  const what = brave ? 'En Brave, enciende «Usar los servicios de Google para la mensajería push» en Ajustes → Privacidad y seguridad, y reinícialo.'
+    : /MiuiBrowser|XiaoMi|HuaweiBrowser|SamsungBrowser/i.test(userAgent) ? 'Este navegador depende de su propio servicio. Abre Jarvis en Chrome y actívalas allí.'
+      : /Android/.test(userAgent) ? 'Mira que los Servicios de Google Play estén actualizados y sin restricciones de batería, que no haya una VPN o un bloqueador de anuncios en medio, y que no sea una pestaña de incógnito. Luego prueba otra vez.'
+        : 'Puede ser la conexión, una VPN, un bloqueador o una ventana privada. Prueba otra vez dentro de un momento.';
+  return `El servicio de notificaciones de este navegador no contestó. ${what} (${detail})`;
+}
+
+/** El alta falla a menudo a la primera —el servicio despertando, un alta vieja a medias—: se limpia y se repite una vez. */
+async function subscribeFresh(manager: PushManager, options: PushSubscriptionOptionsInit): Promise<PushSubscription> {
+  try { return await manager.subscribe(options); } catch (first) {
+    if ((first as Error).name === 'NotAllowedError') throw first;
+    await manager.getSubscription().then((old) => old?.unsubscribe()).catch(() => undefined);
+    await new Promise((resolve) => { window.setTimeout(resolve, 1500); });
+    try { return await manager.subscribe(options); } catch (again) { throw new PushServiceError((again as Error).message || (again as Error).name); }
+  }
+}
+
 /**
  * Pide permiso y suscribe este navegador con la clave VAPID del core.
  *
@@ -147,7 +174,7 @@ export async function subscribeThisDevice(publicKey: string): Promise<PushSubscr
     await subscription.unsubscribe().catch(() => false);
     subscription = null;
   }
-  subscription ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  subscription ??= await subscribeFresh(registration.pushManager, { userVisibleOnly: true, applicationServerKey: key });
   return subscription.toJSON();
 }
 

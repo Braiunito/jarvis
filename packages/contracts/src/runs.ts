@@ -191,6 +191,16 @@ export const CreateRunRequest = Type.Object({
   attachmentIds: Type.Optional(Type.Array(Type.String())),
   /** Pedirle al agente que vea o escuche los vídeos y audios de este mensaje (MEDIA-01). */
   media: Type.Optional(Type.Boolean()),
+  /**
+   * Dejar que el agente lea estos chats de WhatsApp mientras dura este mensaje, y ninguno más (ADR-0011).
+   * Sólo lo puede dar quien entró con su cuenta.
+   */
+  whatsapp: Type.Optional(Type.Object({
+    account: Type.String({ maxLength: 64 }),
+    chats: Type.Array(Type.String({ maxLength: 100 }), { minItems: 1, maxItems: 10 }),
+    /** La zona de quien lo da: las horas de los mensajes se dicen en la suya. */
+    timeZone: Type.Optional(Type.String({ maxLength: 64 })),
+  }, { additionalProperties: false })),
   /*
    * Aquí **no** hay `startsSession`, y su ausencia es la garantía.
    *

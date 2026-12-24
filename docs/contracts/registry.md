@@ -25,8 +25,9 @@ debe nombrarlo y actualizar su fixture. Los tests dorados viven en
 | `RUN-STATE-01` | máquina de estados de run y transiciones inválidas | `bridge/lib/runs.js` (+ diseño 05) | `fixtures/runs/transitions.json` | `core/runs` |
 | `RUN-EVENT-01` | `seq` monotónico, truncado marcado, tipos de evento | `bridge/lib/runs.js` | `fixtures/runs/events.json` | idem |
 | `RUN-SSE-01` | `Last-Event-ID`, replay exacto, keepalive, fin de stream | `bridge/server.js` | `fixtures/runs/sse.json` | idem |
-| `MEDIA-01` | la herramienta `ver_medio`: petición en `asks.ndjson`, respuesta en `media/<id>.json`, cómo se da a cada CLI | nuevo ([media.md](../media.md)) | `test/media.test.ts` | `core/media`, `@jarvis/agent-adapters/media-tool` |
-| `RUNNER-SPOOL-01` | layout `meta.json`/`events.ndjson`/`status.json` (y `asks.ndjson`, que viaja en la cabecera del sondeo) + publicación atómica | nuevo (ADR-003) | `fixtures/runner/spool.json` | `core/runs/runner` |
+| `TOOLS-01` | el servidor MCP `jarvis`: petición en `asks.ndjson`, respuesta en `answers/<id>.json`, cómo se da a cada CLI, y las marcas de lo privado | nuevo ([tools.md](../tools.md)) | `test/tools.test.ts` | `core/tools`, `@jarvis/agent-adapters/tool-relay` |
+| `MEDIA-01` | la herramienta `ver_medio`: qué se pide y la carpeta que vuelve, en `media/<id>/` | nuevo ([media.md](../media.md)) | `tests/integration/media.test.ts` | `core/media` |
+| `RUNNER-SPOOL-01` | layout `meta.json`/`events.ndjson`/`status.json` (y `asks.ndjson`, que viaja en la cabecera del sondeo desde donde se quedó) + publicación atómica | nuevo (ADR-003) | `fixtures/runner/spool.json` | `core/runs/runner` |
 | `RUNNER-RECOVERY-01` | tabla de reconciliación al arrancar | nuevo (ADR-003) | `fixtures/runner/reconcile.json` | idem |
 | `ATTACH-01` | path opaco, 0600, `.part`+rename, cuota, claim/release | `bridge/lib/attachments.js` | `fixtures/attachments/lifecycle.json` | `core/attachments` |
 | `TERM-TMUX-01` | naming `jarvis-*`, `=name` vs `=name:`, sólo sesiones propias | `bridge/lib/tmux.js` | `fixtures/terminal/tmux.json` | `core/terminal` |

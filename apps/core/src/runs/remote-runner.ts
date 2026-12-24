@@ -74,13 +74,13 @@ export class RemoteRunner {
     return { outcome: parsePrepareOutput(result.stdout), layout };
   }
 
-  async poll({ host, runId, offset, maxBytes, spoolRoot }: {
-    host: string; runId: string; offset: number; maxBytes?: number; spoolRoot?: string;
+  async poll({ host, runId, offset, asksOffset, maxBytes, spoolRoot }: {
+    host: string; runId: string; offset: number; asksOffset?: number; maxBytes?: number; spoolRoot?: string;
   }): Promise<PollResult> {
     const layout = this.layout(runId, spoolRoot);
     const result = await this.#exec(
       host,
-      buildPollCommand({ layout, offset, maxBytes: maxBytes ?? this.#chunkBytes }),
+      buildPollCommand({ layout, offset, maxBytes: maxBytes ?? this.#chunkBytes, ...(asksOffset ? { asksOffset } : {}) }),
       45_000,
     );
     if (result.code !== 0) {

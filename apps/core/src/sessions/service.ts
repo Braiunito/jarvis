@@ -5,7 +5,7 @@
  * y se les cuelga el workspace correspondiente si ya existe.
  */
 import type { HostFreshness, ModelCatalog, Provider, SessionRef, SessionSearchResult, SessionSummary, TranscriptMessage } from '@jarvis/contracts';
-import { JarvisError } from '@jarvis/contracts';
+import { hidePrivate, JarvisError } from '@jarvis/contracts';
 import type { Clock } from '../platform/clock.js';
 import { classifyMessage } from './message-kind.js';
 import type { WorkspaceRepository } from '../workspaces/repository.js';
@@ -173,7 +173,8 @@ export class SessionService {
           return {
             role: (['user', 'assistant', 'system', 'tool'].includes(message.role) ? message.role : 'system') as TranscriptMessage['role'],
             at: message.at,
-            text: message.text,
+            // Lo que un agente leyó de WhatsApp con permiso sigue en su sesión, pero aquí no se enseña.
+            text: hidePrivate(message.text),
             kind,
             label,
             // El transcript viene del CLI remoto: se marca como tal para que nunca se confunda con

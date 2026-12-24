@@ -9,7 +9,7 @@ import {
   queryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient, type UseQueryResult,
 } from '@tanstack/react-query';
 import type {
-  Alert, AlertImportance, AlertList, AlertOriginKind, Attachment, Draft, Health, MediaView, HostCapabilities, ModelCatalog, PushDevice, PushStatus, PushSubscriptionRequest, Run, RunEvent, SessionSearchResult, SessionSummary, TargetPlan, TerminalSession, TranscriptMessage, UsageSnapshot, Workspace,
+  Alert, AlertImportance, AlertList, AlertOriginKind, Attachment, CreateRunRequest, Draft, Health, MediaView, HostCapabilities, ModelCatalog, PushDevice, PushStatus, PushSubscriptionRequest, Run, RunEvent, SessionSearchResult, SessionSummary, TargetPlan, TerminalSession, TranscriptMessage, UsageSnapshot, Workspace,
 } from '@jarvis/contracts';
 import { isRunLive } from '../ui/labels.js';
 import { api, ApiError, get, post, put } from './client.js';
@@ -466,7 +466,7 @@ export function useCreateRun(workspaceId: string | null) {
     // Nunca se reintenta sola una mutación con efectos: la clave de idempotencia la pone quien
     // llama, y sólo entonces repetir es seguro.
     retry: 0,
-    mutationFn: (input: { prompt: string; permissionProfile: string; idempotencyKey: string; attachmentIds?: string[]; model?: string; effort?: string; media?: boolean }) =>
+    mutationFn: (input: { prompt: string; permissionProfile: string; idempotencyKey: string; attachmentIds?: string[]; model?: string; effort?: string; media?: boolean; whatsapp?: CreateRunRequest['whatsapp'] }) =>
       post<{ run: Run; target: TargetPlan; replayed: boolean }>('/api/runs', { workspaceId, ...input }),
     onSuccess: (data, variables) => {
       // El mensaje se ve en el hilo en cuanto el servidor lo tiene, sin esperar a volver a pedirlo.

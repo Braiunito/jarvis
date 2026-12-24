@@ -37,6 +37,11 @@ import { OpenAiCompatibleTitleModel, TitleService } from './workspaces/title.js'
 import { MetricsService } from './metrics/service.js';
 import { AlertService } from './alerts/service.js';
 import { HealthWatch, runAlert } from './alerts/watch.js';
+import { alertTool } from './alerts/agent-tool.js';
+import { roomTools } from './machine-room/agent-tools.js';
+import { createRoom, type RoomModules } from './machine-room/routes.js';
+import { ToolService } from './tools/service.js';
+import { WhatsappAgentTools } from './whatsapp/agent-tools.js';
 import { Gowa } from './whatsapp/gowa.js';
 import { WhatsappReader } from './whatsapp/reader.js';
 import { WhatsappService } from './whatsapp/service.js';
@@ -64,6 +69,9 @@ export interface CoreServices {
   attachments: AttachmentService;
   /** Quien ve los vídeos y escucha los audios que le pasan los agentes. */
   media: MediaService;
+  /** Lo que un agente puede pedirle a Jarvis mientras trabaja (docs/tools.md). */
+  tools: ToolService;
+  room: RoomModules;
   usage: UsageService;
   health: HealthService;
   terminal: TerminalService;
@@ -146,8 +154,45 @@ export function buildServices(options: BuildServicesOptions = {}): CoreServices 
     onWarn: (message) => console.warn(`[jarvis] ${message}`),
   });
 
+  /**
+   * Las alertas: la bandeja, el envío push y lo que Jarvis cuenta por su cuenta.
+   *
+   * La máquina de origen de lo que nace aquí es la del core, con el nombre que la reconoce quien
+   * lee (`alertsSelfHost`), no con su alias de la flota.
+   */
+  const alerts = new AlertService({
+    db, clock,
+    pushSubject: config.pushSubject,
+    vapidKeys: config.pushVapidPublicKey && config.pushVapidPrivateKey
+      ? { publicKey: config.pushVapidPublicKey, privateKey: config.pushVapidPrivateKey }
+      : null,
+    apiPerMinute: config.alertsApiPerMinute,
+    retentionDays: config.alertsRetentionDays,
+    maxStored: config.alertsMaxStored,
+    onWarn: (message) => console.warn(`[alerts] ${message}`),
+  });
+
+  /** Una máquina con el nombre que reconoce la persona: la del core tiene el suyo propio. */
+  const hostName = (host: string): string => (host === config.bastionHost ? config.alertsSelfHost : host);
+
+  const whatsapp = new WhatsappService({
+    db, clock, audit, alerts, selfHost: config.alertsSelfHost, gowa: config.whatsappUrl ? new Gowa({ baseUrl: config.whatsappUrl }) : null,
+  });
+  const whatsappTools = new WhatsappAgentTools({ db, clock, audit, sshConfig, whatsapp });
+  const room = createRoom({ db, alerts });
+  const tools = new ToolService({
+    db, clock, sshConfig,
+    // El orden no puede cambiar de un trabajo a otro: es parte de lo que el modelo tiene en caché.
+    tools: [
+      media.tool(), ...whatsappTools.tools(),
+      ...roomTools({ room, titleOf: (run) => workspaceRepository.findById(run.workspaceId)?.title ?? null }),
+      alertTool({ alerts, hostName }),
+    ],
+    onWarn: (message) => console.warn(`[jarvis] ${message}`),
+  });
+
   const runs = new RunService({
-    repository: runRepository, runner, workspaces, capabilities, bus, audit, clock, sshConfig, attachments, media,
+    repository: runRepository, runner, workspaces, capabilities, bus, audit, clock, sshConfig, attachments, media, tools, whatsapp: whatsappTools,
     cwd: cwdResolver,
     limits: {
       maxConcurrentRuns: config.maxConcurrentRuns,
@@ -252,54 +297,34 @@ export function buildServices(options: BuildServicesOptions = {}): CoreServices 
     // de ahora es el que la persona reconoce, porque es el que estaba viendo.
     if (config.alertsRuns) {
       runAlert(run, workspaceRepository.findById(run.workspaceId)?.title ?? null, alerts,
-        (host) => (host === config.bastionHost ? config.alertsSelfHost : host), prompt);
+        hostName, prompt);
     }
   };
   // Un trabajo que se para a esperar a la persona avisa en alto: es el que no avanza sin ella.
   runs.onRunWaiting = (run, prompt) => {
     if (config.alertsRuns) {
       runAlert(run, workspaceRepository.findById(run.workspaceId)?.title ?? null, alerts,
-        (host) => (host === config.bastionHost ? config.alertsSelfHost : host), prompt, 'waiting');
+        hostName, prompt, 'waiting');
     }
   };
 
-  /**
-   * Las alertas: la bandeja, el envío push y lo que Jarvis cuenta por su cuenta.
-   *
-   * La máquina de origen de lo que nace aquí es la del core, con el nombre que la reconoce quien
-   * lee (`alertsSelfHost`), no con su alias de la flota.
-   */
-  const alerts = new AlertService({
-    db, clock,
-    pushSubject: config.pushSubject,
-    vapidKeys: config.pushVapidPublicKey && config.pushVapidPrivateKey
-      ? { publicKey: config.pushVapidPublicKey, privateKey: config.pushVapidPrivateKey }
-      : null,
-    apiPerMinute: config.alertsApiPerMinute,
-    retentionDays: config.alertsRetentionDays,
-    maxStored: config.alertsMaxStored,
-    onWarn: (message) => console.warn(`[alerts] ${message}`),
-  });
   const healthWatch = new HealthWatch({
     snapshot: () => health.snapshot({ probeHosts: true }),
     alerts, host: config.alertsSelfHost, intervalMs: config.alertsHealthWatchMs,
   });
 
-  const whatsapp = new WhatsappService({
-    db, clock, audit, alerts, selfHost: config.alertsSelfHost, gowa: config.whatsappUrl ? new Gowa({ baseUrl: config.whatsappUrl }) : null,
-  });
   const whatsappReader = new WhatsappReader({ ai, whatsapp, audit, clock });
 
   return {
     config, db, clock, sshConfig, audit, capabilities, workspaceRepository, workspaces, cwdResolver,
-    index, sessions, fleet, runRepository, runs, supervisor, attachments, media, usage, health, terminal,
+    index, sessions, fleet, runRepository, runs, supervisor, attachments, media, tools, room, usage, health, terminal,
     retention, imports, titles, ai, naming, finder, metrics, alerts, healthWatch, whatsapp, whatsappReader,
     close() {
       supervisor.stop();
       retention.stop();
       healthWatch.stop();
       whatsapp.stop();
-      media.stop();
+      tools.stop();
       db.close();
     },
   };

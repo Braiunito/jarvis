@@ -15,6 +15,9 @@ const retry = (count: number, error: unknown): boolean => !(error instanceof Api
 /** `fast` mientras se vincula: en cuanto el teléfono dice que sí, se nota. */
 export const useWhatsapp = (fast = false) => useQuery({ queryKey: KEY, queryFn: () => get<WhatsappState>('/api/whatsapp'), refetchInterval: fast ? 2000 : 30_000, retry });
 
+/** Sólo si hay WhatsApp que ofrecer: en una conversación no hace falta estar preguntándolo. */
+export const useWhatsappOffer = () => useQuery({ queryKey: KEY, queryFn: () => get<WhatsappState>('/api/whatsapp'), staleTime: 5 * 60_000, refetchOnWindowFocus: false, retry });
+
 export const useWhatsappChats = (id: string | null, { q = '', archived = false }: { q?: string; archived?: boolean } = {}) => useInfiniteQuery({
   queryKey: [...KEY, 'chats', id, q, archived], enabled: id !== null, initialPageParam: 0, retry, refetchInterval: 20_000,
   queryFn: ({ pageParam }) => get<WhatsappChatPage>(`${of(id!)}/chats?${new URLSearchParams({ offset: String(pageParam), ...(q ? { q } : {}), ...(archived ? { archived: '1' } : {}) })}`),

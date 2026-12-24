@@ -9,6 +9,7 @@
     "./ai": { "types": "./dist/ai.d.ts", "default": "./dist/ai.js" },
     "./whatsapp": { "types": "./dist/whatsapp.d.ts", "default": "./dist/whatsapp.js" },
     "./media": { "types": "./dist/media.d.ts", "default": "./dist/media.js" },
+    "./tools": { "types": "./dist/tools.d.ts", "default": "./dist/tools.js" },
     "./human-text": { "types": "./dist/human-text.d.ts", "default": "./dist/human-text.js" }
   },
   "scripts": { "build": "tsc -b" },

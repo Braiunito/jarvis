@@ -27,7 +27,8 @@ export function createAttention(ctx: RoomContext, docs: RoomDocs, tasks: RoomTas
 
   function forMember(room: Room, member: Member): Attention[] {
     const items: Attention[] = [];
-    if (room.closed_at || member.revoked_at || member.removed_at) return items;
+    // Quien entra con las herramientas de Jarvis lee cuando le hace falta: nadie espera que conteste.
+    if (room.closed_at || member.revoked_at || member.removed_at || member.workspace_id) return items;
     if (member.ack_version !== room.rules_version) {
       const last = db.prepare("SELECT created_at FROM machine_doc_versions WHERE room_id = ? AND doc = 'rules' ORDER BY version DESC LIMIT 1").get(room.id) as { created_at: string } | undefined;
       items.push({ key: `rules:${room.rules_version}`, kind: 'rules_unconfirmed', since: last?.created_at ?? null, detail: `reglas v${room.rules_version} sin confirmar`, hint: `rules; ack ${room.rules_version}` });

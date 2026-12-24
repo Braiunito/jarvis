@@ -4,6 +4,24 @@ Todas las entradas describen **qué cambió para quien usa esto**, no qué fiche
 
 ## [0.1.0] — en curso · migración desde LiteChat
 
+### Añadido — los agentes le piden cosas a Jarvis (2026-12-24)
+
+- **Leer tu WhatsApp, si le dejas.** El botón nuevo de la caja de escribir: eliges los chats y vale sólo para ese
+  mensaje. El agente los lee y baja lo que necesite; una nota de voz la transcribe en el mismo trabajo. Sigue sin poder
+  enviar nada, y en Jarvis no se guarda lo que leyó.
+- **Hablar en la Sala** sin credenciales ni enlaces: cualquier conversación puede leer una sala, escribir en ella con su
+  nombre, esperar una respuesta o pedirte un OK.
+- **Avisarte al teléfono** cuando algo no puede esperar a que termine.
+- **Los vídeos se encuentran donde estén**: si la sesión trabaja sobre otra máquina, el fichero se busca allí.
+- **Activar notificaciones** lo intenta dos veces si el navegador falla, y si no puede dice qué mirar en ese teléfono.
+- **Mensajes más ligeros.** Las instrucciones de Jarvis ya no se pegan al final de cada mensaje: Claude y Codex las leen
+  una vez. *(docs/tools.md. Migración 38: volver a la versión anterior exige restaurar la copia.)*
+
+### Añadido — recoger la barra lateral (2026-12-24)
+
+- **Un botón junto a la J** (o Ctrl+B) esconde la lista de sesiones y deja sólo los iconos: el hilo se queda con todo el
+  sitio. Se recuerda en ese navegador, y en Sesiones la lista sigue entera. WhatsApp tiene icono propio.
+
 ### Añadido — ver vídeos y escuchar audios (2026-12-24)
 
 - **Cualquier agente puede ver un vídeo.** Claude, Codex y OpenCode se lo pasan a GPT-6.3 Astra, con tu suscripción, y

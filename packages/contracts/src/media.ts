@@ -1,5 +1,5 @@
 /**
- * Ver vídeos y escuchar audios (contrato MEDIA-01, docs/media.md).
+ * Ver vídeos y escuchar audios (contrato MEDIA-01, docs/media.md). La herramienta es `ver_medio`, de `tools.ts`.
  *
  * Quien trabaja —Claude, Codex, OpenCode— no ve vídeo ni oye. GPT-6.3 Astra sí, así que le pasan el
  * fichero con una herramienta de Jarvis y reciben una carpeta: el informe, la transcripción y los
@@ -35,14 +35,9 @@ export interface MediaView {
   finishedAt: string | null;
 }
 
-export const MEDIA_TOOL = 'ver_medio';
-
 const EXTENSION = /\.(?:mp4|m4v|mov|mkv|webm|avi|3gp|mpe?g|mp3|m4a|aac|ogg|oga|opus|wav|flac|wma|amr)$/i;
 /** Por el tipo que dice el navegador o, si no lo sabe, por la extensión. */
 export const isMediaFile = (name: string, mimeType: string): boolean => /^(?:video|audio)\//i.test(mimeType) || EXTENSION.test(name);
-
-/** El nombre de la herramienta tal como la escribe cada CLI: Claude y Codex, y OpenCode. */
-export const isMediaTool = (name: string): boolean => name === `mcp__jarvis__${MEDIA_TOOL}` || name === `jarvis_${MEDIA_TOOL}`;
 
 export const MEDIA_ID = /^[a-f0-9]{16}$/;
 /** Qué medio es, según la carpeta que la herramienta dice haber dejado. */

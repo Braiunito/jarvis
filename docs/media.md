@@ -14,6 +14,7 @@ a la suscripción de Codex del bastión y el agente recibe **una carpeta** con l
 
 - **Solo.** Todo agente lanzado desde Jarvis tiene la herramienta `ver_medio` y la usa cuando le hace falta: vale con
   decirle «mira `~/demo.mp4` y dime dónde falla».
+  Si el agente trabaja sobre otra máquina por SSH, el fichero se busca primero allí: no hace falta copiarlo.
 - **A propósito.** El botón de la claqueta, en la caja de escribir, le dice que vea los vídeos y audios de ese mensaje.
   Se enciende solo al adjuntar uno, y se puede apagar.
 - **En una terminal**, fuera de Jarvis: la skill `jarvis-media`, para Claude, Codex y OpenCode.
@@ -34,14 +35,13 @@ Gasta cuota de Codex, y el sonido y los fotogramas los recibe OpenAI.
 
 ## Cómo va (MEDIA-01)
 
-1. Al lanzar el trabajo, el core deja en su spool un servidor MCP pequeño (`media-tool.ts`) y se lo da a la CLI.
-2. El agente llama a `ver_medio`. El servidor apunta la petición en `asks.ndjson` y espera.
-3. El core la lee con el sondeo de siempre, copia el fichero si hace falta y ejecuta `skills/jarvis-media/jarvis-media`
-   en la máquina de la suscripción. El programa va por la entrada de Python: allí no hay que instalar nada.
-4. La carpeta vuelve al spool, en `media/<id>/`, y la respuesta aparece en `media/<id>.json`.
+Es una de las [herramientas de Jarvis](tools.md), y llega al core como todas. Lo suyo:
 
-No hay puertos nuevos ni claves en la máquina del agente. Si el core se reinicia a mitad, vuelve a leer la petición y
-la rehace. Si se para el trabajo, se para también lo que se estaba viendo.
+1. El core busca el fichero, lo copia si hace falta y ejecuta `skills/jarvis-media/jarvis-media` en la máquina de la
+   suscripción. El programa va por la entrada de Python: allí no hay que instalar nada.
+2. La carpeta vuelve al spool del trabajo, en `media/<id>/`, y el agente recibe el informe y dónde está.
+
+Si el core se reinicia a mitad, lo rehace. Si se para el trabajo, se para también lo que se estaba viendo.
 
 `codex exec` sólo acepta imágenes; el sonido va por `codex app-server`. Los fotogramas los saca ffmpeg, y si con los
 primeros no basta, Astra pide mirar más de cerca un tramo.
@@ -49,7 +49,7 @@ primeros no basta, Astra pide mirar más de cerca un tramo.
 ## Ponerlo
 
 En la máquina de la suscripción (`JARVIS_AI_HOST`, el bastión) hacen falta `ffmpeg`, `ffprobe`, `python3`, `tar` y
-`codex` con la sesión abierta. Si falta algo, la herramienta no se ofrece; y si se había pedido con el botón, el agente
+`codex` con la sesión abierta. Si falta algo, la herramienta contesta que no hay quien vea vídeos, y el agente
 lo dice. `JARVIS_MEDIA_MODEL` cambia el modelo.
 
 El proxy de delante tiene que dejar pasar 512 MiB en `/api/attachments` (`deploy/nginx.host-tls.example.conf`).

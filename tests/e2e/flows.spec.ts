@@ -6,7 +6,7 @@
  * está roto para quien lo usa, no sólo para un test unitario.
  */
 import { expect, test } from '@playwright/test';
-import { closeSheet, go, isPhone, login, nav, openSession, openTerminal, PASSWORD, PROMPT, row, sheet } from './consola.js';
+import { a11y, closeSheet, go, isPhone, login, nav, openSession, openTerminal, PASSWORD, PROMPT, row, sheet } from './consola.js';
 
 /** Nada de lo que se hace con normalidad puede dejar un error en la consola del navegador. */
 const problems = new WeakMap<object, string[]>();
@@ -76,6 +76,33 @@ test('retomar trabajo: la lista, buscar, filtrar por máquina y abrir con un toq
   }
 });
 
+test('recoger la barra lateral deja el hilo entero, y se recuerda', async ({ page }, testInfo) => {
+  const toggle = page.getByRole('button', { name: 'Barra lateral' });
+  if (isPhone(testInfo)) { await expect(toggle).toHaveCount(0); return; }
+  await openSession(page, 'timeout del pool');
+  const list = page.getByRole('complementary', { name: 'Lista de sesiones' });
+  const thread = page.locator('main');
+  const before = (await thread.boundingBox())!.width;
+  await toggle.click();
+  await expect(list).toHaveCount(0);
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(toggle).toBeFocused();
+  expect((await thread.boundingBox())!.width).toBeGreaterThan(before + 300);
+  // Sin rótulos a la vista, cada destino sigue teniendo su nombre.
+  await expect(nav(page, /^Trabajo/)).toBeVisible();
+  expect(await a11y(page)).toEqual([]);
+
+  await page.reload();
+  await expect(page.getByLabel(PROMPT)).toBeVisible();
+  await expect(list).toHaveCount(0);
+  // Sesiones enseña la lista entera: nada queda fuera de alcance.
+  await nav(page, /^Sesiones/).click();
+  await expect(page.locator('main .session-row').first()).toBeVisible();
+  await page.locator('main .session-row .session-open').first().click();
+  await page.keyboard.press('Control+b');
+  await expect(list).toBeVisible();
+});
+
 test('lo que las herramientas meten en la conversación no se lee', async ({ page }) => {
   await openSession(page, 'caché de sesiones');
   const thread = page.locator('.thread');
@@ -109,7 +136,7 @@ test('mandar trabajo: destino y permiso a la vista, verlo en vivo y leer la resp
   await closeSheet(page);
 
   const sent = page.waitForRequest((request) => request.url().endsWith('/api/runs') && request.method() === 'POST');
-  await page.getByLabel(PROMPT).fill('@@slow:12 revisa el pool');
+  await page.getByLabel(PROMPT).fill(`@@slow:12 revisa el pool\n${'Con detalle, que la respuesta sea larga. '.repeat(8)}`);
   await page.getByRole('button', { name: 'Enviar', exact: true }).click();
   expect((await sent).postDataJSON()).toMatchObject({ model: 'sonnet', permissionProfile: 'safe' });
   await expect(page.getByLabel(PROMPT)).toHaveValue('');

@@ -17,7 +17,7 @@
  */
 import type { JSX } from 'react';
 import {
-  Asterisk, AtSign, Fingerprint, Handshake, KeyRound, Lock, NotebookPen, Reply, ScrollText, UserPlus,
+  Asterisk, AtSign, Fingerprint, PanelLeft, Handshake, KeyRound, Lock, NotebookPen, Reply, ScrollText, UserPlus,
   Activity, Ban, Bell, BellDot, BellOff, BellRing, Boxes, Cable, ChevronDown, ChevronLeft,
   ChevronRight, ChevronUp, Cpu, ChevronsDown, Check, CircleCheck, CircleHelp, CircleSlash,
   CircleStop, CircleX, Clock, Copy, Download, ExternalLink, Eye, FolderOpen, Gauge, GitFork,
@@ -26,13 +26,19 @@ import {
   ShieldAlert, ShieldCheck, ShieldOff, Sparkles, SquareTerminal, Timer, TimerOff, TriangleAlert,
   Wrench, X, Zap, Braces, Folder, Info, OctagonAlert, Trash2, CheckCheck, Smartphone, Webhook,
   Bot, ArrowDown, ArrowLeft, ArrowUp, Ellipsis, FileText, Globe, Image, MessagesSquare, Monitor,
-  Moon, Quote, Square, Sun, Users, type LucideIcon, Undo2, WandSparkles,
+  Moon, Quote, Square, Sun, Users, createLucideIcon, type LucideIcon, Undo2, WandSparkles,
   Clapperboard, FileVideo, Link2Off, Megaphone, MessageCircle, Mic, Phone, QrCode, Sticker,
 } from 'lucide-react';
 import type { AlertImportance, AlertOriginKind, PermissionProfile, RunStatus, WhatsappChat, WhatsappLinkState, WhatsappMessage } from '@jarvis/contracts';
 import type { StepClass } from './activity.js';
 
 export type { LucideIcon };
+
+/** El globo con el teléfono dentro: el de siempre se confunde con Sesiones cuando no hay rótulo al lado. */
+const Whatsapp = createLucideIcon('whatsapp', [
+  ['path', { d: 'M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719', key: 'globo' }],
+  ['path', { d: 'M13.832 16.568a1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 6.392 6.384', transform: 'translate(6.6 6.6) scale(0.45)', strokeWidth: '3.6', key: 'telefono' }],
+]);
 
 /**
  * Un icono decorativo: acompaña a un texto que ya dice lo que hay que saber, así que se esconde
@@ -101,7 +107,7 @@ export const NAV_ICON = {
   runs: ListChecks,
   room: Users,
   terminal: SquareTerminal,
-  whatsapp: MessageCircle,
+  whatsapp: Whatsapp,
   health: Shield,
   alerts: Bell,
 } as const;
@@ -227,6 +233,7 @@ export const ACTION_ICON = {
   aside: MessagesSquare,
   /** Lo que hace una IA a petición: buscar, y poner nombre u ordenar un texto. */
   aiSearch: Sparkles,
+  sidebar: PanelLeft,
   aiWrite: WandSparkles,
   undo: Undo2,
   qr: QrCode,

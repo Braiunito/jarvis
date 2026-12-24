@@ -183,7 +183,7 @@
   .composer-row .icon-btn { width: 36px; }
   .composer-row .picker { padding: 0 9px; gap: 4px; }
   .composer-row .picker.engine { margin-left: 4px; }
-  .composer-row:has(.polish) .picker-permission { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .composer-row:has(.polish, .wa-toggle) .picker-permission { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 @media (pointer: coarse) {
   .composer-row .picker { position: relative; min-height: 36px; }

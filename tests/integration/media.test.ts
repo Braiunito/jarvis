@@ -5,7 +5,7 @@
  * lleva el fichero y el programa que se ejecuta es `jarvis-media` entero, con un Codex y un ffmpeg
  * falsos debajo.
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -50,9 +50,9 @@ afterAll(async () => {
 });
 
 let sessions = 0;
-async function start(prompt: string, extra: Record<string, unknown> = {}): Promise<Run> {
+async function start(prompt: string, extra: Record<string, unknown> = {}, host = 'bastion'): Promise<Run> {
   sessions += 1;
-  const opened = await app.inject({ method: 'POST', url: '/api/workspaces', payload: { ref: { host: 'bastion', provider: 'claude', sessionId: `sid-m${sessions}` }, cwd: null } });
+  const opened = await app.inject({ method: 'POST', url: '/api/workspaces', payload: { ref: { host, provider: 'claude', sessionId: `sid-m${sessions}` }, cwd: null } });
   const workspaceId = (opened.json() as { workspace: { id: string } }).workspace.id;
   const created = await app.inject({ method: 'POST', url: '/api/runs', payload: { workspaceId, prompt, ...extra } });
   expect(created.statusCode).toBe(202);
@@ -60,7 +60,7 @@ async function start(prompt: string, extra: Record<string, unknown> = {}): Promi
 }
 const finished = (id: string): Promise<Run> => waitFor(async () => services.runs.require(id), (run) => ['completed', 'failed', 'cancelled'].includes(run.status), { what: 'el trabajo', timeoutMs: 40_000 });
 const toolOutput = (id: string): string => services.runs.events(id, -1)
-  .flatMap((event: RunEvent) => { const tool = (event.payload as { tool?: { id?: string; output?: string } }).tool; return tool?.id === 'tu_medio' && tool.output ? [tool.output] : []; }).join('');
+  .flatMap((event: RunEvent) => { const tool = (event.payload as { tool?: { id?: string; output?: string } }).tool; return tool?.id?.startsWith('tu_medio') && tool.output ? [tool.output] : []; }).join('');
 const seen = async (id: string): Promise<MediaView> => (await app.inject({ method: 'GET', url: `/api/media/${id}` })).json<{ media: MediaView }>().media;
 const firstJob = (runId: string): Promise<{ id: string; status: string } | undefined> => waitFor(
   async () => services.db.prepare('SELECT id, status FROM media_jobs WHERE run_id = ?').get(runId) as { id: string; status: string } | undefined, Boolean, { what: 'la petición', timeoutMs: 20_000 });
@@ -103,6 +103,21 @@ describe('ver un vídeo por encargo', () => {
     expect((await seen(id)).status).toBe('completed');
     expect(existsSync(join(root, 'spool', run.id, 'media', id, 'fotogramas/00-02-rotulo-azul.jpg'))).toBe(true);
     await waitFor(async () => leftovers('studio'), (left) => left.length === 0, { what: 'que se limpie', timeoutMs: 5000 });
+  });
+
+  it('si el agente trabaja sobre otra máquina, el fichero se busca allí', async () => {
+    await boot();
+    const home = join(root, 'fake-ssh/studio/home');
+    mkdirSync(home, { recursive: true });
+    copyFileSync(clip, join(home, 'allí mismo.mp4'));
+    const [there, here, nowhere] = await Promise.all([start('@@usa ver_medio {"ruta":"~/allí mismo.mp4","que":"qué se dice"}', {}, 'studio'), start(`@@medio ${clip}`, {}, 'studio'), start('@@medio nada.mp4', {}, 'studio')]);
+    expect([there.executionHost, there.workHost, there.strategy]).toEqual(['bastion', 'studio', 'A']);
+    await Promise.all([there, here, nowhere].map((run) => finished(run.id)));
+    const id = mediaIdIn(toolOutput(there.id))!;
+    expect(await seen(id)).toMatchObject({ name: 'allí mismo.mp4', status: 'completed' });
+    expect(existsSync(join(root, 'spool', there.id, 'media', id, 'informe.md'))).toBe(true);
+    expect((await seen(mediaIdIn(toolOutput(here.id))!)).status).toBe('completed');
+    expect(toolOutput(nowhere.id)).toContain('busqué en studio y en bastion');
   });
 
   it('un adjunto se ve con su nombre, y marcarlo en el mensaje se lo dice al agente', async () => {
@@ -156,14 +171,14 @@ describe('ver un vídeo por encargo', () => {
     await waitFor(async () => leftovers('bastion'), (left) => left.length === 0, { what: 'que se limpie', timeoutMs: 8000 });
   });
 
-  it('sin nadie que pueda verlo, no se ofrece; y si se pidió, se dice', async () => {
+  it('sin nadie que pueda verlo, se dice al pedirlo; y si se pidió con el botón, desde el principio', async () => {
     mkdirSync(join(root, 'fake-ssh'), { recursive: true });
     await boot({ aiHost: 'deadhost', hosts: ['bastion', 'deadhost'] });
-    const [plain, asked] = await Promise.all([start('hola'), start('mira el vídeo', { media: true })]);
+    const [plain, asked] = await Promise.all([start(`@@medio ${clip}`), start('mira el vídeo', { media: true })]);
     await Promise.all([finished(plain.id), finished(asked.id)]);
-    expect(existsSync(join(root, 'spool', plain.id, 'media.py'))).toBe(false);
+    expect(toolOutput(plain.id)).toContain('no hay quien vea vídeos');
     const prompt = (id: string): string => (JSON.parse(readFileSync(join(root, 'spool', id, 'request.json'), 'utf8')) as { prompt: string }).prompt;
-    expect(prompt(plain.id)).not.toContain('jarvis_medios');
+    expect(prompt(plain.id)).toBe(`@@medio ${clip}`);
     expect(prompt(asked.id)).toContain('no está disponible');
   });
 });

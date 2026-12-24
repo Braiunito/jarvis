@@ -101,6 +101,7 @@ escotilla se revisa **en cada despliegue** ([docs/security.md](docs/security.md)
 | [docs/trace-a-request.md](docs/trace-a-request.md) | seguir una petición desde el clic hasta el host |
 | [docs/contracts/registry.md](docs/contracts/registry.md) | los contratos congelados y sus fixtures |
 | [docs/media.md](docs/media.md) | ver vídeos y escuchar audios con GPT-6.3 Astra: usarlo, ponerlo y cómo va |
+| [docs/tools.md](docs/tools.md) | lo que un agente puede pedirle a Jarvis: vídeos, WhatsApp, la Sala, avisos; y qué va como herramienta, instrucción o skill |
 | [docs/whatsapp.md](docs/whatsapp.md) | leer tu WhatsApp desde aquí: usarlo, ponerlo y sus límites |
 | [docs/adr/](docs/adr/) | las decisiones y por qué se tomaron |
 | [docs/migration/](docs/migration/) | el estado de la migración desde LiteChat y su evidencia |

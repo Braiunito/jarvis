@@ -28,10 +28,12 @@ export interface TranscriptOptions {
   timeZone: string;
   /** El texto de los documentos que se pudieron leer, por identificador de mensaje. */
   documents?: ReadonlyMap<string, string>;
+  /** Con qué se pide cada fichero, si quien lee puede pedirlos. */
+  file?: (message: WhatsappMessage) => string;
 }
 
 /** Una línea por mensaje, del más viejo al más nuevo. */
-export function lines(messages: readonly WhatsappMessage[], { timeZone, documents }: TranscriptOptions): Line[] {
+export function lines(messages: readonly WhatsappMessage[], { timeZone, documents, file }: TranscriptOptions): Line[] {
   const day = new Intl.DateTimeFormat('es', { timeZone, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   const time = new Intl.DateTimeFormat('es', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const byId = new Map(messages.map((message) => [message.id, message]));
@@ -41,7 +43,7 @@ export function lines(messages: readonly WhatsappMessage[], { timeZone, document
     const parts = [
       quoted ? `(responde a «${oneLine(quoted.text || (quoted.media ? MEDIA[quoted.media.kind] : ''), QUOTE)}»)` : '',
       message.call ? '[llamada]' : '',
-      message.media ? `[${MEDIA[message.media.kind]}${message.media.name ? `: ${oneLine(message.media.name, 120)}` : ''}]` : '',
+      message.media ? `[${MEDIA[message.media.kind]}${message.media.name ? `: ${oneLine(message.media.name, 120)}` : ''}${file ? `; fichero ${file(message)}` : ''}]` : '',
       message.text.trim(),
     ].filter(Boolean).join(' ');
     const read = documents?.get(message.id);

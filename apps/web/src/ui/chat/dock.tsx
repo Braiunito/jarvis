@@ -14,6 +14,7 @@ import type { Attachment, PermissionProfile, Provider, Run } from '@jarvis/contr
 import { isMediaFile } from '@jarvis/contracts/media';
 import { useRunStream } from '../../api/run-stream.js';
 import { useCreateRun, useSaveDraft, useSendNow, useTarget } from '../../api/queries.js';
+import { timeZone, useWhatsappOffer } from '../../api/whatsapp.js';
 import { usePolish } from '../ai/polish.jsx';
 import { announce } from '../announce.jsx';
 import { ErrorNote } from '../bits.jsx';
@@ -21,7 +22,7 @@ import { Choices } from '../choices.jsx';
 import { Composer } from '../composer.jsx';
 import type { Engine } from '../engine.js';
 import { attachForkContext, decodeForkDraft, encodeForkDraft } from '../fork-metadata.js';
-import { ACTION_ICON, Glyph, PERMISSION_ICON, RUN_STATUS_ICON, STATUS_ICON } from '../icons.jsx';
+import { ACTION_ICON, Glyph, NAV_ICON, PERMISSION_ICON, RUN_STATUS_ICON, STATUS_ICON } from '../icons.jsx';
 import { effortLabel, engineLabel, isRunLive, modelLabel, PERMISSION } from '../labels.js';
 import { EffortPicker, isUsableModel, ModelPicker } from '../model-picker.jsx';
 import { readPermissionPreference, savePermissionPreference } from '../permission-preference.js';
@@ -32,6 +33,7 @@ import type { PromptAttachment } from '../turns.js';
 import { AttachmentStrip, useAttachments } from './attachments.jsx';
 import { NowBar } from './now-bar.jsx';
 import { PhrasesSheet } from './phrases.jsx';
+import { grantNames, GrantSheet, isGrantOffered, type Grant } from './whatsapp-grant.jsx';
 
 /** Espejo local del borrador: cubre los segundos entre teclear y que el servidor confirme. */
 const mirrorKey = (workspaceId: string): string => `jarvis.draft.${workspaceId}`;
@@ -71,7 +73,7 @@ export function Dock({ workspaceId, provider, host, runs, draft, attachments, en
   // Lo normal es seguir con lo mismo que se pidió en el último trabajo de esta sesión.
   const [model, setModel] = useState(runs[0]?.model ?? '');
   const [effort, setEffort] = useState(runs[0]?.effort ?? '');
-  const [sheet, setSheet] = useState<'permission' | 'engine' | 'phrases' | null>(null);
+  const [sheet, setSheet] = useState<'permission' | 'engine' | 'phrases' | 'whatsapp' | null>(null);
   const [now, setNow] = useState(() => { try { return window.localStorage.getItem(TIMING_KEY) === 'now'; } catch { return false; } });
   const permissionButton = useRef<HTMLButtonElement>(null);
   const engineButton = useRef<HTMLButtonElement>(null);
@@ -83,6 +85,11 @@ export function Dock({ workspaceId, provider, host, runs, draft, attachments, en
   // Con un vídeo o un audio adjunto se enciende solo; lo que se toque manda hasta que el mensaje salga.
   const [media, setMedia] = useState<boolean | null>(null);
   const watch = media ?? tray.ready.some((file) => isMediaFile(file.displayName, file.mimeType));
+
+  // Qué chats deja leer este mensaje. Al siguiente hay que volver a decirlo.
+  const [grant, setGrant] = useState<Grant | null>(null);
+  const offer = useWhatsappOffer();
+  const offersWhatsapp = isGrantOffered(offer);
 
   // ---- el borrador ----
   const [restored] = useState(() => {
@@ -131,6 +138,7 @@ export function Dock({ workspaceId, provider, host, runs, draft, attachments, en
 
     const prompt = context ? attachForkContext(text, context) : text;
     const attachmentIds = tray.ready.map((file) => file.id);
+    const whatsapp = grant ? { account: grant.account.id, chats: grant.chats.map((chat) => chat.jid), timeZone: timeZone() } : null;
     const intoRun = injectable && now ? live : null;
     if (pending.current) { window.clearTimeout(pending.current.timer); pending.current = null; }
     onSending({ text, files: tray.ready.map((file) => ({ name: file.displayName, mime: file.mimeType, size: file.sizeBytes })) });
@@ -139,16 +147,18 @@ export function Dock({ workspaceId, provider, host, runs, draft, attachments, en
       const { run } = await createRun.mutateAsync({
         prompt,
         permissionProfile: profile,
-        idempotencyKey: `${workspaceId}:${version.current}:${sent.current}:${fingerprint(JSON.stringify([prompt, profile, model, effort, attachmentIds, ...(watch ? ['media'] : [])]))}`,
+        idempotencyKey: `${workspaceId}:${version.current}:${sent.current}:${fingerprint(JSON.stringify([prompt, profile, model, effort, attachmentIds, ...(watch ? ['media'] : []), ...(whatsapp ? [whatsapp] : [])]))}`,
         ...(model ? { model } : {}),
         ...(effort ? { effort } : {}),
         ...(attachmentIds.length ? { attachmentIds } : {}),
         ...(watch ? { media: true } : {}),
+        ...(whatsapp ? { whatsapp } : {}),
       });
       // El borrador sólo se limpia cuando el servidor ya tiene el trabajo.
       sent.current += 1;
       setContext(null);
       setMedia(null);
+      setGrant(null);
       writeMirror(workspaceId, null);
       saveDraft.mutate({ body: '', expectedVersion: version.current });
       announce('Mensaje enviado');
@@ -180,6 +190,8 @@ export function Dock({ workspaceId, provider, host, runs, draft, attachments, en
       {context ? <p className="dock-note"><Glyph icon={ACTION_ICON.fork} size={14} />Lleva el contexto de la conversación original</p> : null}
       {elsewhere ? <p className="dock-note"><Glyph icon={STATUS_ICON.host} size={14} />Se ejecuta desde {elsewhere}, trabajando sobre {host}</p> : null}
       {watch ? <p className="dock-note"><Glyph icon={ACTION_ICON.media} size={14} />GPT-6.3 Astra verá y escuchará los vídeos y audios de este mensaje</p> : null}
+      {grant ? <p className="dock-note"><Glyph icon={NAV_ICON.whatsapp} size={14} /><span className="truncate">Podrá leer {grantNames(grant)} en WhatsApp</span>
+        <button type="button" className="linklike" onClick={() => setGrant(null)}>Quitar</button></p> : null}
       {polish.note}
       <Composer value={body} onChange={write} onSubmit={() => void send(body)} onFiles={tray.add}
         placeholder={live ? 'Añade algo más…' : '¿Qué quieres que haga?'} label="Qué quieres que haga el agente"
@@ -188,6 +200,7 @@ export function Dock({ workspaceId, provider, host, runs, draft, attachments, en
         controls={<>
           <button type="button" className="icon-btn" aria-label="Atajos" title="Atajos" onClick={() => setSheet('phrases')}><Glyph icon={ACTION_ICON.phrases} size={18} /></button>
           <button type="button" className="icon-btn media-toggle" aria-label="Ver y escuchar vídeos y audios" title="Ver y escuchar vídeos y audios" aria-pressed={watch} onClick={() => setMedia(!watch)}><Glyph icon={ACTION_ICON.media} size={18} /></button>
+          {offersWhatsapp ? <button type="button" className="icon-btn media-toggle wa-toggle" aria-label="Dejar que lea chats de WhatsApp" title="Dejar que lea chats de WhatsApp en este mensaje" aria-haspopup="dialog" aria-pressed={grant !== null} onClick={() => setSheet('whatsapp')}><Glyph icon={NAV_ICON.whatsapp} size={18} /></button> : null}
           <button ref={permissionButton} type="button" className={`picker ${permission.tone}`} aria-haspopup="dialog" title={permission.help} onClick={() => setSheet('permission')}>
             <Glyph icon={PERMISSION_ICON[profile]} size={15} /><span className="visually-hidden">Permiso: </span><span className="picker-permission">{permission.name}</span>
           </button>
@@ -209,6 +222,7 @@ export function Dock({ workspaceId, provider, host, runs, draft, attachments, en
         <EffortPicker provider={provider} value={effort} onChange={setEffort} current={engine.effort} />
         <ModelPicker provider={provider} value={model} onChange={setModel} current={engine.model} />
       </Sheet>
+      {offersWhatsapp ? <GrantSheet offer={offer} open={sheet === 'whatsapp'} onClose={() => setSheet(null)} value={grant} onChange={setGrant} profile={profile} host={elsewhere ?? host} /> : null}
       <PhrasesSheet open={sheet === 'phrases'} onClose={() => setSheet(null)} draft={body}
         onInsert={(phrase) => { write(body.trim() ? `${body.trimEnd()}\n${phrase}` : phrase); setSheet(null); }}
         onSend={(phrase) => { setSheet(null); void send(phrase); }}

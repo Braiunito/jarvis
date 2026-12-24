@@ -1072,4 +1072,35 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE runs ADD COLUMN media INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    version: 38,
+    name: 'agent_tools',
+    sql: `
+      -- Cada llamada de un agente a una herramienta de Jarvis (TOOLS-01): para no hacerla dos veces si el
+      -- core se reinicia, y para ponerle tope. Ni lo que pidió ni lo que se le contestó.
+      CREATE TABLE tool_calls (
+        id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+        tool TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        finished_at TEXT
+      );
+      CREATE INDEX idx_tool_calls_run ON tool_calls (run_id, tool);
+
+      -- Qué chats de WhatsApp puede leer un trabajo. Se borra cuando el trabajo acaba.
+      CREATE TABLE whatsapp_grants (
+        run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+        owner TEXT NOT NULL,
+        account TEXT NOT NULL,
+        chats TEXT NOT NULL,
+        time_zone TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      -- Quien entra en una sala desde un trabajo de Jarvis: uno por conversación, sin receptor ni voto.
+      ALTER TABLE machine_members ADD COLUMN workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL;
+      CREATE UNIQUE INDEX machine_members_workspace ON machine_members (room_id, workspace_id) WHERE workspace_id IS NOT NULL AND revoked_at IS NULL;
+    `,
+  },
 ];

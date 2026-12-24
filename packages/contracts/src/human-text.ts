@@ -79,11 +79,11 @@ const HARNESS = [
 const HARNESS_NAMES = HARNESS.map((name) => name.replace(/[-_ ]/g, '[-_ ]')).join('|');
 
 /** Los avisos que Jarvis añade al final de cada petición. */
-const JARVIS_NAMES = 'jarvis_(?:(?:canvas|room)_instructions|medios)';
+const JARVIS_NAMES = 'jarvis_(?:(?:canvas|room)_instructions|instrucciones|medios|whatsapp)';
 
 /** Todas las que se conocen: una vista previa puede cortar cualquiera por cualquier letra. */
 const KNOWN_TAGS = [
-  ...HARNESS, 'jarvis_canvas_instructions', 'jarvis_room_instructions', 'jarvis_medios', 'task-notification', 'pasted-content', 'pasted_content',
+  ...HARNESS, 'jarvis_canvas_instructions', 'jarvis_room_instructions', 'jarvis_medios', 'jarvis_whatsapp', 'jarvis_instrucciones', 'task-notification', 'pasted-content', 'pasted_content',
   'command-name', 'command-message', 'command-args', 'bash-input', 'bash-stdout', 'bash-stderr', 'local-command-stdout', 'local-command-stderr',
 ];
 

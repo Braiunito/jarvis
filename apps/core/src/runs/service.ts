@@ -13,9 +13,9 @@ import type {
   AgentEvent, CreateRunRequest, PermissionProfile, Provider, Run, RunEvent, RunEventType, RunStatus,
   TargetPlan, UserIdentity, Workspace,
 } from '@jarvis/contracts';
-import { canTransition, canInject, isEffortFor, isModelId, isTerminalStatus, JarvisError, PERMISSION_PROFILES } from '@jarvis/contracts';
+import { canTransition, canInject, hidePrivate, hidePrivateIn, isEffortFor, isModelId, isTerminalStatus, JarvisError, PERMISSION_PROFILES } from '@jarvis/contracts';
 import {
-  BRIDGE_SCRIPT, explainResumeFailure, getAdapter, mediaToolLaunch, remoteScript, resolveTarget, strategyPreamble, tmuxRunName,
+  BRIDGE_SCRIPT, explainResumeFailure, getAdapter, readsServerInstructions, remoteScript, resolveTarget, strategyPreamble, tmuxRunName, toolLaunch,
   type BridgeRequest, type CapabilityCache, type RunnerMeta, type SshConfig,
 } from '@jarvis/agent-adapters';
 import type { Clock } from '../platform/clock.js';
@@ -28,7 +28,9 @@ import type { EventInput, RunRepository } from './repository.js';
 import type { RemoteRunner } from './remote-runner.js';
 import type { AttachmentService } from '../attachments/service.js';
 import { mediaPrompt, type MediaService } from '../media/service.js';
-import { ROOM_INSTRUCTIONS } from './room-instructions.js';
+import { promptInstructions } from '../tools/instructions.js';
+import type { ToolService } from '../tools/service.js';
+import type { WhatsappAgentTools } from '../whatsapp/agent-tools.js';
 
 export interface RunServiceDeps {
   repository: RunRepository;
@@ -40,8 +42,11 @@ export interface RunServiceDeps {
   clock: Clock;
   sshConfig: SshConfig;
   attachments?: AttachmentService;
-  /** Quien ve los vídeos y escucha los audios que piden los agentes (MEDIA-01). */
-  media?: Pick<MediaService, 'available' | 'note' | 'release'>;
+  /** Lo que Jarvis hace por sus agentes cuando se lo piden (TOOLS-01). */
+  tools?: ToolService;
+  media?: Pick<MediaService, 'available'>;
+  /** Qué chats deja leer la persona en cada mensaje (ADR-0011). */
+  whatsapp?: Pick<WhatsappAgentTools, 'allow' | 'prompt'>;
   /**
    * Encuentra el directorio de una sesión cuyo workspace no lo sabe (TEC-11). Opcional: sin él
    * todo sigue funcionando, sólo que una sesión sin `cwd` volverá a fallar con «no encuentro esa
@@ -204,6 +209,12 @@ export class RunService {
   }
 
   /** De dónde salió el directorio del workspace. Sin lanzar: sólo sirve para explicar un fallo. */
+  /** Bajo estrategia A el trabajo no lleva carpeta, porque la suya está en otra máquina: es la de la conversación. */
+  #workFolder(run: Run): string | null {
+    if (run.cwd || run.strategy !== 'A') return run.cwd;
+    try { return this.#deps.workspaces.require(run.workspaceId).cwd; } catch { return null; }
+  }
+
   #cwdSourceOf(workspaceId: string): 'index' | 'derived' | 'user' | null {
     try {
       return this.#deps.workspaces.require(workspaceId).cwdSource ?? null;
@@ -230,6 +241,7 @@ export class RunService {
       effort: request.effort ?? null,
       attachmentIds: request.attachmentIds ?? [],
       ...(request.media === true ? { media: true } : {}),
+      ...(request.whatsapp ? { whatsapp: request.whatsapp } : {}),
       user: user.userId,
     })).digest('hex');
 
@@ -266,6 +278,7 @@ export class RunService {
     if (!prompt.trim() && attachmentIds.length === 0) {
       throw new JarvisError('BAD_REQUEST', 'a prompt or an attachment is required');
     }
+    const allowWhatsapp = request.whatsapp ? this.#deps.whatsapp?.allow(request.whatsapp, user) : undefined;
     if (repository.countActive() >= limits.maxConcurrentRuns) {
       throw new JarvisError('RATE_LIMITED',
         `too many runs in flight (limit ${limits.maxConcurrentRuns}); cancel one or wait`);
@@ -362,6 +375,7 @@ export class RunService {
       if (attachmentIds.length && this.#deps.attachments) {
         this.#deps.attachments.claim(attachmentIds, { user, runId, executionHost: target.executionHost });
       }
+      allowWhatsapp?.(runId);
     })();
 
     /**
@@ -469,7 +483,8 @@ export class RunService {
      */
     const steered = Boolean(repository.row(runId)?.steered_into_run_id);
     if (isTerminalStatus(to)) {
-      this.#deps.media?.release(runId);
+      // Uno entregado dentro de otro turno sigue haciendo falta allí: lo suelta aquél al acabar.
+      if (!steered) this.#deps.tools?.release(runId);
       this.#settleSteering(runId);
       if (this.#deps.attachments && !steered) {
         // Los adjuntos de un run terminado ya no le hacen falta a nadie.
@@ -538,7 +553,7 @@ export class RunService {
     }
     const text = [
       this.#deps.attachments?.promptFor(runId), row.prompt,
-      row.media ? mediaPrompt(await this.#mediaReady(target.executionHost), true) : null,
+      await this.#askedFor(runId, row.media === 1, target.executionHost),
     ].filter(Boolean).join('\n\n');
     // Se reserva antes de salir hacia la máquina: la confirmación puede llegar antes que la respuesta.
     if (!repository.claimSteer(runId, target.id)) return this.require(runId);
@@ -620,9 +635,11 @@ export class RunService {
    * Con `bridgeDir`, la CLI corre detrás del puente y el turno admite mensajes nuevos; sin él, se
    * lanza directamente con el encargo en la línea de comandos.
    */
-  buildAgent(run: Run, prompt: string, attachmentContext: string | null, bridgeDir: string | null, { mediaDir = null, mediaContext = null }: {
-    /** El spool donde vive la herramienta de ver vídeos y escuchar audios, si la tiene. */
-    mediaDir?: string | null; mediaContext?: string | null;
+  buildAgent(run: Run, prompt: string, attachmentContext: string | null, bridgeDir: string | null, { toolsDir = null, asked = null }: {
+    /** El spool donde viven las herramientas de Jarvis, si se le pueden dar. */
+    toolsDir?: string | null;
+    /** Lo que la persona pidió para este mensaje con los botones de la caja. */
+    asked?: string | null;
   } = {}): {
     command: string; injectable: boolean; files?: Record<string, string>; dirs?: string[];
   } {
@@ -630,14 +647,14 @@ export class RunService {
     const preamble = strategyPreamble({
       strategy: run.strategy,
       workHost: run.workHost,
-      cwd: run.cwd,
+      cwd: this.#workFolder(run),
       provider: run.provider,
       sessionId: run.sessionId,
     });
-    const canvasInstructions = `<jarvis_canvas_instructions>
-Jarvis puede mostrar visuales HTML interactivos como canvas dentro del chat. Cuando un visual ayude o el usuario lo solicite, inclúyelo en tu respuesta dentro de un bloque Markdown con lenguaje jarvis-canvas: empieza con \`\`\`jarvis-canvas y termina con \`\`\`. Incluye HTML autocontenido con CSS y JavaScript en línea. El canvas corre aislado, sin acceso a red ni a archivos de Jarvis. El contenido se conserva en la conversación.
-</jarvis_canvas_instructions>`;
-    const finalPrompt = [preamble, attachmentContext, prompt, mediaContext, canvasInstructions, ROOM_INSTRUCTIONS].filter(Boolean).join('\n\n');
+    const tools = toolsDir && this.#deps.tools ? toolLaunch(run.provider, toolsDir, this.#deps.tools.catalog) : null;
+    // Lo fijo va por el servidor MCP, una vez. Sólo donde ese canal no existe viaja en cada mensaje.
+    const fixed = tools && readsServerInstructions(run.provider) ? null : promptInstructions(Boolean(tools));
+    const finalPrompt = [preamble, attachmentContext, prompt, asked, fixed].filter(Boolean).join('\n\n');
 
     // Bajo estrategia A el agente corre en el bastión y la sesión pertenece a otra máquina: su
     // transcript no está aquí, así que `--resume` fallaría y `sourceRoot` apuntaría a un path del
@@ -659,8 +676,8 @@ Jarvis puede mostrar visuales HTML interactivos como canvas dentro del chat. Cua
       effort: run.effort ?? null,
       resume,
     });
-    const media = mediaDir ? mediaToolLaunch(run.provider, mediaDir) : null;
-    if (media && run.provider !== 'codex') argv.push(...media.argv);
+    // `codex exec` y `codex app-server` llevan la configuración en sitios distintos: abajo.
+    if (tools && run.provider !== 'codex') argv.push(...tools.argv);
     let request: BridgeRequest | null = null;
     if (bridgeDir && run.provider === 'claude') {
       // El encargo es el argumento que sigue a `-p`: por el puente entra por la entrada.
@@ -668,7 +685,7 @@ Jarvis puede mostrar visuales HTML interactivos como canvas dentro del chat. Cua
     } else if (bridgeDir && run.provider === 'codex') {
       request = {
         provider: 'codex',
-        argv: ['codex', 'app-server', ...(media?.argv ?? [])],
+        argv: ['codex', 'app-server', ...(tools?.argv ?? [])],
         prompt: finalPrompt,
         codex: {
           threadId: resume ? run.sessionId : null,
@@ -681,7 +698,7 @@ Jarvis puede mostrar visuales HTML interactivos como canvas dentro del chat. Cua
     const command = remoteScript({
       argv: request ? ['python3', `${bridgeDir}/bridge.py`, bridgeDir as string] : argv,
       cwd: run.cwd,
-      env: { ...env, ...media?.env },
+      env: { ...env, ...tools?.env },
       pathExtra: this.#deps.limits.remotePath,
       stdinFromNull: true,
       // El PID que se publica tiene que ser el del agente (o el del puente, que le pasa las
@@ -691,21 +708,30 @@ Jarvis puede mostrar visuales HTML interactivos como canvas dentro del chat. Cua
     return {
       command,
       injectable: Boolean(request),
-      files: { ...media?.files, ...(request ? { 'bridge.py': BRIDGE_SCRIPT, 'request.json': JSON.stringify(request) } : {}) },
-      dirs: media?.dirs ?? [],
+      files: { ...tools?.files, ...(request ? { 'bridge.py': BRIDGE_SCRIPT, 'request.json': JSON.stringify(request) } : {}) },
+      dirs: tools?.dirs ?? [],
     };
   }
 
-  /** Si un agente de esa máquina puede mandar ver un vídeo: la herramienta es Python, y hace falta quien mire. */
-  async #mediaReady(host: string): Promise<boolean> {
-    if (!this.#deps.media || !(await this.#deps.capabilities.detect(host)).binaries['python3']) return false;
-    return this.#deps.media.available();
+  /** Si a un agente de esa máquina se le pueden dar las herramientas de Jarvis: el servidor es Python. */
+  async #hasTools(host: string): Promise<boolean> {
+    return Boolean(this.#deps.tools && (await this.#deps.capabilities.detect(host)).binaries['python3']);
   }
 
-  /** Lo que un trabajo en marcha ha pedido ver. */
+  /** Lo que la persona pidió con los botones de la caja, dicho al agente. */
+  async #askedFor(runId: string, media: boolean, host: string): Promise<string | null> {
+    const tools = await this.#hasTools(host);
+    return [
+      media ? mediaPrompt(tools && Boolean(await this.#deps.media?.available())) : null,
+      this.#deps.whatsapp?.prompt(runId, tools) ?? null,
+    ].filter(Boolean).join('\n\n') || null;
+  }
+
+  asksOffset(runId: string): number { return this.#deps.tools?.offset(runId) ?? 0; }
+
+  /** Lo que un trabajo en marcha le ha pedido a Jarvis. */
   noteAsks(run: Run, asks: string): void {
-    const spoolRoot = this.#spoolRootOf(run);
-    this.#deps.media?.note(run, this.#deps.runner.layout(run.id, spoolRoot).dir, asks);
+    this.#deps.tools?.note(run, this.#deps.runner.layout(run.id, this.#spoolRootOf(run)).dir, asks);
   }
 
   async prepare(runId: string): Promise<Run> {
@@ -760,9 +786,8 @@ Jarvis puede mostrar visuales HTML interactivos como canvas dentro del chat. Cua
       const python = Boolean((await this.#deps.capabilities.detect(run.executionHost)).binaries['python3']);
       const bridged = (run.provider === 'claude' || run.provider === 'codex') && python;
       const spoolDir = runner.layout(runId, spoolRoot).dir;
-      const media = await this.#mediaReady(run.executionHost);
       const agent = this.buildAgent(run, row.prompt, attachmentContext, bridged ? spoolDir : null, {
-        mediaDir: media ? spoolDir : null, mediaContext: mediaPrompt(media, row.media === 1),
+        toolsDir: python ? spoolDir : null, asked: await this.#askedFor(runId, row.media === 1, run.executionHost),
       });
       repository.setInjectable(runId, agent.injectable);
       const { outcome } = await runner.prepare({
@@ -821,7 +846,7 @@ Jarvis puede mostrar visuales HTML interactivos como canvas dentro del chat. Cua
         parsed = JSON.parse(line);
       } catch {
         // No toda línea es JSON: banners y prints sueltos pasan. Se conservan visibles.
-        events.push({ type: 'agent.raw', at, payload: { text: line.slice(0, 4000) } });
+        events.push({ type: 'agent.raw', at, payload: { text: hidePrivate(line).slice(0, 4000) } });
         continue;
       }
       const own = parsed as { type?: unknown; id?: unknown; state?: unknown; reason?: unknown; model?: unknown; effort?: unknown } | null;
@@ -952,8 +977,10 @@ Jarvis puede mostrar visuales HTML interactivos como canvas dentro del chat. Cua
   }
 
   /** Aplica los presupuestos por evento. Nada se recorta en silencio: va marcado y con tamaño. */
-  #bound(event: AgentEvent): AgentEvent {
+  #bound(seen: AgentEvent): AgentEvent {
     const { maxToolOutputBytes, maxEventTextBytes } = this.#deps.limits;
+    // Antes de recortar: un recorte podría llevarse justo la marca que dice que algo es privado.
+    const event = hidePrivateIn(seen);
     if (event.type === 'text' || event.type === 'reasoning') {
       const bounded = boundedTail(event.text, maxEventTextBytes);
       if (!bounded.truncated) return event;

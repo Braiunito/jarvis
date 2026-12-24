@@ -10,6 +10,8 @@ agente que trabaje aquí:
 
 - **Prohibido enviar**: mensajes, reacciones, «leído», presencia, llamadas, cambios en grupos o perfil. Sólo leer y
   bajar un fichero cuando alguien lo pide.
+- Un agente lee sólo los chats que la persona permitió en ese mensaje (`whatsapp/agent-tools.ts`). Lo que devuelva va con
+  `privateBlock`: nunca a la base, a un evento, a un registro ni a una alerta.
 - **No tocar la lista de `apps/core/src/whatsapp/law.ts`** ni hablar con el motor por fuera de la puerta —tampoco con
   `docker exec` o `curl` para probar— sin permiso expreso del usuario, pedido para eso.
 - Ni un mensaje, nombre, número o código real en código, pruebas, capturas ni commits.
@@ -26,8 +28,13 @@ Jarvis tiene una bandeja de alertas que llegan como notificación al teléfono d
   <clave>`, o `bin/jarvis-alert "título" "cuerpo"`.
 
 **La clave no está en este fichero porque el repositorio es público.** Está en `CLAUDE.local.md`
-(ignorado por git), en `~/.claude/CLAUDE.md` y en `~/.config/jarvis/alerts.env` de esta máquina, y
-en `deploy/.env` de zeus. Nunca escribirla en un fichero versionado, en un commit ni en un test.
+(ignorado por git) y en `~/.config/jarvis/alerts.env` de esta máquina, y en `deploy/.env` de zeus. Nunca escribirla en un fichero versionado, en un commit ni en un test.
+
+## Herramientas, instrucciones y skills
+
+Lo que Jarvis hace por sus agentes son herramientas del servidor MCP `jarvis` ([docs/tools.md](docs/tools.md), contrato
+`TOOLS-01`). Ahí está la regla para decidir si algo nuevo va como herramienta, como instrucción o como skill. **Nada fijo
+se pega al mensaje**: se repetiría en el historial para siempre.
 
 ## Ver un vídeo o escuchar un audio
 

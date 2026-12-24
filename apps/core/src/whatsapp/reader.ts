@@ -175,7 +175,7 @@ function moment(value: unknown): string | null {
   return at.toISOString();
 }
 
-function zone(value: unknown): string {
+export function zone(value: unknown): string {
   try { return new Intl.DateTimeFormat('es', { timeZone: typeof value === 'string' && value ? value : 'UTC' }).resolvedOptions().timeZone; } catch { return 'UTC'; }
 }
 

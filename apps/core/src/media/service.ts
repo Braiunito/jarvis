@@ -1,27 +1,24 @@
 /**
  * Ver vídeos y escuchar audios por encargo de un trabajo (contrato MEDIA-01, docs/media.md).
  *
- * El agente pide con su herramienta (`media-tool.ts`) y espera. Aquí se recoge la petición de su
- * spool, se lleva el fichero a la máquina que tiene la suscripción, se ejecuta allí `jarvis-media`
- * y se deja la carpeta en el spool de quien lo pidió.
- *
- * La petición está en el spool y el resultado también, así que un reinicio del core no pierde nada:
- * lo que quedó a medias se vuelve a hacer cuando se vuelve a leer.
+ * El agente pide con `ver_medio` y espera. Aquí se lleva el fichero a la máquina que tiene la
+ * suscripción, se ejecuta allí `jarvis-media` y se deja la carpeta en el spool de quien lo pidió.
  */
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import type { Database as Db } from 'better-sqlite3';
-import { JarvisError, MEDIA_ID, MEDIA_TOOL, type MediaFrame, type MediaStatus, type MediaView, type Run } from '@jarvis/contracts';
+import { JarvisError, MEDIA_ID, type MediaFrame, type MediaStatus, type MediaView } from '@jarvis/contracts';
 import { forEachLine, remoteScript, shellQuote, sshExec, sshFailureReason, sshSpawn, type SshConfig } from '@jarvis/agent-adapters';
 import type { Clock } from '../platform/clock.js';
+import { remoteSh } from '../tools/remote.js';
+import { words, type AgentTool, type ToolCall } from '../tools/service.js';
 
 /** El programa que ve: el mismo que se instala como skill en una terminal. */
 const PROGRAM = join(import.meta.dirname, '../../../../skills/jarvis-media/jarvis-media');
 
 const AT_ONCE = 2;
-/** Un agente en bucle no se lleva la cuota del día. */
 const PER_RUN = 20;
 const MAX_BYTES = 4 * 1024 ** 3;
 const TIMEOUT_MS = 50 * 60_000;
@@ -49,7 +46,9 @@ interface MediaRow {
   finished_at: string | null;
 }
 
-interface Ask { id: string; ruta: string; bytes: number; que: string; desde?: string; hasta?: string; fotogramas?: number }
+interface Ask { que: string; desde?: string; hasta?: string; fotogramas?: number }
+/** Dónde está de verdad el fichero, que no siempre es donde corre el agente. */
+interface Source { host: string; path: string; bytes: number }
 interface Data { modelo?: string; dura?: number; desde?: number; hasta?: number; tokens?: number; transcripcion: boolean; fotogramas: MediaFrame[] }
 
 export interface MediaServiceDeps {
@@ -71,13 +70,9 @@ const workDir = (id: string): string => `"${WORK}/${id}"`;
 
 export class MediaService {
   readonly #deps: MediaServiceDeps;
-  readonly #active = new Map<string, { runId: string; abort: AbortController }>();
-  /** Los que ya tienen respuesta: su petición sigue en el spool y se vuelve a leer en cada sondeo. */
-  readonly #settled = new Set<string>();
   readonly #queue: Array<() => void> = [];
   #running = 0;
   #ready: { at: number; value: Promise<boolean> } | null = null;
-  #stopped = false;
 
   constructor(deps: MediaServiceDeps) { this.#deps = deps; }
 
@@ -98,35 +93,33 @@ export class MediaService {
     return this.#ready.value;
   }
 
-  /** Lo que el agente lleva pedido, tal como está en su spool. */
-  note(run: Run, spoolDir: string, asks: string): void {
-    for (const line of asks.split('\n')) {
-      const ask = readAsk(line);
-      if (!ask || this.#stopped || this.#active.has(ask.id) || this.#settled.has(ask.id)) continue;
-      const row = this.#row(ask.id);
-      if (row && (row.run_id !== run.id || row.status !== 'running')) { this.#settled.add(ask.id); continue; }
-      if (!row) {
-        this.#deps.db.prepare(`INSERT INTO media_jobs (id, run_id, host, dir, name, ask, status, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, 'running', ?)`).run(
-          ask.id, run.id, run.executionHost, `${spoolDir}/media/${ask.id}`,
-          this.#deps.nameOf(ask.ruta) ?? ask.ruta.split('/').at(-1) ?? 'medio', JSON.stringify(ask), this.#deps.clock.nowIso(),
-        );
-      }
-      void this.#serve(this.#row(ask.id) as MediaRow, ask);
-    }
-  }
-
-  /** El trabajo terminó o lo pararon: ya no hay quien espere la respuesta. */
-  release(runId: string): void {
-    for (const job of this.#active.values()) if (job.runId === runId) job.abort.abort();
-    this.#deps.db.prepare("UPDATE media_jobs SET status = 'cancelled', finished_at = ? WHERE run_id = ? AND status = 'running'")
-      .run(this.#deps.clock.nowIso(), runId);
-  }
-
-  /** Se corta lo que esté en marcha sin darlo por acabado: al volver se retoma. */
-  stop(): void {
-    this.#stopped = true;
-    for (const job of this.#active.values()) job.abort.abort();
+  /** Lo que ve el agente de todo esto. */
+  tool(): AgentTool {
+    return {
+      name: 'ver_medio',
+      title: 'Ver un vídeo o escuchar un audio',
+      description: 'Ve un vídeo o escucha un audio y devuelve un informe con lo que necesitas de él. Úsala siempre que haga falta saber qué se dice o qué se ve en un vídeo, una grabación de pantalla o una nota de voz, transcribirlos o sacar fotogramas: lo hace GPT-6.3 Astra, que ve y oye, así que no hace falta trocearlo ni buscar otra herramienta. Deja una carpeta con informe.md, transcripcion.md (con sus tiempos), fotogramas/ y datos.json. Tarda de medio minuto a varios. El fichero se manda a OpenAI con la suscripción del usuario.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          ruta: { type: 'string', description: 'El fichero. Absoluta o desde la carpeta de trabajo. Si trabajas sobre otra máquina por SSH, vale su ruta allí: no hace falta copiarlo.' },
+          que: { type: 'string', description: 'Qué necesitas saber o sacar de él, con el contexto que haga falta: quien lo ve no conoce esta conversación.' },
+          desde: { type: 'string', description: 'Sólo desde aquí, en mm:ss.' },
+          hasta: { type: 'string', description: 'Sólo hasta aquí, en mm:ss.' },
+          fotogramas: { type: 'integer', minimum: 0, maximum: 40, description: 'Cuántos guardar como mucho. 0, ninguno; sin decirlo, los que hagan falta.' },
+        },
+        required: ['ruta', 'que'],
+      },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+      ficheros: ['ruta'],
+      perRun: PER_RUN,
+      repeatable: true,
+      run: (call) => this.#look(call),
+      release: (runId) => {
+        this.#deps.db.prepare("UPDATE media_jobs SET status = 'cancelled', finished_at = ? WHERE run_id = ? AND status = 'running'")
+          .run(this.#deps.clock.nowIso(), runId);
+      },
+    };
   }
 
   view(id: string): MediaView {
@@ -164,33 +157,52 @@ export class MediaService {
     return this.#deps.db.prepare('SELECT * FROM media_jobs WHERE id = ?').get(id) as MediaRow | undefined;
   }
 
-  async #serve(row: MediaRow, ask: Ask): Promise<void> {
-    const abort = new AbortController();
-    this.#active.set(row.id, { runId: row.run_id, abort });
+  async #look(call: ToolCall): Promise<string> {
+    const { db, clock, nameOf } = this.#deps;
+    if (!(await this.available())) throw new Error('Ahora mismo no hay quien vea vídeos ni escuche audios. Sigue sin ello y dilo en tu respuesta.');
+    const ask = readAsk(call.args);
+    const source = await this.#find(call);
+    if (source.bytes > MAX_BYTES) throw new Error('Ese fichero pasa de 4 GB. Recórtalo antes.');
+    db.prepare(`INSERT OR IGNORE INTO media_jobs (id, run_id, host, dir, name, ask, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'running', ?)`).run(
+      call.id, call.run.id, call.run.executionHost, `${call.dir}/media/${call.id}`,
+      nameOf(source.path) ?? source.path.split('/').at(-1) ?? 'medio', JSON.stringify(ask), clock.nowIso(),
+    );
+    const row = this.#row(call.id) as MediaRow;
     try {
-      const { count } = this.#deps.db.prepare('SELECT COUNT(*) AS count FROM media_jobs WHERE run_id = ?').get(row.run_id) as { count: number };
-      if (count > PER_RUN) throw new Error(`Este trabajo ya ha pedido ver ${PER_RUN} ficheros, que es el tope.`);
-      if (ask.bytes > MAX_BYTES) throw new Error('Ese fichero pasa de 4 GB. Recórtalo antes.');
-      await this.#turn(abort.signal);
+      await this.#turn(call.signal);
       try {
-        const { report, data } = await this.#watch(row, ask, abort.signal);
-        await this.#answer(row, true, told(row, report, data), abort.signal);
+        const { report, data } = await this.#watch(row, source, ask, call.signal);
         this.#close(row.id, 'completed', { report, data: JSON.stringify(data) });
+        return told(row, report, data);
       } finally {
         this.#running -= 1;
         this.#queue.shift()?.();
       }
     } catch (error) {
-      if (abort.signal.aborted) return;
-      const message = error instanceof Error ? error.message : 'No se pudo ver.';
-      this.#close(row.id, 'failed', { error: message });
-      await this.#answer(row, false, message, abort.signal).catch((failure: unknown) => {
-        this.#deps.onWarn?.(`media ${row.id}: no se pudo avisar al agente: ${(failure as Error).message}`);
-      });
-    } finally {
-      this.#active.delete(row.id);
-      if (!abort.signal.aborted) this.#settled.add(row.id);
+      // Parado a propósito, lo cierra `release`; si es el core quien se apaga, se retoma al volver.
+      if (!call.signal.aborted) this.#close(row.id, 'failed', { error: error instanceof Error ? error.message : 'No se pudo ver.' });
+      throw error;
     }
+  }
+
+  /**
+   * El fichero, esté en la máquina del agente o en aquella sobre la que trabaja.
+   *
+   * Un agente del bastión que trabaja sobre otra máquina por SSH habla de las rutas de allí, así que se
+   * mira primero allí. Lo que sólo está aquí —un adjunto, algo que bajó— se encuentra después.
+   */
+  async #find({ run, args, files, signal }: ToolCall): Promise<Source> {
+    const asked = words(args['ruta'], 4096);
+    if (!asked) throw new Error('Falta la ruta del fichero.');
+    if (run.workHost !== run.executionHost) {
+      const command = `f=${quoted(asked)}; case "$f" in '~/'*) f="$HOME/\${f#??}";; /*) ;; *) f=${run.cwd ? quoted(run.cwd) : '"$HOME"'}/"$f";; esac; `
+        + 'if [ -f "$f" ] && [ -r "$f" ]; then wc -c < "$f"; printf "%s\\n" "$f"; fi';
+      const [bytes = '', path = ''] = (await remoteSh(this.#deps.sshConfig, run.workHost, command, signal)).split('\n');
+      if (path.startsWith('/')) return { host: run.workHost, path, bytes: Number(bytes) || 0 };
+    }
+    const here = files['ruta'];
+    if (here && here.bytes !== null) return { host: run.executionHost, path: here.ruta, bytes: here.bytes };
+    throw new Error(`No encuentro ese fichero, o no se puede leer: ${here?.ruta ?? asked}${run.workHost === run.executionHost ? '' : ` (busqué en ${run.workHost} y en ${run.executionHost})`}`);
   }
 
   /** De dos en dos: cada uno se lleva varias peticiones a la vez y un buen rato de ffmpeg. */
@@ -215,22 +227,22 @@ export class MediaService {
       .run(status, fields.report ?? null, fields.data ?? null, fields.error ?? null, this.#deps.clock.nowIso(), id);
   }
 
-  async #watch(row: MediaRow, ask: Ask, signal: AbortSignal): Promise<{ report: string; data: Data }> {
+  async #watch(row: MediaRow, source: Source, ask: Ask, signal: AbortSignal): Promise<{ report: string; data: Data }> {
     const { host, sshConfig, remotePath, model } = this.#deps;
     const work = workDir(row.id);
-    const here = row.host === host;
+    const here = source.host === host;
     try {
       // Lo que dejara un corte de red o de luz hace horas se va con el siguiente.
-      await this.#sh(host, `umask 077; mkdir -p ${work} && { find "${WORK}" -mindepth 1 -maxdepth 1 -mmin +300 -exec rm -rf {} + || true; }`, signal);
-      if (!here) await this.#pipe({ host: row.host, command: `cat -- ${quoted(ask.ruta)}` }, { host, command: `cat > ${work}/medio` }, signal);
-      const folder = await this.#sh(host, `cd ${work} && pwd`, signal);
+      await remoteSh(sshConfig, host, `umask 077; mkdir -p ${work} && { find "${WORK}" -mindepth 1 -maxdepth 1 -mmin +300 -exec rm -rf {} + || true; }`, signal);
+      if (!here) await this.#pipe({ host: source.host, command: `cat -- ${quoted(source.path)}` }, { host, command: `cat > ${work}/medio` }, signal);
+      const folder = await remoteSh(sshConfig, host, `cd ${work} && pwd`, signal);
       const argv = ['python3', '-', '--eventos', '--nombre', row.name, '--salida', `${folder}/carpeta`,
         ...(model ? ['--modelo', model] : []), ...(ask.desde ? ['--desde', ask.desde] : []), ...(ask.hasta ? ['--hasta', ask.hasta] : []),
         ...(ask.fotogramas === undefined ? [] : ['--fotogramas', String(ask.fotogramas)]),
-        '--', here ? ask.ruta : `${folder}/medio`, ask.que];
+        '--', here ? source.path : `${folder}/medio`, ask.que];
       await this.#program(remoteScript({ argv, env: { JARVIS_ALERTS_HOOK: 'off' }, pathExtra: remotePath }), signal);
-      const report = await this.#sh(host, `cat ${work}/carpeta/informe.md`, signal);
-      const raw = JSON.parse(await this.#sh(host, `cat ${work}/carpeta/datos.json`, signal)) as Record<string, unknown>;
+      const report = await remoteSh(sshConfig, host, `cat ${work}/carpeta/informe.md`, signal);
+      const raw = JSON.parse(await remoteSh(sshConfig, host, `cat ${work}/carpeta/datos.json`, signal)) as Record<string, unknown>;
       const target = quoted(row.dir);
       await this.#pipe({ host, command: `tar -C ${work}/carpeta -cf - .` },
         { host: row.host, command: `umask 077; rm -rf -- ${target} && mkdir -p -- ${target} && tar -C ${target} -xf -` }, signal);
@@ -271,19 +283,6 @@ export class MediaService {
     });
   }
 
-  /** La respuesta aparece entera o no aparece: quien la espera mira si el fichero existe. */
-  async #answer(row: MediaRow, ok: boolean, text: string, signal: AbortSignal): Promise<void> {
-    const path = `${row.dir}.json`;
-    await this.#sh(row.host, `umask 077; cat > ${quoted(`${path}.tmp`)} && mv -- ${quoted(`${path}.tmp`)} ${quoted(path)}`, signal, JSON.stringify({ ok, texto: text }));
-  }
-
-  async #sh(host: string, command: string, signal: AbortSignal, input?: string): Promise<string> {
-    if (signal.aborted) throw new Error('cancelled');
-    const result = await sshExec({ host, command, config: this.#deps.sshConfig }, { timeoutMs: 60_000, ...(input === undefined ? {} : { input }) });
-    if (result.code !== 0) throw new Error(`${host}: ${sshFailureReason(result)}`);
-    return result.stdout.trim();
-  }
-
   /** De una máquina a otra pasando por aquí, sin guardar nada por el camino. */
   async #pipe(from: { host: string; command: string }, to: { host: string; command: string }, signal: AbortSignal): Promise<void> {
     if (signal.aborted) throw new Error('cancelled');
@@ -308,21 +307,15 @@ export class MediaService {
   }
 }
 
-/** Una petición viene de la máquina del agente: se cree lo que tiene forma de petición, y nada más. */
-export function readAsk(line: string): Ask | null {
-  let raw: Record<string, unknown>;
-  try { raw = JSON.parse(line) as Record<string, unknown>; } catch { return null; }
-  if (!raw || typeof raw['id'] !== 'string' || !MEDIA_ID.test(raw['id'])) return null;
-  if (typeof raw['ruta'] !== 'string' || !raw['ruta'].startsWith('/') || raw['ruta'].includes('\0')) return null;
+function readAsk(args: Record<string, unknown>): Ask {
   const time = (value: unknown): string | undefined => (typeof value === 'string' && /^[\d:.]{1,16}$/.test(value.trim()) ? value.trim() : undefined);
-  const frames = Number(raw['fotogramas']);
-  const desde = time(raw['desde']);
-  const hasta = time(raw['hasta']);
+  const frames = Number(args['fotogramas']);
+  const desde = time(args['desde']);
+  const hasta = time(args['hasta']);
   return {
-    id: raw['id'], ruta: raw['ruta'], bytes: Number(raw['bytes']) || 0,
-    que: typeof raw['que'] === 'string' ? raw['que'].replaceAll('\0', '').slice(0, 8000) : '',
+    que: words(args['que'], 8000),
     ...(desde ? { desde } : {}), ...(hasta ? { hasta } : {}),
-    ...(raw['fotogramas'] !== undefined && Number.isInteger(frames) && frames >= 0 ? { fotogramas: Math.min(frames, 40) } : {}),
+    ...(args['fotogramas'] !== undefined && Number.isInteger(frames) && frames >= 0 ? { fotogramas: Math.min(frames, 40) } : {}),
   };
 }
 
@@ -353,14 +346,7 @@ function told(row: MediaRow, report: string, data: Data): string {
   ].join('\n\n');
 }
 
-/** Lo que se le dice al agente en su encargo. Corto: la herramienta ya se explica a sí misma. */
-export function mediaPrompt(available: boolean, asked: boolean): string | null {
-  if (available) {
-    return asked
-      ? `<jarvis_medios>Para este mensaje, la persona ha pedido que veas o escuches sus vídeos y audios: antes de contestar, pásalos por la herramienta ${MEDIA_TOOL} del servidor MCP jarvis, diciéndole qué hace falta sacar de cada uno.</jarvis_medios>`
-      : `<jarvis_medios>Si hace falta ver un vídeo, o escuchar o transcribir un audio, usa la herramienta ${MEDIA_TOOL} del servidor MCP jarvis.</jarvis_medios>`;
-  }
-  return asked
-    ? '<jarvis_medios>La persona ha pedido que veas o escuches sus vídeos y audios con la herramienta de Jarvis, pero ahora mismo no está disponible en esta máquina. Dilo al empezar tu respuesta y haz lo que puedas sin ella.</jarvis_medios>'
-    : null;
-}
+/** Lo que se le dice al agente cuando la persona pulsó la claqueta. */
+export const mediaPrompt = (available: boolean): string => (available
+  ? '<jarvis_medios>Para este mensaje, la persona ha pedido que veas o escuches sus vídeos y audios: antes de contestar, pásalos por la herramienta ver_medio del servidor MCP jarvis, diciéndole qué hace falta sacar de cada uno.</jarvis_medios>'
+  : '<jarvis_medios>La persona ha pedido que veas o escuches sus vídeos y audios con la herramienta de Jarvis, pero ahora mismo no está disponible en esta máquina. Dilo al empezar tu respuesta y haz lo que puedas sin ella.</jarvis_medios>');

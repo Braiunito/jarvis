@@ -15,7 +15,8 @@
  */
 import type { RunEvent } from '@jarvis/contracts';
 import { assistantNotice, readMessage } from '@jarvis/contracts/human-text';
-import { isMediaTool, mediaIdIn } from '@jarvis/contracts/media';
+import { mediaIdIn } from '@jarvis/contracts/media';
+import { jarvisTool, type JarvisTool } from '@jarvis/contracts/tools';
 
 /** La clase de un paso decide su color y su forma en la cinta. */
 export type StepClass = 'read' | 'edit' | 'run' | 'web' | 'agent' | 'other' | 'think';
@@ -116,10 +117,21 @@ function shell(input: unknown, hint: string): Told {
   return looks ? told('read', 'Consultó', 'Consultando', target) : told('run', 'Ejecutó', 'Ejecutando', target);
 }
 
+/** Las de Jarvis. De WhatsApp no se dice qué chat: el agente sólo lo conoce por un número. */
+const OURS: Record<JarvisTool, (data: Record<string, unknown>, hint: string) => Told> = {
+  ver_medio: (data, hint) => told('read', 'Vio y escuchó', 'Viendo y escuchando', str(data['que']) || str(data['ruta']) || hint),
+  whatsapp_leer: () => told('read', 'Leyó WhatsApp', 'Leyendo WhatsApp'),
+  whatsapp_fichero: () => told('read', 'Bajó un fichero de WhatsApp', 'Bajando un fichero de WhatsApp'),
+  sala_leer: (data) => (data['esperar'] ? told('read', 'Esperó respuesta en la Sala', 'Esperando respuesta en la Sala', str(data['sala'])) : told('read', 'Leyó la Sala', 'Leyendo la Sala', str(data['sala']))),
+  sala_escribir: (data) => told('agent', 'Escribió en la Sala', 'Escribiendo en la Sala', str(data['mensaje'])),
+  avisar: (data) => told('run', 'Te avisó', 'Avisándote', str(data['titulo'])),
+};
+
 /** Qué hizo una herramienta, en palabras. Lo que no se conoce se cuenta por su nombre. */
 export function tellTool(name: string, input: unknown, hint = ''): Told {
   const data = bag(input);
-  if (isMediaTool(name)) return told('read', 'Vio y escuchó', 'Viendo y escuchando', str(data['que']) || str(data['ruta']) || hint);
+  const ours = jarvisTool(name);
+  if (ours) return OURS[ours](data, hint);
   const path = shortPath(str(data['file_path']) || str(data['notebook_path']) || str(data['path']) || (hint.includes('/') && !hint.includes(' ') ? hint : ''));
   switch (name) {
     case 'Read': case 'NotebookRead': return told('read', 'Leyó', 'Leyendo', path || hint);
@@ -288,7 +300,7 @@ export function readActivity(events: readonly RunEvent[]): Activity {
       key: id || `e${event.seq}`, seq: event.seq, ...words, status, from: at, to: status === 'running' ? null : at,
       input: inputText(input), output: outputText(tool['output']), truncated: tool['truncated'] === true,
       background: bag(input)['run_in_background'] === true, progress: null,
-      ...(isMediaTool(str(tool['name'])) ? { media: reportOf(tool) } : {}),
+      ...(jarvisTool(str(tool['name'])) === 'ver_medio' ? { media: reportOf(tool) } : {}),
     };
     if (id) byTool.set(id, step);
     addStep(step);

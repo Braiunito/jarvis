@@ -5,6 +5,7 @@
  * El comportamiento se dirige desde el propio prompt para que un test end-to-end pueda pedir un
  * fallo o un cuelgue sin canales laterales: `@@fail`, `@@hang`, `@@slow:<n>`, `@@big:<kib>`.
  * `@@medio <ruta>` manda ver ese fichero con la herramienta de Jarvis; `@@medio adjunto`, el primero que venga.
+ * `@@usa <herramienta> {json}`, en su línea, llama a cualquier otra de Jarvis; valen varias seguidas.
  */
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -111,28 +112,43 @@ function interactive() {
   setInterval(() => {}, 60_000);
 }
 
-/** Llama a la herramienta de verdad, por MCP, como la CLI: si no se la dieron o no está aprobada, no puede. */
-async function callMedia(args) {
-  const option = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : '');
+/** Llama a una herramienta de verdad, por MCP, como la CLI: si no se la dieron o no está aprobada, no puede. */
+async function callTool(name, args) {
+  const option = (flag) => (argv.includes(flag) ? argv[argv.indexOf(flag) + 1] : '');
   const no = (text) => ({ content: [{ type: 'text', text }], isError: true });
-  if (!option('--mcp-config')) return no('No such tool available: mcp__jarvis__ver_medio');
-  if (option('--allowedTools') !== 'mcp__jarvis__ver_medio') return no('Permission denied');
+  if (!option('--mcp-config')) return no(`No such tool available: mcp__jarvis__${name}`);
+  if (option('--allowedTools') !== 'mcp__jarvis') return no('Permission denied');
   const { command, args: serverArgs } = JSON.parse(readFileSync(option('--mcp-config'), 'utf8')).mcpServers.jarvis;
   const server = spawn(command, serverArgs, { stdio: ['pipe', 'pipe', 'inherit'] });
   const lines = createInterface({ input: server.stdout });
   const send = (record) => server.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...record })}\n`);
   send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-falso', version: '1' } } });
+  let tool = null;
   for await (const line of lines) {
     const record = JSON.parse(line);
     if (record.id === 1) {
       send({ method: 'notifications/initialized' });
-      send({ id: 2, method: 'tools/call', params: { name: 'ver_medio', arguments: args } });
+      send({ id: 2, method: 'tools/list' });
     } else if (record.id === 2) {
+      tool = record.result.tools.find((one) => one.name === name);
+      // En modo plan, la CLI no deja usar lo que no se declara de sólo lectura.
+      if (!tool || (permissionMode === 'plan' && !tool.annotations.readOnlyHint)) { server.kill(); return no(tool ? 'Plan mode is read-only' : `No such tool available: ${name}`); }
+      send({ id: 3, method: 'tools/call', params: { name, arguments: args } });
+    } else if (record.id === 3) {
       server.stdin.end();
       return record.result;
     }
   }
   return no('the server closed');
+}
+
+let toolCalls = 0;
+async function useTool(name, input) {
+  toolCalls += 1;
+  const id = name === 'ver_medio' ? 'tu_medio' : `tu_${name}_${toolCalls}`;
+  emit({ type: 'assistant', session_id: sessionId, message: { content: [{ type: 'tool_use', id, name: `mcp__jarvis__${name}`, input }] } });
+  const { content, isError } = await callTool(name, input);
+  emit({ type: 'user', session_id: sessionId, message: { content: [{ type: 'tool_result', tool_use_id: id, content, is_error: isError }] } });
 }
 
 async function main() {
@@ -195,11 +211,9 @@ async function main() {
   const medio = /@@medio (\S+)(?: (.+))?/.exec(prompt);
   if (medio) {
     const ruta = medio[1] === 'adjunto' ? /^- ".*" \(.*\): (\/\S+)$/m.exec(prompt)?.[1] ?? '' : medio[1];
-    const input = { ruta, que: medio[2] ?? 'qué se dice' };
-    emit({ type: 'assistant', session_id: sessionId, message: { content: [{ type: 'tool_use', id: 'tu_medio', name: 'mcp__jarvis__ver_medio', input }] } });
-    const { content, isError } = await callMedia(input);
-    emit({ type: 'user', session_id: sessionId, message: { content: [{ type: 'tool_result', tool_use_id: 'tu_medio', content, is_error: isError }] } });
+    await useTool('ver_medio', { ruta, que: medio[2] ?? 'qué se dice' });
   }
+  for (const [, name, args] of prompt.matchAll(/^@@usa (\w+)(?: (\{.*\}))?$/gm)) await useTool(name, args ? JSON.parse(args) : {});
 
   emit({ type: 'assistant', session_id: sessionId,
     message: { content: [{ type: 'text', text: 'Revisé el log. ' }] } });

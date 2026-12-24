@@ -113,6 +113,9 @@ export class WhatsappService {
 
   // ---- leer ----
 
+  /** Falla si esa cuenta no es de quien la pide. */
+  own(owner: string, id: string): void { this.#row(owner, id); }
+
   async chats(owner: string, id: string, { q = '', offset = 0, archived = false }: { q?: string; offset?: number; archived?: boolean }): Promise<WhatsappChatPage> {
     this.#row(owner, id);
     const gowa = this.#gowa();

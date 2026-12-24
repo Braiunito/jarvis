@@ -5,7 +5,7 @@
  */
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
-import { a11y, closeSheet, isPhone, login, overflow, sheet } from './consola.js';
+import { a11y, closeSheet, isPhone, login, openSession, overflow, PROMPT, sheet } from './consola.js';
 
 /** Añadir una cuenta, hasta la hoja que la vincula. */
 async function add(page: Page): Promise<void> {
@@ -82,6 +82,32 @@ test('vincular con un código, leer una conversación, bajar un PDF y preguntarl
   if (phone) await page.getByRole('link', { name: 'Volver a los chats' }).click();
   await expect(chat).toBeVisible();
   expect(problems).toEqual([]);
+});
+
+test('dejar que un agente lea un chat, sólo en ese mensaje', async ({ page }) => {
+  await login(page);
+  await linked(page);
+  await page.goto('/');
+  await openSession(page, 'caché de sesiones');
+  const toggle = page.getByRole('button', { name: 'Dejar que lea chats de WhatsApp' });
+  await toggle.click();
+  await sheet(page).getByRole('button', { name: 'Marta Ejemplo', exact: true }).click();
+  await measure(page, 'el permiso');
+  await sheet(page).getByRole('button', { name: 'Permitir en este mensaje' }).click();
+  await expect(page.getByText('Podrá leer Marta Ejemplo en WhatsApp')).toBeVisible();
+  await measure(page, 'permitido');
+  await page.getByLabel(PROMPT).fill('Mira qué acordamos.\n@@usa whatsapp_leer');
+  await page.getByRole('button', { name: 'Enviar', exact: true }).click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+
+  // Se ve que leyó, y que lo que leyó no está aquí.
+  const turn = page.locator('.turn').last();
+  await expect(turn).toContainText('respuesta a:', { timeout: 40_000 });
+  const steps = turn.locator('.ribbon-row');
+  if (await steps.getAttribute('aria-expanded') === 'false') await steps.click();
+  await turn.getByRole('button', { name: /Leyó WhatsApp/ }).click();
+  await expect(turn).toContainText('sólo lo vio el agente');
+  await expect(page.getByText('850.000')).toHaveCount(0);
 });
 
 test('cargar lo anterior de un grupo no mueve lo que se está leyendo', async ({ page }) => {

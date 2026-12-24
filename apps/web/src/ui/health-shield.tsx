@@ -66,7 +66,7 @@ export function HealthShield({ label = false }: { label?: boolean }): JSX.Elemen
       aria-label={word === 'Salud' ? `Salud: ${summary}` : `Salud: ${word}. ${summary}`}
       title={summary}>
       <Glyph icon={icon} size={20} />
-      {label ? <span>{word === 'Salud' ? 'Salud' : word}</span> : null}
+      {label ? <span className="rail-label">{word}</span> : null}
     </Link>
   );
 }

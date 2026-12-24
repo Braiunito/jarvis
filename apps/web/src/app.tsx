@@ -32,6 +32,7 @@ import { HealthShield, MeContext, type Me } from './ui/health-shield.jsx';
 import { IMPORTANCE, isRunLive } from './ui/labels.js';
 import { PHONE, useMedia, WIDE } from './ui/media.js';
 import { Sheet } from './ui/sheet.jsx';
+import { useSidebar } from './ui/sidebar.js';
 import { LoginScreen } from './screens/login.jsx';
 import { EnrollScreen } from './screens/enroll.jsx';
 import { Boundary } from './ui/boundary.jsx';
@@ -75,7 +76,7 @@ function RailLink({ to, icon, label, active, count, tone, hint }: {
   hint?: string;
 }): JSX.Element {
   return (
-    <Link to={to} className="rail-item" aria-current={active ? 'page' : undefined} aria-label={count && hint ? `${label}, ${hint}` : undefined}>
+    <Link to={to} className="rail-item" title={label} aria-current={active ? 'page' : undefined} aria-label={count && hint ? `${label}, ${hint}` : undefined}>
       <span className="rail-icon"><Glyph icon={icon} size={21} />
         {count ? <span className={`rail-count ${tone ?? ''}`} title={hint} aria-hidden="true">{count > 99 ? '99+' : count}</span> : null}
       </span>
@@ -84,7 +85,7 @@ function RailLink({ to, icon, label, active, count, tone, hint }: {
   );
 }
 
-function Rail(): JSX.Element {
+function Rail({ tucked, onToggle }: { tucked: boolean; /** Nada donde no hay lista que recoger. */ onToggle: (() => void) | null }): JSX.Element {
   const route = useRoute();
   const phone = useMedia(PHONE);
   const runs = useRuns();
@@ -137,6 +138,8 @@ function Rail(): JSX.Element {
   return (
     <nav className="rail" aria-label="Secciones">
       <Link to="/" className="rail-brand" aria-label="Jarvis, ir a Sesiones"><Brand /></Link>
+      {onToggle ? <button type="button" className="rail-toggle" aria-label="Barra lateral" aria-expanded={!tucked}
+        title={`${tucked ? 'Mostrar' : 'Ocultar'} la barra lateral (Ctrl B)`} onClick={onToggle}><Glyph icon={ACTION_ICON.sidebar} size={19} /></button> : null}
       {sessions}{work}{room}{terminal}
       <RailLink to="/whatsapp" icon={NAV_ICON.whatsapp} label="WhatsApp" active={section === 'whatsapp'} />
       <span className="rail-gap" />
@@ -232,6 +235,7 @@ function Shell(): JSX.Element {
   const route = useRoute();
   const phone = useMedia(PHONE);
   const wide = useMedia(WIDE);
+  const sidebar = useSidebar(wide);
   const runs = useRuns();
   const main = useRef<HTMLElement>(null);
   useWorkerMessages();
@@ -263,9 +267,10 @@ function Shell(): JSX.Element {
     if (section === 'machine-room') return <MachineRoomScreen />;
     if (section === 'whatsapp') return <WhatsappScreen accountId={id ?? null} chatId={item ?? null} />;
     // `/sessions` y cualquier enlace viejo caen en la portada, nunca en una pantalla en blanco.
-    return wide ? <HomeScreen /> : <SessionsScreen />;
+    // Con la lista recogida, Sesiones es la lista entera: tiene que seguir a un clic.
+    return wide && !sidebar.tucked ? <HomeScreen /> : <SessionsScreen />;
   })();
-  const panes = wide && (inChat || !known);
+  const panes = wide && !sidebar.tucked && (inChat || !known);
   const live = (runs.data?.runs ?? []).some((run) => isRunLive(run.status));
 
   /*
@@ -274,13 +279,13 @@ function Shell(): JSX.Element {
    * carril y los demás destinos sobrevivan: lo que falla es una pantalla, no la aplicación.
    */
   return (
-    <div className={`shell ${panes ? 'with-pane' : ''} ${inChat ? 'in-chat' : ''} ${inRoom ? 'in-room' : ''} ${inThread ? 'in-thread' : ''} ${inTty ? 'in-tty' : ''} ${live ? 'is-live' : ''}`}>
+    <div className={`shell ${panes ? 'with-pane' : ''} ${sidebar.tucked ? 'tucked' : ''} ${inChat ? 'in-chat' : ''} ${inRoom ? 'in-room' : ''} ${inThread ? 'in-thread' : ''} ${inTty ? 'in-tty' : ''} ${live ? 'is-live' : ''}`}>
       <a className="skip-link" href="#contenido" onClick={(event) => {
         event.preventDefault();
         main.current?.focus();
         main.current?.scrollIntoView();
       }}>Saltar al contenido</a>
-      {phone && (inChat || inRoom || inThread || inTty) ? null : <Rail />}
+      {phone && (inChat || inRoom || inThread || inTty) ? null : <Rail tucked={sidebar.tucked} onToggle={wide ? sidebar.toggle : null} />}
       {panes ? <Boundary what="la lista de sesiones"><SessionsPane activeId={inChat ? id! : null} /></Boundary> : null}
       <main id="contenido" tabIndex={-1} ref={main}>
         <Boundary what={known ? SECTION_NAME[section]! : 'Sesiones'} key={known ? section : 'home'}>

@@ -1,6 +1,6 @@
 # ADR-011 · WhatsApp entra sólo para leer, y eso es un contrato
 
-Fecha: 2026-12-24 · Estado: aceptado
+Fecha: 2026-12-24 · Estado: aceptado · Enmendado el mismo día: leer desde un agente (al final)
 
 ## La ley
 
@@ -66,3 +66,24 @@ entre marcas al azar, y la IA que lo lee no tiene herramientas: un mensaje que d
 - **wacli**: cómodo a mano, pero sin API que se pueda dejar abierta.
 - **Los servidores MCP de WhatsApp**: le dan al agente la herramienta de enviar, que es lo prohibido.
 - **Confiar en no llamar a las rutas de envío.** Es una promesa, y se rompe con una línea.
+
+## Enmienda, 2026-12-24: un agente puede leer, si se le deja
+
+El dueño de la cuenta pidió que los agentes de Jarvis pudieran leer sus chats como una herramienta más, para no tener que
+copiarles el texto y para que puedan, por ejemplo, bajar una nota de voz y transcribirla en el mismo trabajo.
+
+**La ley no cambia.** No se envía nada, `law.ts` está intacta y las herramientas pasan por la misma puerta, el mismo
+cliente y el mismo tope de bajadas. Un agente no tiene la dirección del motor ni su clave: le pide al core que lea.
+
+Lo que cambia es que quien lee sí tiene herramientas, y por eso:
+
+- **El permiso es de la persona, por mensaje y por chat.** Lo da quien ha entrado con la cuenta, al mandar, y se borra
+  cuando el trabajo acaba. El mensaje siguiente no lo hereda. Un agente no puede ampliárselo.
+- **Los ficheros, igual que antes**: de uno en uno y cuando hacen falta, con un tope de diez por trabajo dentro del de la
+  cuenta. No hay «bajar todo».
+- **Lo leído no se guarda en Jarvis.** Ni en la conversación, ni en la base, ni en la auditoría, ni en una alerta. Sí
+  queda en el historial de la CLI y lo recibe el proveedor de su modelo, y la hoja del permiso lo dice.
+- **Un mensaje que dé órdenes ahora sí tiene a quién.** Va entre marcas al azar y se le dice que es material, pero eso
+  reduce el riesgo, no lo quita. Al permitirlo sin restricciones, la consola avisa.
+
+Se siguen rechazando los servidores MCP de WhatsApp de terceros, por lo mismo: traen la herramienta de enviar.

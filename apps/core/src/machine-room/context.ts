@@ -23,11 +23,13 @@ export type Member = {
   id: string; room_id: string; name: string; role: string; role_name: string; role_responsibility: string; role_limits: string; role_version: number; role_ack_version: number;
   rules: string; status: string; seen_at: string | null; receiver_seen_at: string | null; receiver_provider: string | null; receiver_version: string | null;
   receiver_host: string | null; receiver_mode: string | null; receiver_health: string | null; ack_version: number; revoked_at: string | null; removed_at: string | null;
+  /** La conversación de Jarvis que entró con sus herramientas: no tiene receptor ni vota (ver agent-tools.ts). */
+  workspace_id: string | null;
 };
 export type Viewer = { kind: 'operator' } | { kind: 'member'; id: string };
 export type SyncRow = { id: number; type: string; entity: string | null; version: number | null; author: string | null; data: string | null; created_at: string };
 
-export const MEMBER_COLUMNS = 'id, room_id, name, role, role_name, role_responsibility, role_limits, role_version, role_ack_version, rules, status, seen_at, receiver_seen_at, receiver_provider, receiver_version, receiver_host, receiver_mode, receiver_health, ack_version, revoked_at, removed_at';
+export const MEMBER_COLUMNS = 'id, room_id, name, role, role_name, role_responsibility, role_limits, role_version, role_ack_version, rules, status, seen_at, receiver_seen_at, receiver_provider, receiver_version, receiver_host, receiver_mode, receiver_health, ack_version, revoked_at, removed_at, workspace_id';
 export const hash = (token: string): string => createHash('sha256').update(token).digest('hex');
 export const now = (): string => new Date().toISOString();
 export const fail = (message: string): never => { throw new JarvisError('BAD_REQUEST', message); };
@@ -54,7 +56,7 @@ const OP_ID = /^[A-Za-z0-9_.:-]{8,80}$/;
 
 type OpenStream = { room: string; member: string | null; close: (reason: string) => void };
 
-export function createRoomContext(services: CoreServices) {
+export function createRoomContext(services: Pick<CoreServices, 'db' | 'alerts'>) {
   const db = services.db;
   const sent = new Map<string, number[]>();
   const bus = new EventEmitter();

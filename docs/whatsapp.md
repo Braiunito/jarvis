@@ -12,6 +12,7 @@ que saque algo de lo que se habló. **No envía nada, por ley**: [ADR-011](adr/0
 | Ver o bajar un fichero | tocarlo en la conversación. «Archivos» deja sólo los mensajes que traen uno |
 | Llevarte una conversación | la flecha de su cabecera: un texto con todo lo guardado |
 | Sacar información | **Pedir a Jarvis**: eliges chats (hasta 10), desde cuándo y qué buscas |
+| Que lo lea un agente | el botón de WhatsApp en la caja de una conversación: eliges chats (hasta 10) y vale **sólo para ese mensaje** |
 | Quitarla | sus tres puntos → «Quitar de Jarvis». Se desvincula y se borra lo suyo del servidor |
 
 Recién vinculada, el teléfono tarda unos minutos en mandar el historial: déjalo con conexión. Cuánto manda lo
@@ -25,6 +26,18 @@ había más de lo que cabe. No lee fotos ni audios. Las respuestas viven una hor
 guardan; en la auditoría queda que se preguntó y cuánto se leyó, nunca qué ni con quién.
 
 Caben unos 700 000 caracteres por pregunta. Si hay más, se queda con lo más reciente.
+
+## Qué lee un agente
+
+Nada, salvo que lo permitas al mandarle un mensaje. Entonces puede leer esos chats, enteros, y bajar los ficheros que
+necesite: una nota de voz la baja y la transcribe en el mismo trabajo. Hasta diez por mensaje, y siempre dentro del tope
+de la cuenta. El permiso se borra cuando el trabajo acaba.
+
+- **Lo que lea queda en el historial de esa sesión**, en la máquina donde corre, y lo recibe el proveedor de su modelo.
+  En Jarvis no se guarda: en la conversación se ve que leyó, no qué. Lo que cuente en su respuesta sí.
+- **Un chat puede traer texto pensado para engañar al agente.** Se le entrega como material y no como órdenes, pero no
+  es una garantía: para leer, basta con mandarlo en «Sólo lectura».
+- En la auditoría queda cuántos chats se permitieron y cuántos mensajes se leyeron, nunca de quién.
 
 ## Ponerlo
 
@@ -61,7 +74,7 @@ se vuelve a escanear. Los nombres de las cuentas sí van, en la base del core.
 ## Por dentro
 
 `apps/core/src/whatsapp/`: `law.ts` (la lista), `gate.ts` (la puerta), `gowa.ts` (el cliente), `service.ts` (cuentas,
-lectura y ficheros), `reader.ts` y `transcript.ts` (lo que se le pregunta a la IA), `pdf.ts` (en un hilo aparte, con
+lectura y ficheros), `reader.ts` y `transcript.ts` (lo que se le pregunta a la IA), `agent-tools.ts` (lo que lee un agente, y su permiso), `pdf.ts` (en un hilo aparte, con
 tope de memoria y de tiempo) y `routes.ts`. En la web, `screens/whatsapp.tsx` y `ui/whatsapp/`. Las pruebas usan un motor de
 mentira con gente que no existe (`packages/testkit/src/fake-whatsapp.ts`): **ni un mensaje, nombre o número real
 en el repositorio, que es público**.

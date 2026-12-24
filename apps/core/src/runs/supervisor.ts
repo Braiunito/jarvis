@@ -244,7 +244,7 @@ export class RunSupervisor {
       let maxBytes = base;
       for (;;) {
         const poll = await this.#deps.runner.poll({
-          host: run.executionHost, runId: run.id, offset: row.remote_cursor_bytes, maxBytes,
+          host: run.executionHost, runId: run.id, offset: row.remote_cursor_bytes, maxBytes, asksOffset: this.#deps.runs.asksOffset(run.id),
           ...(spoolRoot ? { spoolRoot } : {}),
         });
         const readBytes = Buffer.byteLength(poll.chunk, 'utf8');
@@ -298,7 +298,7 @@ export class RunSupervisor {
     if (isTerminalStatus(current.status)) return;
 
     const remoteState = poll.status?.state ?? null;
-    // Lo que el agente espera que alguien vea por él. Si ya no corre, no lo espera nadie.
+    // Lo que el agente espera que Jarvis haga por él. Si ya no corre, no lo espera nadie.
     if (poll.asks && poll.alive && (!remoteState || remoteState === 'running') && current.status !== 'cancelling') runs.noteAsks(current, poll.asks);
     const cursorRow = repository.row(run.id);
     const drained = cursorRow ? cursorRow.remote_cursor_bytes >= poll.size : false;

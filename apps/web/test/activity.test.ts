@@ -123,6 +123,11 @@ describe('contar', () => {
     expect(commandOf({ command: 'cd "/srv/mi app" && npm test' })).toBe('npm test');
     expect(tellTool('Bash', { command: 'git status --short' }).cls).toBe('read');
     expect(tellTool('Bash', { command: 'git push' }).cls).toBe('run');
+    // Las de Jarvis, se llamen como las llame cada CLI. De WhatsApp, ni el número del chat.
+    expect(tellTool('mcp__jarvis__whatsapp_leer', { chat: 'c1' })).toEqual({ cls: 'read', done: 'Leyó WhatsApp', doing: 'Leyendo WhatsApp', target: '' });
+    expect(tellTool('jarvis_sala_escribir', { sala: 'Obra', mensaje: 'Termino\na las cinco' })).toMatchObject({ done: 'Escribió en la Sala', target: 'Termino a las cinco' });
+    expect(tellTool('mcp__jarvis__sala_leer', { sala: 'Obra', esperar: 60 }).doing).toBe('Esperando respuesta en la Sala');
+    expect(tellTool('mcp__jarvis__avisar', { titulo: 'Disco lleno' })).toMatchObject({ done: 'Te avisó', target: 'Disco lleno' });
     expect([clock(900), clock(42_000), clock(245_000), clock(4_320_000)]).toEqual(['1 s', '42 s', '4 min 05 s', '1 h 12 min']);
   });
 });
