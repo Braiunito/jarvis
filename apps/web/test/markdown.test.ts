@@ -227,3 +227,9 @@ describe('lo que nunca puede pasar', () => {
     for (const texto of raros) expect(() => parseMarkdown(texto)).not.toThrow();
   });
 });
+
+it('lo que entrega un agente se baja; otra ruta de la API, no', () => {
+  expect(parseSpans('[Informe.pdf](/api/files/0123456789abcdef/Informe%20final.pdf)')).toEqual([
+    { kind: 'download', href: '/api/files/0123456789abcdef/Informe%20final.pdf', spans: [{ kind: 'text', text: 'Informe.pdf' }] }]);
+  for (const no of ['/api/files/x/y.pdf', '/api/files/0123456789abcdef/../../runs', '/api/runs', '/api/files/0123456789abcdef/a?b']) expect(parseSpans(`[x](${no})`)[0]!.kind, no).toBe('file');
+});

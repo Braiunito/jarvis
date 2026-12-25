@@ -12,6 +12,7 @@ que es quien tiene los permisos y las claves: en la máquina del agente no hay q
 | `sala_escribir` | escribir en una sala, con el nombre de la conversación, y pedir un OK | 60 |
 | `avisar` | una notificación al teléfono que lleva a la conversación | 5 |
 | `encargar` | que otro agente haga una tarea y devuelva su informe | 10, y 3 a la vez |
+| `entregar` | darle un fichero a la persona, con un botón para bajarlo en el chat | 50 |
 
 `whatsapp_leer` y `whatsapp_fichero` aparecen siempre, pero sólo leen en un trabajo que mandó alguien que entró con su cuenta.
 
@@ -39,6 +40,17 @@ cuentas, y no avisa al teléfono.
 
 Lo que hace se copia, recortado, al registro de quien lo encargó, colgado de la herramienta. Así se ve igual que los
 agentes que lanza cada CLI por dentro.
+
+## Entregar un fichero
+
+`entregar` (`apps/core/src/files/`) copia el fichero desde la máquina donde esté y devuelve un enlace a `/api/files/…`, que el
+chat pinta como botón. Va por la misma dirección que la consola: con su certificado, desde cualquier sitio y sólo para quien
+ha entrado. Un enlace a la red de casa no abre fuera de ella, y el navegador del teléfono puede bloquear su descarga.
+
+- **Es una copia**, de hasta 2 GB. Vive 30 días en `files/`, junto a la base, y entre todas ocupan 20 GB como mucho: si no
+  caben, se van las más viejas. No entra en `bin/jarvis backup`. Se cambia de sitio con `JARVIS_FILES_ROOT`.
+- **Siempre se baja, nunca se abre en la página**: lo escribió un agente, y aquí no se sirve nada que se ejecute.
+- **Lo bajado de WhatsApp no se entrega**: no se guarda en Jarvis. Se baja en la sección WhatsApp.
 
 ## Cómo se ven los agentes
 
@@ -72,7 +84,7 @@ conversación. **OpenCode no las lee**, así que a él se le siguen mandando con
 una máquina sin Python, y entonces sólo lo de los visuales.
 
 - Las CLI cortan ese texto: a 4.096 caracteres, y las viejas a 2.048. Una prueba falla si lo pasa. Lo importante, primero.
-- No se usa `alwaysLoad`: pondría las siete descripciones enteras en el contexto de todas las conversaciones, y con
+- No se usa `alwaysLoad`: pondría las ocho descripciones enteras en el contexto de todas las conversaciones, y con
   nombrarlas en las instrucciones basta para que el agente las busque.
 
 ## Cómo va (TOOLS-01)

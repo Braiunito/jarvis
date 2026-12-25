@@ -4,6 +4,11 @@ Todas las entradas describen **qué cambió para quien usa esto**, no qué fiche
 
 ## [0.1.0] — en curso · migración desde LiteChat
 
+### Añadido — bajar los ficheros que hace un agente (2026-12-25)
+
+- **Un botón de descarga en el chat.** Cuando un agente hace un PDF, una hoja de cálculo o lo que sea, te lo entrega ahí,
+  esté en la máquina que esté. Se baja también desde el teléfono y fuera de casa. Dura 30 días. *(docs/tools.md.)*
+
 ### Cambiado — WhatsApp sin tantas trabas (2026-12-25)
 
 - **Los agentes leen tu WhatsApp sin que les des permiso cada vez.** Les nombras un chat y lo buscan solos. Elegirlos en

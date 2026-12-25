@@ -545,3 +545,29 @@ test('encargar a otro agente desde un trabajo: se marca, se ve y se abre lo que 
   await expect(row.locator('.agent-report')).toContainText('Mira los índices');
   await expect(row.locator('.agent-report')).not.toContainText('Informe de');
 });
+
+test('un fichero que entrega el agente se baja desde el chat', async ({ page }) => {
+  await openSession(page, 'timeout del pool');
+  const send = async (text: string) => {
+    await page.getByLabel(PROMPT).fill(text);
+    await page.getByRole('button', { name: 'Enviar', exact: true }).click();
+    const turn = page.locator('.turn').last();
+    await expect(turn).toContainText('respuesta a:', { timeout: 40_000 });
+    return turn;
+  };
+  const turn = await send('@@usa entregar {"ruta":"/etc/hostname","nombre":"Informe de prueba.txt"}');
+  const ribbon = turn.locator('.ribbon-row');
+  if (await ribbon.getAttribute('aria-expanded') === 'false') await ribbon.click();
+  await turn.getByRole('button', { name: /Te entregó Informe de prueba/ }).click();
+  const url = /\/api\/files\/[a-f0-9]{16}\/[^\s)]+/.exec(await turn.innerText())![0];
+
+  await send(`Aquí lo tienes: [Informe de prueba.txt](${url})`);
+  const button = page.locator('.turn').last().locator('.md-download').last();
+  await expect(button).toBeVisible();
+  expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  const download = page.waitForEvent('download');
+  await button.click();
+  expect((await download).suggestedFilename()).toBe('Informe de prueba.txt');
+  await button.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `test-results/entregar-${test.info().project.name}.png` });
+});

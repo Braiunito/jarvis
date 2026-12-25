@@ -13,7 +13,7 @@ import type { Database as Db } from 'better-sqlite3';
 import { JarvisError, MEDIA_ID, privateBlock, type MediaFrame, type MediaStatus, type MediaView } from '@jarvis/contracts';
 import { forEachLine, PRIVATE_MEDIA, remoteScript, shellQuote, sshExec, sshFailureReason, sshSpawn, type SshConfig } from '@jarvis/agent-adapters';
 import type { Clock } from '../platform/clock.js';
-import { remoteSh } from '../tools/remote.js';
+import { findFile, remoteSh, type Source } from '../tools/remote.js';
 import { words, type AgentTool, type ToolCall } from '../tools/service.js';
 
 /** El programa que ve: el mismo que se instala como skill en una terminal. */
@@ -48,8 +48,6 @@ interface MediaRow {
 }
 
 interface Ask { que: string; desde?: string; hasta?: string; fotogramas?: number }
-/** Dónde está de verdad el fichero, que no siempre es donde corre el agente. */
-interface Source { host: string; path: string; bytes: number }
 interface Data { modelo?: string; dura?: number; desde?: number; hasta?: number; tokens?: number; transcripcion: boolean; fotogramas: MediaFrame[] }
 
 export interface MediaServiceDeps {
@@ -162,7 +160,7 @@ export class MediaService {
     const { db, clock, nameOf } = this.#deps;
     if (!(await this.available())) throw new Error('Ahora mismo no hay quien vea vídeos ni escuche audios. Sigue sin ello y dilo en tu respuesta.');
     const ask = readAsk(call.args);
-    const source = await this.#find(call);
+    const source = await findFile(this.#deps.sshConfig, call);
     // Lo que vino de un chat se contesta al agente y no deja nada aquí.
     const secret = source.host === call.run.executionHost && source.path.startsWith(`${call.dir}/${PRIVATE_MEDIA}/`);
     if (source.bytes > MAX_BYTES) throw new Error('Ese fichero pasa de 4 GB. Recórtalo antes.');
@@ -190,26 +188,6 @@ export class MediaService {
       if (!call.signal.aborted) this.#close(row.id, 'failed', { error: error instanceof Error ? error.message : 'No se pudo ver.' });
       throw error;
     }
-  }
-
-  /**
-   * El fichero, esté en la máquina del agente o en aquella sobre la que trabaja.
-   *
-   * Un agente del bastión que trabaja sobre otra máquina por SSH habla de las rutas de allí, así que se
-   * mira primero allí. Lo que sólo está aquí —un adjunto, algo que bajó— se encuentra después.
-   */
-  async #find({ run, args, files, signal }: ToolCall): Promise<Source> {
-    const asked = words(args['ruta'], 4096);
-    if (!asked) throw new Error('Falta la ruta del fichero.');
-    if (run.workHost !== run.executionHost) {
-      const command = `f=${quoted(asked)}; case "$f" in '~/'*) f="$HOME/\${f#??}";; /*) ;; *) f=${run.cwd ? quoted(run.cwd) : '"$HOME"'}/"$f";; esac; `
-        + 'if [ -f "$f" ] && [ -r "$f" ]; then wc -c < "$f"; printf "%s\\n" "$f"; fi';
-      const [bytes = '', path = ''] = (await remoteSh(this.#deps.sshConfig, run.workHost, command, signal)).split('\n');
-      if (path.startsWith('/')) return { host: run.workHost, path, bytes: Number(bytes) || 0 };
-    }
-    const here = files['ruta'];
-    if (here && here.bytes !== null) return { host: run.executionHost, path: here.ruta, bytes: here.bytes };
-    throw new Error(`No encuentro ese fichero, o no se puede leer: ${here?.ruta ?? asked}${run.workHost === run.executionHost ? '' : ` (busqué en ${run.workHost} y en ${run.executionHost})`}`);
   }
 
   /** De dos en dos: cada uno se lleva varias peticiones a la vez y un buen rato de ffmpeg. */

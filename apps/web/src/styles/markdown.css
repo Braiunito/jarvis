@@ -9,6 +9,8 @@ h4.md-heading { font-size: 1.1875rem; }
 h5.md-heading { font-size: 1.0625rem; margin-bottom: 0; }
 .md strong { font-weight: 700; }
 .md-link { overflow-wrap: anywhere; }
+.md-download { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 44px; padding: 8px 14px; margin-block: 2px; border-radius: var(--r-s); background: var(--key); color: var(--on-key); font-weight: 600; text-decoration: none; vertical-align: middle; }
+.md-download > span { min-width: 0; overflow-wrap: anywhere; }
 .md-code, .md-file { padding: 0.08em 0.34em; border-radius: 4px; background: var(--tint); font-family: var(--font-mono); font-size: 0.86em; overflow-wrap: anywhere; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .md-list { display: grid; gap: 0.35em; padding-left: 1.35em; }
 .md-list .md-list { margin-top: 0.35em; }

@@ -29,6 +29,7 @@ import { RunService } from './runs/service.js';
 import { RunSupervisor } from './runs/supervisor.js';
 import { RetentionSupervisor } from './runs/retention.js';
 import { AttachmentService } from './attachments/service.js';
+import { FileService } from './files/service.js';
 import { MediaService } from './media/service.js';
 import { UsageService } from './usage/service.js';
 import { HealthService } from './health/service.js';
@@ -70,6 +71,7 @@ export interface CoreServices {
   attachments: AttachmentService;
   /** Quien ve los vídeos y escucha los audios que le pasan los agentes. */
   media: MediaService;
+  files: FileService;
   /** Lo que un agente puede pedirle a Jarvis mientras trabaja (docs/tools.md). */
   tools: ToolService;
   room: RoomModules;
@@ -180,6 +182,7 @@ export function buildServices(options: BuildServicesOptions = {}): CoreServices 
     db, clock, audit, alerts, selfHost: config.alertsSelfHost, gowa: config.whatsappUrl ? new Gowa({ baseUrl: config.whatsappUrl }) : null,
   });
   const whatsappTools = new WhatsappAgentTools({ db, clock, audit, sshConfig, whatsapp });
+  const files = new FileService({ root: config.filesRoot, clock, sshConfig });
   const room = createRoom({ db, alerts });
   const tools = new ToolService({
     db, clock, sshConfig,
@@ -189,6 +192,7 @@ export function buildServices(options: BuildServicesOptions = {}): CoreServices 
       ...roomTools({ room, titleOf: (run) => workspaceRepository.findById(run.workspaceId)?.title ?? null }),
       alertTool({ alerts, hostName }),
       delegateTool({ db, runs: (): RunService => runs, hosts: config.hosts, hostName }),
+      files.tool(),
     ],
     onWarn: (message) => console.warn(`[jarvis] ${message}`),
   });
@@ -319,7 +323,7 @@ export function buildServices(options: BuildServicesOptions = {}): CoreServices 
 
   return {
     config, db, clock, sshConfig, audit, capabilities, workspaceRepository, workspaces, cwdResolver,
-    index, sessions, fleet, runRepository, runs, supervisor, attachments, media, tools, room, usage, health, terminal,
+    index, sessions, fleet, runRepository, runs, supervisor, attachments, media, files, tools, room, usage, health, terminal,
     retention, imports, titles, ai, naming, finder, metrics, alerts, healthWatch, whatsapp, whatsappReader,
     close() {
       supervisor.stop();

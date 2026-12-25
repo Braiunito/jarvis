@@ -1,4 +1,6 @@
 /** Configuración del core. Todo lo que el core puede tocar se declara aquí. */
+import { dirname, join } from 'node:path';
+
 const bool = (value: string | undefined, fallback: boolean): boolean =>
   value === undefined ? fallback : /^(1|true|yes|on)$/i.test(value);
 const list = (value: string | undefined): string[] =>
@@ -24,6 +26,9 @@ export function buildConfig(env: NodeJS.ProcessEnv = process.env) {
 
     /** Base operativa. Un fichero local del nodo: nunca en NFS ni compartido (ADR-002). */
     database: env['JARVIS_CORE_DB'] || '/var/lib/jarvis-core/core.db',
+
+    /** Lo que los agentes entregan para bajar. Al lado de la base si no se dice otra cosa. */
+    filesRoot: env['JARVIS_FILES_ROOT'] || join(dirname(env['JARVIS_CORE_DB'] || '/var/lib/jarvis-core/core.db'), 'files'),
 
     /**
      * Los hosts que este core puede alcanzar. Nunca vacío: sin JARVIS_HOSTS es el bastión y nada

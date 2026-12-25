@@ -22,6 +22,7 @@ import type { JSX, ReactNode } from 'react';
 import { createContext, memo, useContext, useMemo } from 'react';
 import { CopyButton, Link } from './bits.jsx';
 import { CanvasPreview } from './canvas-preview.jsx';
+import { ACTION_ICON, Glyph } from './icons.jsx';
 
 /**
  * Lo que no entra, y por qué.
@@ -47,6 +48,8 @@ export type Span =
   | { kind: 'strike'; spans: Span[] }
   /** Una ruta de la máquina: los agentes las escriben como enlaces, pero no llevan a ninguna parte. */
   | { kind: 'file'; path: string; spans: Span[] }
+  /** Algo que un agente entregó: se baja, no se navega. */
+  | { kind: 'download'; href: string; spans: Span[] }
   /** `internal` distingue una ruta de la casa de una URL de fuera: la primera navega sin recargar. */
   | { kind: 'link'; href: string; internal: boolean; spans: Span[] }
   | { kind: 'break' };
@@ -101,6 +104,9 @@ export function classifyHref(raw: string): { href: string; internal: boolean } |
     return null;
   }
 }
+
+/** Lo que entrega `entregar`. Sólo eso: el resto de la API no es sitio para un enlace de un agente. */
+const DELIVERED = /^\/api\/files\/[a-f0-9]{16}\/[^/?#\\]+$/;
 
 // ---- lo de dentro de una línea ----------------------------------------------
 
@@ -160,7 +166,8 @@ export function parseSpans(source: string): Span[] {
       case 'link': {
         const target = classifyHref(second ?? '');
         const label = first ?? '';
-        if (target) spans.push({ kind: 'link', href: target.href, internal: target.internal, spans: parseSpans(label) });
+        if (DELIVERED.test(second ?? '')) spans.push({ kind: 'download', href: second!, spans: parseSpans(label) });
+        else if (target) spans.push({ kind: 'link', href: target.href, internal: target.internal, spans: parseSpans(label) });
         else if (/^\/(?!\/)|^file:\/\/\//.test(second ?? '')) spans.push({ kind: 'file', path: (second ?? '').replace(/^file:\/\//, ''), spans: parseSpans(label) });
         // Un destino que no se puede pulsar no desaparece: se enseña lo que decía, entero.
         else pushText(`${label} (${second ?? ''})`);
@@ -409,6 +416,8 @@ function Spans({ spans }: { spans: Span[] }): ReactNode {
         return <del key={key}><Spans spans={span.spans} /></del>;
       case 'file':
         return <span key={key} className="md-file" title={span.path}><Spans spans={span.spans} /></span>;
+      case 'download':
+        return <a key={key} className="md-download" href={span.href} download><Glyph icon={ACTION_ICON.download} size={18} /><span><Spans spans={span.spans} /></span></a>;
       case 'break':
         return <br key={key} />;
       case 'link':

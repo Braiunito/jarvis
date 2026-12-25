@@ -6,7 +6,7 @@
  * lados: el core para servirlas y la consola para contar qué hizo el agente.
  */
 export const TOOL_SERVER = 'jarvis';
-export const JARVIS_TOOLS = ['ver_medio', 'whatsapp_leer', 'whatsapp_fichero', 'sala_leer', 'sala_escribir', 'avisar', 'encargar'] as const;
+export const JARVIS_TOOLS = ['ver_medio', 'whatsapp_leer', 'whatsapp_fichero', 'sala_leer', 'sala_escribir', 'avisar', 'encargar', 'entregar'] as const;
 export type JarvisTool = (typeof JARVIS_TOOLS)[number];
 
 /** Cuál es, según cómo la escribe cada CLI: Claude y Codex, `mcp__jarvis__x`; OpenCode, `jarvis_x`. */

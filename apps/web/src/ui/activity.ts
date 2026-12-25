@@ -152,6 +152,7 @@ const OURS: Record<JarvisTool, (data: Record<string, unknown>, hint: string) => 
   sala_leer: (data) => (data['esperar'] ? told('read', 'Esperó respuesta en la Sala', 'Esperando respuesta en la Sala', str(data['sala'])) : told('read', 'Leyó la Sala', 'Leyendo la Sala', str(data['sala']))),
   sala_escribir: (data) => told('agent', 'Escribió en la Sala', 'Escribiendo en la Sala', str(data['mensaje'])),
   avisar: (data) => told('run', 'Te avisó', 'Avisándote', str(data['titulo'])),
+  entregar: (data, hint) => told('run', 'Te entregó', 'Preparando', str(data['nombre']) || shortPath(str(data['ruta'])) || hint),
   encargar: (data, hint) => told('agent', `Encargó a ${providerName(data['agente']) ?? 'otro agente'}`, `${providerName(data['agente']) ?? 'Otro agente'} está con`, str(data['titulo']) || hint),
 };
 

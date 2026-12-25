@@ -5,7 +5,7 @@
  */
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -33,7 +33,7 @@ async function boot(): Promise<void> {
     db: openDatabase({ path: join(root, 'core.db') }), index: new FakeSessionIndex([indexRow()]) as never,
     config: {
       database: join(root, 'core.db'), hosts: ['bastion'], bastionHost: 'bastion', aiHost: 'bastion', sshCommand: fakeSshPath(), knownHostsFile: '',
-      spoolRoot: join(root, 'spool'), attachmentRoot: join(root, 'attachments'), pollIntervalMs: 100, interruptGraceMs: 800, whatsappUrl: `http://127.0.0.1:${(gate.address() as AddressInfo).port}`,
+      spoolRoot: join(root, 'spool'), filesRoot: join(root, 'files'), attachmentRoot: join(root, 'attachments'), pollIntervalMs: 100, interruptGraceMs: 800, whatsappUrl: `http://127.0.0.1:${(gate.address() as AddressInfo).port}`,
     },
   });
   app = buildApp({ services, trustAllIdentities: true });
@@ -74,7 +74,7 @@ const finished = (id: string): Promise<Run> => waitFor(async () => services.runs
 /** Lo que contestaron las herramientas, según lo que Jarvis guardó del trabajo. */
 const outputs = (id: string): string[] => services.runs.events(id, -1).flatMap((event: RunEvent) => {
   const tool = (event.payload as { tool?: { id?: string; output?: string } }).tool;
-  if (!/^tu_(?:medio|whatsapp|sala|avisar|encargar)/.test(tool?.id ?? '') || typeof tool?.output !== 'string') return [];
+  if (!/^tu_(?:medio|whatsapp|sala|avisar|encargar|entregar)/.test(tool?.id ?? '') || typeof tool?.output !== 'string') return [];
   try { return [(JSON.parse(tool.output) as Array<{ text: string }>)[0]!.text]; } catch { return [tool.output]; }
 });
 /** Lo que vio el agente de verdad, que sólo está en su máquina. */
@@ -102,7 +102,7 @@ describe('las instrucciones de Jarvis', () => {
     expect(catalog.instructions).toContain('jarvis-canvas');
     // Las CLI viejas cortan a los 2.048 caracteres.
     expect(catalog.instructions.length).toBeLessThan(2048);
-    expect(catalog.tools.map((tool) => tool.name)).toEqual(['ver_medio', 'whatsapp_leer', 'whatsapp_fichero', 'sala_leer', 'sala_escribir', 'avisar', 'encargar']);
+    expect(catalog.tools.map((tool) => tool.name)).toEqual(['ver_medio', 'whatsapp_leer', 'whatsapp_fichero', 'sala_leer', 'sala_escribir', 'avisar', 'encargar', 'entregar']);
   });
 
   it('donde ese canal no existe, siguen yendo en el mensaje', () => {
@@ -242,6 +242,38 @@ describe('WhatsApp para un agente', () => {
     await finished(live.id);
     expect(spooled(live.id)[0]).toContain('Te paso el presupuesto');
     expect(grants()).toEqual([]);
+  });
+});
+
+describe('entregar un fichero', () => {
+  const give = (args: Record<string, unknown>): string => `@@usa entregar ${JSON.stringify(args)}`;
+
+  it('se copia, y se baja con su nombre aunque el original cambie o desaparezca', async () => {
+    const path = join(root, 'informe (v2).pdf');
+    writeFileSync(path, '%PDF-1.4 de prueba');
+    const run = await finished((await start([give({ ruta: path }), give({ ruta: path, nombre: '../Año nuevo.html' })].join('\n'))).id);
+    rmSync(path);
+    const [first, second] = outputs(run.id).map((text) => /\]\((\/api\/files\/\S+)\)/.exec(text)![1]!);
+    expect(first).toMatch(/^\/api\/files\/[a-f0-9]{16}\/informe%20%28v2%29\.pdf$/);
+    const got = await app.inject({ method: 'GET', url: first! });
+    expect([got.statusCode, got.body, got.headers['content-type'], got.headers['content-disposition']]).toEqual([200, '%PDF-1.4 de prueba', 'application/pdf', expect.stringMatching(/^attachment; filename="informe \(v2\)\.pdf"/)]);
+    // Una página nunca se sirve como página.
+    const page = await app.inject({ method: 'GET', url: second! });
+    expect([page.headers['content-type'], page.headers['x-content-type-options']]).toEqual(['application/octet-stream', 'nosniff']);
+    expect(page.headers['content-disposition']).not.toContain('/');
+    for (const wrong of ['/api/files/ffffffffffffffff/x', '/api/files/..%2F..%2Fcore.db/x', '/api/files/x/y']) expect((await app.inject({ method: 'GET', url: wrong })).statusCode).toBe(404);
+  });
+
+  it('lo que no está, una carpeta o algo de WhatsApp no se entrega', async () => {
+    await link();
+    fake.files.set('A5', Buffer.from('OggS una nota de voz'));
+    const listed = await finished((await start('@@usa whatsapp_leer {"chat":"Marta"}')).id);
+    const ref = /c\d{8}/.exec(spooled(listed.id)[0]!)![0];
+    const run = await finished((await start([give({ ruta: '/no/existe.pdf' }), give({ ruta: root }), `@@usa whatsapp_fichero {"fichero":"${ref}/A5"}`, give({ ruta: '@anterior' })].join('\n'))).id);
+    const said = outputs(run.id);
+    expect(said[0]).toContain('No encuentro ese fichero');
+    expect(said[1]).toContain('No encuentro ese fichero');
+    expect(said.at(-1)).toContain('vino de WhatsApp y no se guarda');
   });
 });
 
