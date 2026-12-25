@@ -84,7 +84,7 @@ it('muestra completa la respuesta histórica y permite contraerla', async () => 
 });
 
 it('avisa si el navegador bloquea la pestaña sin crear la conversación', async () => {
-  const fetchMock = vi.fn(async (_input: RequestInfo | URL) => new Response('{}', { status: 200 }));
+  const fetchMock = vi.fn(async (_input: RequestInfo | URL) => new Response('{"accounts":[]}', { status: 200 }));
   vi.stubGlobal('fetch', fetchMock);
   vi.stubGlobal('open', vi.fn(() => null));
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });

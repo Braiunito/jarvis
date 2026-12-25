@@ -2,8 +2,7 @@
  * Las herramientas de Jarvis que el agente tiene que usar sí o sí en el mensaje que se va a mandar.
  *
  * Las tiene siempre y las usa cuando le parece; esto es para cuando no se da cuenta. Al mandar se apaga.
- * WhatsApp es la excepción: sin elegir aquí los chats no puede leer ninguno (ADR-0011), y por eso su fila
- * abre otra hoja en vez de marcarse.
+ * La fila de WhatsApp abre otra hoja, porque ahí se elige qué chats tiene que leer (ADR-0011).
  */
 import type { JSX, ReactNode, RefObject } from 'react';
 import type { AskedTools } from '@jarvis/contracts';
@@ -56,7 +55,7 @@ export function ToolsSheet({ open, onClose, anchor, value, onMedia, onUse, onWha
   value: ToolPick;
   onMedia: (media: boolean) => void;
   onUse: (use: AskedTools) => void;
-  /** Elegir los chats. Falta si no hay ninguna cuenta que ofrecer. */
+  /** Señalar chats. Falta si no hay ninguna cuenta que ofrecer. */
   onWhatsapp?: (() => void) | undefined;
 }): JSX.Element {
   const { media, grant, use } = value;
@@ -73,7 +72,7 @@ export function ToolsSheet({ open, onClose, anchor, value, onMedia, onUse, onWha
         <Tool icon={ACTION_ICON.media} name="Vídeos y audios" help="GPT-6.3 Astra los ve y los escucha. Se marca sola al adjuntar uno." checked={media} onChange={onMedia} />
         {onWhatsapp ? (
           <button type="button" className={`option${grant ? ' on' : ''}`} aria-haspopup="dialog" aria-pressed={grant !== null} disabled={Boolean(use.agents)} onClick={onWhatsapp}>
-            <Text icon={NAV_ICON.whatsapp} name="WhatsApp" help={use.agents ? 'No a la vez que otros agentes: lo que se lee ahí no se le pasa a nadie más.' : grant ? `Leerá ${grantNames(grant)}.` : 'Lee los chats que elijas. Sin elegirlos aquí no puede leer ninguno.'} />
+            <Text icon={NAV_ICON.whatsapp} name="WhatsApp" help={use.agents ? 'No a la vez que otros agentes: lo que se lee ahí no se le pasa a nadie más.' : grant ? `Leerá ${grantNames(grant)}.` : 'Ya puede leer tus chats. Elige aquí los que tenga que leer sí o sí.'} />
           </button>
         ) : null}
         <Tool icon={STEP_ICON.agent} name="Otros agentes" checked={Boolean(use.agents)} disabled={grant !== null} onChange={(on) => set('agents', on ? 'any' : undefined)}

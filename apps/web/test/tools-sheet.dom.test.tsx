@@ -51,9 +51,9 @@ it('viaja con el mensaje y el siguiente ya no lo lleva', async () => {
   const toggle = 'Herramientas';
   expect(button(toggle)!.getAttribute('aria-pressed')).toBe('false');
   await openWhatsapp();
-  expect(button('Permitir en este mensaje')!.disabled).toBe(true);
+  expect(button('Usar en este mensaje')!.disabled).toBe(true);
   await press('Marta Ejemplo');
-  await press('Permitir en este mensaje');
+  await press('Usar en este mensaje');
   expect(button(toggle)!.getAttribute('aria-pressed')).toBe('true');
   expect(note()).toContain('Tendrá que usar WhatsApp (Marta Ejemplo)');
 
@@ -75,7 +75,7 @@ it('se puede quitar antes de mandar, y cerrar la hoja sin confirmar no permite n
   expect(note()).toBe('');
   await openWhatsapp();
   await press('Beto Prueba');
-  await press('Permitir en este mensaje');
+  await press('Usar en este mensaje');
   await press('Quitar');
   await press('Enviar');
   expect(sent[0]).not.toHaveProperty('whatsapp');
@@ -123,7 +123,7 @@ it('desmarcar quita, y con WhatsApp permitido no se ofrecen otros agentes', asyn
   await pick('Otros agentes');
   await pick('WhatsApp');
   await press('Marta Ejemplo');
-  await press('Permitir en este mensaje');
+  await press('Usar en este mensaje');
   await press('Herramientas');
   expect(tool('Otros agentes')!.querySelector('input')!.disabled).toBe(true);
   expect(tool('WhatsApp')!.textContent).toContain('Leerá Marta Ejemplo.');

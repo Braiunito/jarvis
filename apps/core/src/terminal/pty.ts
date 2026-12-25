@@ -135,7 +135,8 @@ export function scrollPty({ host, name, action, config }: {
 export function findClientTty({ host, name, config }: { host: string; name: string; config: SshConfig }): Promise<string | null> {
   const argv = sshArgv({
     host,
-    command: `tmux list-clients -t ${shellQuote(`=${name}:`)} -F '#{client_tty}' 2>/dev/null | head -1`,
+    // El último en llegar: con la misma abierta en otro aparato, el primero es el del otro.
+    command: `tmux list-clients -t ${shellQuote(`=${name}:`)} -F '#{client_created} #{client_tty}' 2>/dev/null | sort -n | tail -1`,
     config,
   });
   const [bin, ...args] = argv;
@@ -143,7 +144,7 @@ export function findClientTty({ host, name, config }: { host: string; name: stri
     const child = spawn(bin as string, args, { stdio: ['ignore', 'pipe', 'ignore'] });
     let out = '';
     child.stdout.on('data', (chunk: Buffer) => { out += chunk.toString(); });
-    child.on('close', () => resolve(out.trim().split('\n').pop() ?? null));
+    child.on('close', () => resolve(out.trim().split(' ')[1] ?? null));
     child.on('error', () => resolve(null));
   });
 }

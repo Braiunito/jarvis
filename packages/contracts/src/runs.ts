@@ -209,8 +209,8 @@ export const CreateRunRequest = Type.Object({
   media: Type.Optional(Type.Boolean()),
   use: Type.Optional(AskedTools),
   /**
-   * Dejar que el agente lea estos chats de WhatsApp mientras dura este mensaje, y ninguno más (ADR-0011).
-   * Sólo lo puede dar quien entró con su cuenta.
+   * Los chats de WhatsApp que el agente tiene que leer en este mensaje. Los demás de esa persona los puede
+   * abrir igual si le hacen falta (ADR-0011). Sólo para quien entró con su cuenta.
    */
   whatsapp: Type.Optional(Type.Object({
     account: Type.String({ maxLength: 64 }),
@@ -218,6 +218,8 @@ export const CreateRunRequest = Type.Object({
     /** La zona de quien lo da: las horas de los mensajes se dicen en la suya. */
     timeZone: Type.Optional(Type.String({ maxLength: 64 })),
   }, { additionalProperties: false })),
+  /** La zona de quien lo manda, para decirle las horas en la suya. */
+  timeZone: Type.Optional(Type.String({ maxLength: 64 })),
   /*
    * Aquí **no** hay `startsSession`, y su ausencia es la garantía.
    *

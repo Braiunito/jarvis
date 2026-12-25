@@ -5,15 +5,15 @@ que es quien tiene los permisos y las claves: en la máquina del agente no hay q
 
 | Herramienta | Para qué | Tope por trabajo |
 |---|---|---|
-| `ver_medio` | ver un vídeo o escuchar un audio ([media.md](media.md)) | 20 |
-| `whatsapp_leer` | leer los chats que la persona permitió para ese mensaje ([whatsapp.md](whatsapp.md)) | 60 |
-| `whatsapp_fichero` | bajar un fichero de uno de esos chats, de uno en uno | 10 |
+| `ver_medio` | ver un vídeo o escuchar un audio ([media.md](media.md)) | 100 |
+| `whatsapp_leer` | buscar un chat de la persona por su nombre y leerlo ([whatsapp.md](whatsapp.md)) | 1000 |
+| `whatsapp_fichero` | bajar un fichero de uno de esos chats, de uno en uno | 300 |
 | `sala_leer` | ver las salas abiertas, leer una y esperar una respuesta | 200 |
 | `sala_escribir` | escribir en una sala, con el nombre de la conversación, y pedir un OK | 60 |
 | `avisar` | una notificación al teléfono que lleva a la conversación | 5 |
 | `encargar` | que otro agente haga una tarea y devuelva su informe | 10, y 3 a la vez |
 
-`whatsapp_leer` y `whatsapp_fichero` aparecen siempre, pero sin permiso no leen nada: contestan cómo pedirlo.
+`whatsapp_leer` y `whatsapp_fichero` aparecen siempre, pero sólo leen en un trabajo que mandó alguien que entró con su cuenta.
 
 ## Obligarle a usar una
 
@@ -22,7 +22,7 @@ de escribir: lo que se marque ahí lo tiene que usar en ese mensaje, y al mandar
 herramienta desde fuera, así que se le dice en el mensaje (`tools/asked.ts`, y `media/` y `whatsapp/` para las suyas).
 Si en esa máquina no están, se le dice que lo cuente en vez de callárselo.
 
-WhatsApp es distinta: elegir los chats ahí no es sólo pedirlo, es el permiso. Sin eso no lee ninguno.
+En WhatsApp se eligen los chats que tiene que leer. Los demás los puede abrir igual.
 
 ## Encargar a otro agente
 

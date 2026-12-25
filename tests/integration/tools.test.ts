@@ -113,43 +113,77 @@ describe('las instrucciones de Jarvis', () => {
 });
 
 describe('WhatsApp para un agente', () => {
-  it('sin permiso no lee nada, aunque lo pida', async () => {
+  /** La referencia de un chat, sacada de lo que el agente leyó en otro trabajo: no cambia. */
+  const refIn = (text: string): string => /c\d{8}/.exec(text)![0];
+  const refOf = async (name: string): Promise<string> => refIn(spooled((await finished((await start(`@@usa whatsapp_leer {"chat":"${name}"}`)).id)).id)[0]!);
+
+  it('lee el chat que se le nombra sin que nadie señale nada, y no se guarda ni lo que dice ni cómo lo buscó', async () => {
     await link();
-    const run = await start('@@usa whatsapp_leer\n@@usa whatsapp_fichero {"fichero":"c1/A5"}');
+    const run = await start('@@usa whatsapp_leer {"chat":"MARTA"}\n@@usa whatsapp_leer {"chat":"obra falsa","cuantos":1}\n@@usa whatsapp_leer {"chat":"+549 0000000003"}\n@@usa whatsapp_leer {"chat":"ejemplo"}\n@@usa whatsapp_leer\n@@usa whatsapp_leer {"chat":"Zutano"}', { timeZone: 'America/Argentina/Buenos_Aires' });
     await finished(run.id);
-    expect(outputs(run.id)).toEqual([expect.stringContaining('no te ha dejado leer WhatsApp'), expect.stringContaining('no te ha dejado leer WhatsApp')]);
+    expect(promptOf(run.id)).not.toContain('jarvis_whatsapp');
+    const [marta, obra, archived, several, recent, nobody] = spooled(run.id);
+    expect(marta).toContain('Marta Ejemplo: Hola! Te paso el presupuesto del baño');
+    expect(marta).toMatch(/las horas de America\/\S*Buenos_Aires/);
+    expect(obra).toContain('Mensaje de obra número 130');
+    expect(archived).toContain('De hace mucho');
+    expect(several).toMatch(/Encajan varios[\s\S]*Marta Ejemplo \(persona\)[\s\S]*Archivo Ejemplo/);
+    expect(several).not.toContain('Obra');
+    expect(recent).toMatch(/Los más recientes[\s\S]*Marta Ejemplo[\s\S]*Obra calle Falsa \(grupo\)[\s\S]*Archivo Ejemplo/);
+    expect(nobody).toContain('Ningún chat se llama así');
+    const kept = JSON.stringify([...services.db.prepare("SELECT payload_json FROM run_events WHERE type = 'agent.tool'").all(), ...services.db.prepare('SELECT * FROM audit_events').all(), ...services.db.prepare('SELECT * FROM tool_calls').all()]);
+    for (const secret of ['MARTA', 'Marta', 'obra falsa', 'Zutano', '0000000003', 'Te paso', MARTA]) expect(kept, secret).not.toContain(secret);
+    expect(grants()).toEqual([]);
+    expect(fake.requests.some((request) => /send|presence|react|\/read/i.test(request))).toBe(false);
+  });
+
+  it('quien no entró con su cuenta, o no tiene WhatsApp, no abre nada', async () => {
+    await link();
+    const workspaceId = await workspace();
+    const as = async (username: string, signedIn: boolean): Promise<string> => {
+      const { run } = await services.runs.create({ workspaceId, prompt: '@@usa whatsapp_leer {"chat":"Marta"}\n@@usa whatsapp_fichero {"fichero":"c12345678/A5"}' }, { userId: username, username, signedIn }, 'r');
+      await finished(run.id);
+      return outputs(run.id).join('\n');
+    };
+    expect(await as('test', false)).toMatch(/no puede abrir WhatsApp[\s\S]*no puede abrir WhatsApp/);
+    expect(await as('otra', true)).toMatch(/no puede abrir WhatsApp/);
     expect(fake.requests.filter((request) => /messages|download/.test(request))).toEqual([]);
   });
 
-  it('con permiso lee ese chat, y ni Jarvis ni su registro guardan lo que decía', async () => {
+  it('el chat señalado se abre sin nombrarlo, y ni Jarvis ni su registro guardan lo que decía', async () => {
     const account = await link();
-    fake.files.set('A5', Buffer.from('una nota de voz'));
-    const run = await start('@@usa whatsapp_leer {}\n@@usa whatsapp_fichero {"fichero":"c1/A5"}\n@@usa whatsapp_leer {"chat":"c2"}', { whatsapp: { account, chats: [MARTA], timeZone: 'America/Argentina/Buenos_Aires' } });
+    const ref = await refOf('Marta');
+    fake.files.set('A5', Buffer.from('OggS una nota de voz'));
+    const run = await start(`@@usa whatsapp_leer {}\n@@usa whatsapp_fichero {"fichero":"${ref}/A5"}\n@@usa whatsapp_leer {"chat":"c00000000"}`, { whatsapp: { account, chats: [MARTA], timeZone: 'America/Argentina/Buenos_Aires' } });
     expect(services.db.prepare('SELECT chats FROM whatsapp_grants WHERE run_id = ?').get(run.id)).toEqual({ chats: JSON.stringify([MARTA]) });
     await finished(run.id);
     const [read, file, other] = spooled(run.id);
     expect(promptOf(run.id)).toContain('la persona ha pedido que leas un chat de su WhatsApp');
     expect(promptOf(run.id)).not.toContain('Marta');
     expect(read).toContain('Marta Ejemplo: Hola! Te paso el presupuesto del baño');
-    expect(read).toContain('[audio; fichero c1/A5]');
+    expect(read).toContain(`[audio; fichero ${ref}/A5]`);
     expect(read).toMatch(/Los mensajes 1 a 7 de 7.* No hay más\./);
     expect(read!.indexOf('Hola! Te paso')).toBeLessThan(read!.indexOf('Empezamos el lunes'));
+    // El motor no supo decir qué era: se sabe por cómo empieza.
+    expect(file).toContain('whatsapp.ogg (audio/ogg)');
     // Lo tuvo en su máquina mientras trabajaba, y no después.
     const path = /Está en (\/\S+\/whatsapp\.\w+)/.exec(file!)![1]!;
     expect(existsSync(path)).toBe(false);
     expect(existsSync(join(root, 'spool', run.id, 'media/privado'))).toBe(false);
-    expect(other).toContain('no está entre los permitidos: c1');
+    expect(other).toContain('no es de ningún chat');
 
     expect(outputs(run.id)[0]).toContain(PRIVATE_NOTE);
-    for (const secret of ['Te paso el presupuesto', 'Marta', '850.000', MARTA]) expect(everything(), secret).not.toContain(secret);
+    const kept = everything().replaceAll('{\\"chat\\":\\"Marta\\"}', '');
+    for (const secret of ['Te paso el presupuesto', 'Marta Ejemplo', '850.000', MARTA]) expect(kept, secret).not.toContain(secret);
     expect(grants()).toEqual([]);
     expect(fake.requests.some((request) => /send|presence|react|\/read/i.test(request))).toBe(false);
   });
 
   it('una nota de voz se escucha, y su transcripción tampoco se queda en Jarvis', async () => {
-    const account = await link();
+    await link();
+    const ref = await refOf('Marta');
     fake.files.set('A5', Buffer.from('una nota de voz'));
-    const run = await start('@@usa whatsapp_fichero {"fichero":"c1/A5"}\n@@usa ver_medio {"ruta":"@anterior","que":"qué se dice"}', { whatsapp: { account, chats: [MARTA] } });
+    const run = await start(`@@usa whatsapp_fichero {"fichero":"${ref}/A5"}\n@@usa ver_medio {"ruta":"@anterior","que":"qué se dice"}`);
     await finished(run.id);
     expect(spooled(run.id)[1]).toContain('el pedido sale el martes');
     expect(spooled(run.id)[1]).toContain('Se borra al acabar este trabajo');
@@ -159,13 +193,14 @@ describe('WhatsApp para un agente', () => {
     expect(existsSync(join(root, 'spool', run.id, 'media/privado'))).toBe(false);
   });
 
-  it('varios chats se eligen por su referencia, y uno largo se lee por páginas', async () => {
+  it('si se señalan varios los enumera, y uno largo se lee por páginas', async () => {
     const account = await link();
-    const run = await start('@@usa whatsapp_leer\n@@usa whatsapp_leer {"chat":"c2","cuantos":50}\n@@usa whatsapp_leer {"chat":"C2","saltar":50,"cuantos":500}\n@@usa whatsapp_leer {"chat":"c1","desde":"2001-01-01","hasta":"2001-01-02"}\n@@usa whatsapp_leer {"chat":"c1","desde":"ayer"}',
+    const run = await start('@@usa whatsapp_leer\n@@usa whatsapp_leer {"chat":"Obra calle Falsa","cuantos":50}\n@@usa whatsapp_leer {"chat":"Obra","saltar":50,"cuantos":500}\n@@usa whatsapp_leer {"chat":"Marta","desde":"2001-01-01","hasta":"2001-01-02"}\n@@usa whatsapp_leer {"chat":"Marta","desde":"ayer"}',
       { whatsapp: { account, chats: [MARTA, OBRA] } });
     await finished(run.id);
     const [list, first, rest, none, bad] = spooled(run.id);
-    expect(list).toMatch(/- c1: Marta Ejemplo \(persona\), 7 mensajes[\s\S]*- c2: Obra calle Falsa \(grupo\), 130 mensajes/);
+    expect(list).toMatch(/Los que la persona ha señalado[\s\S]*Marta Ejemplo \(persona\)[\s\S]*Obra calle Falsa \(grupo\)/);
+    expect(list).not.toContain('Archivo');
     expect(first).toContain('Los mensajes 1 a 50 de 130');
     expect(first).toContain('saltar: 50');
     expect(first).toContain('número 130');
@@ -176,7 +211,14 @@ describe('WhatsApp para un agente', () => {
     expect(bad).toContain('No entiendo la fecha');
   });
 
-  it('el permiso lo da quien entró con su cuenta y sobre una suya', async () => {
+  it('un trabajo baja muchos ficheros, y de uno en uno', async () => {
+    await link();
+    const ref = await refOf('Marta');
+    const run = await finished((await start(Array.from({ length: 12 }, () => `@@usa whatsapp_fichero {"fichero":"${ref}/A2"}`).join('\n'))).id);
+    expect(spooled(run.id).filter((text) => text.includes('whatsapp.pdf (application/pdf)'))).toHaveLength(12);
+  });
+
+  it('se señalan chats de una cuenta propia, y habiendo entrado', async () => {
     const account = await link();
     const workspaceId = await workspace();
     const create = (whatsapp: unknown, user = { userId: 'u', username: 'test', signedIn: true }): Promise<unknown> =>
@@ -188,10 +230,10 @@ describe('WhatsApp para un agente', () => {
     expect([grants(), services.runs.listRecent(500).filter((run) => run.workspaceId === workspaceId)]).toEqual([[], []]);
   });
 
-  it('un mensaje que entra en el turno en marcha lleva su permiso con él, hasta que el turno acaba', async () => {
+  it('un mensaje que entra en el turno en marcha trae su acceso con él, hasta que el turno acaba', async () => {
     const account = await link();
     const workspaceId = await workspace();
-    const live = await start('@@slow:25\n@@usa whatsapp_leer', {}, workspaceId);
+    const { run: live } = await services.runs.create({ workspaceId, prompt: '@@slow:25\n@@usa whatsapp_leer' }, { userId: 'u', username: 'test', signedIn: false }, 'r');
     await waitFor(async () => services.runs.require(live.id), (run) => run.status === 'running', { what: 'que arranque' });
     const extra = await start('mira el chat', { whatsapp: { account, chats: [MARTA] } }, workspaceId);
     expect((await app.inject({ method: 'POST', url: `/api/runs/${extra.id}/send-now`, payload: { mode: 'inject' } })).statusCode).toBe(202);
@@ -359,6 +401,11 @@ describe('encargar a otro agente', () => {
     const id = await workspace();
     const both = await app.inject({ method: 'POST', url: '/api/runs', payload: { workspaceId: id, prompt: 'x', use: { agents: 'any' }, whatsapp: { account, chats: [MARTA] } } });
     expect(both.statusCode).toBe(400);
+    // Poder leer no es haber leído: hasta entonces, encargar funciona.
+    const before = await finished((await start(ask({}))).id);
+    expect(team(before.id)).toHaveLength(1);
+    const helper = team(before.id)[0]!.id;
+    expect(services.db.prepare('SELECT * FROM whatsapp_grants WHERE run_id = ?').all(helper)).toEqual([]);
     const run = await finished((await start(`@@usa whatsapp_leer\n${ask({})}`, { whatsapp: { account, chats: [MARTA] } }, id)).id);
     expect(outputs(run.id)[1]).toContain('se han leído chats de WhatsApp');
     // Tampoco en el mensaje siguiente: lo que leyó sigue en la conversación.

@@ -4,6 +4,16 @@ Todas las entradas describen **qué cambió para quien usa esto**, no qué fiche
 
 ## [0.1.0] — en curso · migración desde LiteChat
 
+### Cambiado — WhatsApp sin tantas trabas (2026-12-25)
+
+- **Los agentes leen tu WhatsApp sin que les des permiso cada vez.** Les nombras un chat y lo buscan solos. Elegirlos en
+  Herramientas sigue ahí para señalar uno concreto. Siguen sin poder enviar nada.
+- **Mucho más sitio para los ficheros**: 300 por trabajo (eran 10) y 400 por hora (eran 40), de hasta 2 GB. También se leen
+  más mensajes de una vez, y se pueden ver o escuchar 100 vídeos y audios por trabajo (eran 20).
+- **Arreglado**: las notas de voz llegaban como `.bin`, y la referencia de un chat cambiaba de un mensaje al siguiente.
+- **Arreglado en el teléfono**: «Trabajo terminado» tapaba tu mensaje aunque lo estuvieras mirando, y una terminal podía
+  quedarse con la barra a media pantalla. *(docs/adr/0011-whatsapp-solo-lectura.md.)*
+
 ### Añadido — modo efímero (2026-12-24)
 
 - **Preguntar algo de pasada sin dejar registro.** El fantasma del carril —en el teléfono, arriba en Sesiones— abre una

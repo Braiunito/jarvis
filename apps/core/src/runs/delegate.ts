@@ -54,9 +54,8 @@ export interface DelegateToolDeps {
 export function delegateTool({ db, runs, hosts, hostName }: DelegateToolDeps): AgentTool {
   /** En una conversación que ha leído WhatsApp, lo leído sigue en la cabeza del agente. */
   const hasReadChats = (workspaceId: string): boolean => Boolean(db.prepare(`
-    SELECT 1 FROM runs r WHERE r.workspace_id = @id AND (
-      EXISTS (SELECT 1 FROM whatsapp_grants g WHERE g.run_id = r.id)
-      OR EXISTS (SELECT 1 FROM tool_calls t WHERE t.run_id = r.id AND t.tool LIKE 'whatsapp%' AND t.status = 'completed')) LIMIT 1`).get({ id: workspaceId }));
+    SELECT 1 FROM runs r JOIN tool_calls t ON t.run_id = r.id
+    WHERE r.workspace_id = @id AND t.tool LIKE 'whatsapp%' AND t.status = 'completed' LIMIT 1`).get({ id: workspaceId }));
 
   const read = (call: ToolCall): Delegation & { lowered: boolean } => {
     const { args, run } = call;

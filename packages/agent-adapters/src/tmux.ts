@@ -71,7 +71,8 @@ export const detachClientCommand = (name: string): string => {
 
 export const listSessionsCommand = (): string => {
   const format = '#{session_name}\t#{session_created}\t#{session_attached}\t#{session_windows}';
-  return `tmux list-sessions -F ${shellQuote(format)} 2>/dev/null || true`;
+  // `-u`: sin un idioma UTF-8 en esa máquina, tmux escribe `_` donde va el tabulador y no se reconoce ninguna.
+  return `tmux -u list-sessions -F ${shellQuote(format)} 2>/dev/null || true`;
 };
 
 export interface ParsedTmuxSession {

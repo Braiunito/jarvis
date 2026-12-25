@@ -1,6 +1,6 @@
 # ADR-011 · WhatsApp entra sólo para leer, y eso es un contrato
 
-Fecha: 2026-12-24 · Estado: aceptado · Enmendado el mismo día: leer desde un agente (al final)
+Fecha: 2026-12-24 · Estado: aceptado · Enmendado el mismo día (leer desde un agente) y el 2026-12-25 (leer sin pedir permiso): al final
 
 ## La ley
 
@@ -42,7 +42,7 @@ La lista es **lo permitido**, no lo prohibido: de las 144 rutas del motor pasan 
 Una prueba falla si la lista cambia (`whatsapp-law.test.ts`), y `bin/jarvis smoke` comprueba en la máquina de
 verdad que leer contesta 200, enviar 403 y que el motor no se alcanza desde el core.
 
-**Las bajadas tienen tope**: 40 por hora y cuenta, y lo bajado se borra del servidor a las 24 horas.
+**Las bajadas tienen tope**: 400 por hora y cuenta (eran 40 hasta la enmienda del 25), de una en una, y lo bajado se borra del servidor a las 24 horas.
 
 **Hay que haber entrado con la cuenta.** El modo sin contraseña de la red de casa abre el resto de Jarvis,
 pero no esto: el gateway firma `signedIn` sólo con una cookie válida y el core lo exige en cada ruta.
@@ -89,3 +89,23 @@ Lo que cambia es que quien lee sí tiene herramientas, y por eso:
   reduce el riesgo, no lo quita. Al permitirlo sin restricciones, la consola avisa.
 
 Se siguen rechazando los servidores MCP de WhatsApp de terceros, por lo mismo: traen la herramienta de enviar.
+
+## Enmienda, 2026-12-25: un agente lee sin pedir permiso cada vez
+
+Elegir los chats en cada mensaje falló en el uso de verdad: la persona nombraba una conversación, el agente contestaba que no
+le dejaban, y hacían falta varias vueltas para algo que ya había pedido. Diez ficheros por trabajo tampoco alcanzaban. El
+dueño de la cuenta pidió abrir la lectura y ampliar las bajadas. A Jarvis sólo entra gente con cuenta.
+
+**Sigue sin enviarse nada**: `law.ts` está intacta. Esto sustituye al permiso por mensaje y por chat de la enmienda anterior:
+
+- **Todo trabajo que manda alguien que entró con su cuenta puede leer sus WhatsApp**, buscando el chat por su nombre, mientras
+  el trabajo dura. Elegir chats en Herramientas ya no es un permiso, es decir «lee estos».
+- **Quién no puede**: quien usa el modo sin contraseña, otra persona de la consola, y un agente al que se lo encarga otro.
+- **Topes**: 300 ficheros y 1000 lecturas por trabajo, 400 ficheros por hora y cuenta. Están para parar un bucle, no para
+  racionar. Se bajan de uno en uno aunque se pidan a la vez.
+- **Lo leído sigue sin guardarse en Jarvis**, y tampoco con qué nombre se buscó. Cada chat tiene una referencia que no cambia y
+  no es su número. Una conversación donde ya se leyó WhatsApp sigue sin poder encargar trabajo a otro agente, porque el
+  encargo sí se guarda.
+
+**Lo que se acepta a cambio**: un mensaje pensado para engañar a un agente puede ahora intentar que abra otros chats. Antes
+lo acotaba la lista elegida. Quedan las marcas, la instrucción de tratarlo como material y que por WhatsApp no pueda salir nada.

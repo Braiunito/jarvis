@@ -466,7 +466,7 @@ export function useCreateRun(workspaceId: string | null) {
     // Nunca se reintenta sola una mutación con efectos: la clave de idempotencia la pone quien
     // llama, y sólo entonces repetir es seguro.
     retry: 0,
-    mutationFn: (input: { prompt: string; permissionProfile: string; idempotencyKey: string; attachmentIds?: string[]; model?: string; effort?: string; media?: boolean; whatsapp?: CreateRunRequest['whatsapp']; use?: CreateRunRequest['use'] }) =>
+    mutationFn: (input: { prompt: string; permissionProfile: string; idempotencyKey: string; attachmentIds?: string[]; model?: string; effort?: string; media?: boolean; timeZone?: string; whatsapp?: CreateRunRequest['whatsapp']; use?: CreateRunRequest['use'] }) =>
       post<{ run: Run; target: TargetPlan; replayed: boolean }>('/api/runs', { workspaceId, ...input }),
     onSuccess: (data, variables) => {
       // El mensaje se ve en el hilo en cuanto el servidor lo tiene, sin esperar a volver a pedirlo.

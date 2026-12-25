@@ -115,7 +115,7 @@ function Conversation({ workspaceId }: { workspaceId: string }): JSX.Element {
     </div>
     <SessionDetails open={details} onClose={() => setDetails(false)} onRename={() => { setDetails(false); void changeName(); }} workspace={workspace}
       runs={runs} attachments={attachments} messageCount={transcript.data?.messageCount ?? null} engine={engine} />
-    <RunToast runs={runs} />
+    <RunToast runs={runs} away={away} />
   </>;
 }
 

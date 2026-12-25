@@ -13,7 +13,7 @@ import type {
   AgentEvent, CreateRunRequest, PermissionProfile, Provider, Run, RunEvent, RunEventType, RunStatus,
   TargetPlan, UserIdentity, Workspace,
 } from '@jarvis/contracts';
-import { canTransition, canInject, hidePrivate, hidePrivateIn, isEffortFor, isModelId, isTerminalStatus, JarvisError, PERMISSION_PROFILES } from '@jarvis/contracts';
+import { canTransition, canInject, hideChatName, hidePrivate, hidePrivateIn, isEffortFor, isModelId, isTerminalStatus, JarvisError, PERMISSION_PROFILES } from '@jarvis/contracts';
 import {
   BRIDGE_SCRIPT, explainResumeFailure, getAdapter, readsServerInstructions, remoteScript, resolveTarget, strategyPreamble, tmuxRunName, toolLaunch,
   type BridgeRequest, type CapabilityCache, type RunnerMeta, type SshConfig,
@@ -286,7 +286,7 @@ export class RunService {
     if (!prompt.trim() && attachmentIds.length === 0) {
       throw new JarvisError('BAD_REQUEST', 'a prompt or an attachment is required');
     }
-    const allowWhatsapp = request.whatsapp ? this.#deps.whatsapp?.allow(request.whatsapp, user) : undefined;
+    const allowWhatsapp = this.#deps.whatsapp?.allow(request.whatsapp, user, request.timeZone);
     if (repository.countActive() >= limits.maxConcurrentRuns) {
       throw new JarvisError('RATE_LIMITED',
         `too many runs in flight (limit ${limits.maxConcurrentRuns}); cancel one or wait`);
@@ -1076,7 +1076,7 @@ export class RunService {
   #bound(seen: AgentEvent): AgentEvent {
     const { maxToolOutputBytes, maxEventTextBytes } = this.#deps.limits;
     // Antes de recortar: un recorte podría llevarse justo la marca que dice que algo es privado.
-    const event = hidePrivateIn(seen);
+    const event = hideChatName(hidePrivateIn(seen));
     if (event.type === 'text' || event.type === 'reasoning') {
       const bounded = boundedTail(event.text, maxEventTextBytes);
       if (!bounded.truncated) return event;

@@ -3,8 +3,13 @@ import type { Run } from '@jarvis/contracts';
 import { isRunLive, RUN_STATUS } from './labels.js';
 import { ACTION_ICON, Glyph } from './icons.jsx';
 
-/** Sólo informa transiciones observadas, nunca trabajos terminados antes de abrir la sesión. */
-export function RunToast({ runs }: { runs: Run[] }): JSX.Element | null {
+/**
+ * Sólo informa transiciones observadas, nunca trabajos terminados antes de abrir la sesión.
+ *
+ * Quien está leyendo lo último ya ve que acabó: sólo se dice en voz alta. En un teléfono, el aviso le
+ * tapaba justo su mensaje.
+ */
+export function RunToast({ runs, away }: { runs: Run[]; away: boolean }): JSX.Element | null {
   const previous = useRef<Map<string, Run['status']> | null>(null);
   const [notice, setNotice] = useState<{ id: string; status: Run['status'] } | null>(null);
   const [top, setTop] = useState(72);
@@ -35,6 +40,7 @@ export function RunToast({ runs }: { runs: Run[] }): JSX.Element | null {
   }, [notice]);
   if (!notice) return null;
   const status = RUN_STATUS[notice.status];
+  if (notice.status === 'completed' && !away) return <p className="visually-hidden" role="status">Trabajo terminado</p>;
   return <div className={`run-toast ${status.tone}`} role="status" style={{ top }}>
     <Glyph icon={notice.status === 'completed' ? ACTION_ICON.approve : ACTION_ICON.info} />
     <span>{notice.status === 'completed' ? 'Trabajo terminado' : `Trabajo: ${status.name.toLowerCase()}`}</span>

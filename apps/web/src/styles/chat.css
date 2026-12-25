@@ -203,6 +203,8 @@
   .composer-row .picker { position: relative; min-height: 36px; }
   .composer-row .picker::after { content: ""; position: absolute; inset: -4px 0; }
   .composer-row .icon-btn { height: 44px; }
+  /* Más alto que ancho para el dedo, pero se pinta redondo. */
+  .composer-row .tools-toggle[aria-pressed="true"] { background: radial-gradient(circle 18px, var(--key) 96%, transparent); }
 }
 .composer-send { flex: none; position: relative; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--mine); color: var(--on-mine); transition: scale var(--fast), background var(--fast), color var(--fast); }
 .composer-send::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; }

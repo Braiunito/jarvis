@@ -159,6 +159,7 @@ export function Dock({ workspaceId, provider, host, runs, draft, attachments, en
         ...(attachmentIds.length ? { attachmentIds } : {}),
         ...(watch ? { media: true } : {}),
         ...(whatsapp ? { whatsapp } : {}),
+        timeZone: timeZone(),
         ...(Object.keys(use).length ? { use } : {}),
       });
       // El borrador sólo se limpia cuando el servidor ya tiene el trabajo.

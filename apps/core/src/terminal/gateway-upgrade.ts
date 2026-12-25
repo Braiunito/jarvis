@@ -5,6 +5,7 @@
  * conectarse no crea una segunda. Lo único que se audita aquí es abrir, adjuntar y soltar; el
  * contenido del TTY no se guarda.
  */
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { detachClientCommand, sshExec, type SshConfig } from '@jarvis/agent-adapters';
@@ -100,7 +101,23 @@ export function handleTerminalUpgrade(
     });
 
     let clientTty: string | null = null;
-    void findClientTty({ host, name, config: deps.sshConfig }).then((tty) => { clientTty = tty; });
+    let wanted: { cols: number; rows: number } | null = null;
+    let looking = false;
+    /**
+     * Qué tty le dio tmux a este cliente. Se insiste: el primer tamaño llega nada más abrir, antes de que
+     * tmux lo haya enganchado, y si se perdiera se quedaría con la barra de estado a media pantalla.
+     */
+    const look = async (): Promise<void> => {
+      if (looking) return;
+      looking = true;
+      for (let tries = 0; tries < 8 && !clientTty && child.exitCode === null; tries += 1) {
+        if (tries) await sleep(400);
+        clientTty = await findClientTty({ host, name, config: deps.sshConfig });
+      }
+      looking = false;
+      if (clientTty && wanted) void resizePty({ host, clientTty, ...wanted, config: deps.sshConfig });
+    };
+    void look();
 
     connection.on('message', (message: Buffer, isBinary: boolean) => {
       const text = message.toString('utf8');
@@ -112,25 +129,9 @@ export function handleTerminalUpgrade(
             type?: string; cols?: number; rows?: number; action?: string;
           };
           if (control.type === 'resize') {
-            const cols = control.cols ?? 120;
-            const rows = control.rows ?? 32;
-            /**
-             * Si al conectar no se supo qué tty le dio tmux al cliente, se vuelve a preguntar.
-             *
-             * Antes se resolvía una sola vez y, si esa consulta llegaba tarde o fallaba, este
-             * cliente se quedaba sin poder redimensionar **para siempre**: el navegador estiraba
-             * su rejilla y tmux seguía pintando al tamaño viejo, con la barra de estado a media
-             * pantalla. Se ve mucho al entrar a pantalla completa, que es cuando el hueco cambia
-             * de golpe y sin que cambie la ventana.
-             */
-            if (clientTty) {
-              void resizePty({ host, clientTty, cols, rows, config: deps.sshConfig });
-            } else {
-              void findClientTty({ host, name, config: deps.sshConfig }).then((tty) => {
-                clientTty = tty;
-                if (tty) void resizePty({ host, clientTty: tty, cols, rows, config: deps.sshConfig });
-              });
-            }
+            wanted = { cols: control.cols ?? 120, rows: control.rows ?? 32 };
+            if (clientTty) void resizePty({ host, clientTty, ...wanted, config: deps.sshConfig });
+            else void look();
             return;
           }
           /**

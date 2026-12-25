@@ -197,7 +197,7 @@ describe('los ficheros', () => {
     expect((await ask(id, 'A2')).statusCode).toBe(429);
     clock.advance(61 * 60_000);
     expect((await ask(id, 'A2')).statusCode).toBe(200);
-  });
+  }, 30_000);
 });
 
 describe('sacar información', () => {

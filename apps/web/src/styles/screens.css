@@ -215,5 +215,5 @@
 .ai-found > svg { margin-top: 2px; }
 .ai-found small { color: var(--ink); }
 .ai-found .row-meta { display: block; margin-top: 2px; }
-.ai-search .segmented { display: flex; }
+.ai-search .segmented { display: flex; flex: none; }
 .ai-search .segmented button { flex: 1; justify-content: center; }

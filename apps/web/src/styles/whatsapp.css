@@ -58,8 +58,8 @@
 .wa-file small { font-size: 0.8125rem; line-height: 1.3; }
 
 /* ---- vincular ---- */
-.wa-link .segmented { display: flex; }
-.wa-link .segmented button { flex: 1; justify-content: center; }
+.wa-link .segmented { display: flex; flex: none; }
+.wa-link .segmented button { flex: 1 1 auto; justify-content: center; padding-inline: 6px; }
 .wa-steps { display: grid; gap: 6px; margin: 0; padding-left: 1.3em; line-height: 1.4; }
 .wa-qr { display: grid; place-items: center; min-height: 288px; }
 /* Siempre negro sobre blanco y con margen: en oscuro, un código invertido no lo lee ningún teléfono. */

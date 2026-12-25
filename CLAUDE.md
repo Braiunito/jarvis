@@ -10,7 +10,7 @@ agente que trabaje aquí:
 
 - **Prohibido enviar**: mensajes, reacciones, «leído», presencia, llamadas, cambios en grupos o perfil. Sólo leer y
   bajar un fichero cuando alguien lo pide.
-- Un agente lee sólo los chats que la persona permitió en ese mensaje (`whatsapp/agent-tools.ts`). Lo que devuelva va con
+- Un agente lee los WhatsApp de quien lanzó el trabajo, si entró con su cuenta (`whatsapp/agent-tools.ts`). Lo que devuelva va con
   `privateBlock`: nunca a la base, a un evento, a un registro ni a una alerta.
 - **No tocar la lista de `apps/core/src/whatsapp/law.ts`** ni hablar con el motor por fuera de la puerta —tampoco con
   `docker exec` o `curl` para probar— sin permiso expreso del usuario, pedido para eso.

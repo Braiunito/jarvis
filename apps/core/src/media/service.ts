@@ -20,7 +20,7 @@ import { words, type AgentTool, type ToolCall } from '../tools/service.js';
 const PROGRAM = join(import.meta.dirname, '../../../../skills/jarvis-media/jarvis-media');
 
 const AT_ONCE = 2;
-const PER_RUN = 20;
+const PER_RUN = 100;
 const MAX_BYTES = 4 * 1024 ** 3;
 const TIMEOUT_MS = 50 * 60_000;
 const READY_TTL_MS = 10 * 60_000;

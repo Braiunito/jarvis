@@ -84,7 +84,7 @@ test('vincular con un código, leer una conversación, bajar un PDF y preguntarl
   expect(problems).toEqual([]);
 });
 
-test('dejar que un agente lea un chat, sólo en ese mensaje', async ({ page }) => {
+test('señalar el chat que un agente tiene que leer', async ({ page }) => {
   await login(page);
   await linked(page);
   await page.goto('/');
@@ -94,10 +94,10 @@ test('dejar que un agente lea un chat, sólo en ese mensaje', async ({ page }) =
   await measure(page, 'las herramientas');
   await sheet(page).getByRole('button', { name: /^WhatsApp/ }).click();
   await sheet(page).getByRole('button', { name: 'Marta Ejemplo', exact: true }).click();
-  await measure(page, 'el permiso');
-  await sheet(page).getByRole('button', { name: 'Permitir en este mensaje' }).click();
+  await measure(page, 'los chats a leer');
+  await sheet(page).getByRole('button', { name: 'Usar en este mensaje' }).click();
   await expect(page.getByText('Tendrá que usar WhatsApp (Marta Ejemplo)')).toBeVisible();
-  await measure(page, 'permitido');
+  await measure(page, 'señalado');
   await page.getByLabel(PROMPT).fill('Mira qué acordamos.\n@@usa whatsapp_leer');
   await page.getByRole('button', { name: 'Enviar', exact: true }).click();
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');

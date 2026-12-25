@@ -41,3 +41,12 @@ export function hidePrivateIn<T>(value: T): T {
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, hidePrivateIn(inner)])) as T;
   return value;
 }
+
+/** Con qué nombre buscó un chat el agente tampoco se guarda. Su referencia sí: no es el número de nadie. */
+export function hideChatName<T extends { type: string }>(event: T): T {
+  const { tool } = event as { tool?: { name?: string; input?: unknown } };
+  if (event.type !== 'tool' || !tool?.name || !jarvisTool(tool.name)?.startsWith('whatsapp')) return event;
+  const input = tool.input as Record<string, unknown> | null | undefined;
+  if (!input || typeof input !== 'object' || !('chat' in input) || /^c\d{8}$/i.test(String(input['chat']))) return event;
+  return { ...event, tool: { ...tool, input: { ...input, chat: PRIVATE_NOTE } } };
+}

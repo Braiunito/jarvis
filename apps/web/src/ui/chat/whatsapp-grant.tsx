@@ -1,8 +1,8 @@
 /**
- * Dejar que el agente lea unos chats de WhatsApp, sólo en el mensaje que se va a mandar.
+ * Señalar los chats de WhatsApp que el agente tiene que leer en el mensaje que se va a mandar.
  *
- * Se eligen los chats uno a uno y se dice a dónde va a parar lo que lea. Al mandar se apaga: el mensaje
- * siguiente no lo hereda. Qué puede hacer con ellos lo decide el core (ADR-0011), no esta hoja.
+ * No es un permiso: los demás ya los puede abrir (ADR-0011). Es para ir directo a uno, y para decir a dónde
+ * va a parar lo que lea. Al mandar se apaga.
  */
 import type { JSX } from 'react';
 import { useEffect, useState } from 'react';
@@ -40,10 +40,10 @@ export function GrantSheet({ offer, open, onClose, value, onChange, profile, hos
   const done = (grant: Grant | null): void => { onChange(grant); onClose(); };
 
   return (
-    <Sheet open={open} onClose={onClose} title="Dejar leer WhatsApp" className="wa-extract"
+    <Sheet open={open} onClose={onClose} title="Chats de WhatsApp" className="wa-extract"
       footer={locked ? <button type="button" className="btn primary" onClick={() => window.dispatchEvent(new Event('jarvis:login'))}><Glyph icon={ACTION_ICON.fingerprint} />Entrar</button> : <>
-        {value ? <button type="button" className="btn" onClick={() => done(null)}>No dejar leer</button> : null}
-        <button type="button" className="btn primary" disabled={!account || !chats.length} onClick={() => { if (account) done({ account, chats }); }}>Permitir en este mensaje</button>
+        {value ? <button type="button" className="btn" onClick={() => done(null)}>Quitar</button> : null}
+        <button type="button" className="btn primary" disabled={!account || !chats.length} onClick={() => { if (account) done({ account, chats }); }}>Usar en este mensaje</button>
       </>}>
       {locked ? <p>Esta red deja usar Jarvis sin contraseña, pero para abrir tus conversaciones hay que entrar con tu cuenta. Lo que tenías escrito te espera aquí.</p>
         : offer.isLoading ? <Loading rows={2} label="Buscando tus chats…" />
@@ -52,7 +52,7 @@ export function GrantSheet({ offer, open, onClose, value, onChange, profile, hos
               {accounts.length > 1 ? <ChipChoices<string> legend="De qué cuenta" value={account.id} onChange={(id) => { setAccountId(id); setChats([]); }} options={accounts.map((one) => ({ value: one.id, label: one.name }))} /> : null}
               <ChatPicker key={account.id} account={account} value={chats} onChange={setChats} />
               {profile === 'yolo' ? <p className="notice warn"><Glyph icon={ACTION_ICON.info} size={16} /><span>Este mensaje va sin restricciones. Un chat puede traer texto pensado para engañar al agente: si le basta con leer, baja el permiso antes de mandarlo.</span></p> : null}
-              <p className="field-help">Sólo en este mensaje. Podrá leer estos chats y bajar los ficheros que necesite, de uno en uno. No puede escribir a nadie ni marcar nada como leído.</p>
+              <p className="field-help">Los leerá antes de contestar y bajará los ficheros que necesite. No hace falta elegirlos si ya los nombras en el mensaje. No puede escribir a nadie ni marcar nada como leído.</p>
               <p className="field-help">Lo que lea queda en el historial de esa sesión, en {host}. Aquí no se guarda, salvo lo que el agente cuente en su respuesta; los ficheros que baje se borran al acabar.</p>
             </>}
     </Sheet>

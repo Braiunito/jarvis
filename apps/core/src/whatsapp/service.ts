@@ -13,7 +13,7 @@ import type { AlertService } from '../alerts/service.js';
 import type { AuditLog } from '../platform/audit.js';
 import type { Clock } from '../platform/clock.js';
 import { opaqueId } from '../platform/ids.js';
-import type { Gowa, GowaChat, GowaDevice, GowaMessage } from './gowa.js';
+import { GOWA_PAGE, type Gowa, type GowaChat, type GowaDevice, type GowaMessage } from './gowa.js';
 import { preview } from './transcript.js';
 
 const CHATS_PAGE = 30;
@@ -21,8 +21,10 @@ const MESSAGES_PAGE = 50;
 /** Lo que se espera a un fichero antes de decir «todavía no»: menos que el plazo del gateway. */
 const FILE_WAIT_MS = 15_000;
 const FILES_KEPT = 500;
-/** Bajar ficheros es cosa de vez en cuando (ADR-0011): por encima de esto, un programa que baja de todo se nota. */
-export const DOWNLOADS_PER_HOUR = 40;
+/** Lejos de lo que pide un trabajo de verdad: para a un agente en bucle antes de que WhatsApp lo note (ADR-0011). */
+export const DOWNLOADS_PER_HOUR = 400;
+const DIRECTORY_MAX = 5000;
+const DIRECTORY_TTL_MS = 30_000;
 const ACCOUNTS_MAX = 10;
 
 export interface WhatsappDeps {
@@ -44,6 +46,9 @@ export class WhatsappService {
 
   /** Cuándo se bajó cada uno en la última hora, por cuenta. */
   readonly #downloads = new Map<string, number[]>();
+  /** La última bajada de cada cuenta: la siguiente espera a que acabe. */
+  readonly #turns = new Map<string, Promise<unknown>>();
+  readonly #directories = new Map<string, { at: number; chats: Promise<WhatsappChat[]> }>();
   #timer: NodeJS.Timeout | undefined;
 
   constructor(deps: WhatsappDeps) { this.#deps = deps; }
@@ -84,6 +89,7 @@ export class WhatsappService {
     const gowa = this.#gowa();
     if ((await gowa.devices()).some((device) => device.id === id)) await gowa.removeDevice(id);
     this.#deps.db.prepare('DELETE FROM whatsapp_accounts WHERE id = ?').run(id);
+    this.#directories.delete(id);
     for (const key of this.#files.keys()) if (key.startsWith(`${id}|`)) this.#files.delete(key);
     this.#deps.audit.record({ actorUser: owner, eventType: 'whatsapp.account.removed', payload: { account: id } });
   }
@@ -115,6 +121,35 @@ export class WhatsappService {
 
   /** Falla si esa cuenta no es de quien la pide. */
   own(owner: string, id: string): void { this.#row(owner, id); }
+
+  /** Las cuentas de alguien, sin preguntar al motor cómo están. */
+  mine(owner: string): Array<{ id: string; name: string }> {
+    if (!this.#deps.gowa) return [];
+    return this.#deps.db.prepare('SELECT id, name FROM whatsapp_accounts WHERE owner = ? ORDER BY created_at').all(owner) as Array<{ id: string; name: string }>;
+  }
+
+  /** Todos los chats de una cuenta, también los archivados, para encontrar uno por su nombre. */
+  directory(owner: string, id: string): Promise<WhatsappChat[]> {
+    this.#row(owner, id);
+    const now = this.#deps.clock.nowMs();
+    const kept = this.#directories.get(id);
+    if (kept && now - kept.at < DIRECTORY_TTL_MS) return kept.chats;
+    const chats = this.#everyChat(id);
+    this.#directories.set(id, { at: now, chats });
+    chats.catch(() => this.#directories.delete(id));
+    return chats;
+  }
+
+  async #everyChat(id: string): Promise<WhatsappChat[]> {
+    const gowa = this.#gowa();
+    const all = new Map<string, WhatsappChat>();
+    for (let offset = 0; offset < DIRECTORY_MAX; offset += GOWA_PAGE) {
+      const page = await gowa.chats(id, { limit: GOWA_PAGE, offset });
+      for (const chat of page.data ?? []) if (KIND.test(chat.jid)) all.set(chat.jid, toChat(chat));
+      if (offset + GOWA_PAGE >= page.pagination.total) break;
+    }
+    return [...all.values()];
+  }
 
   async chats(owner: string, id: string, { q = '', offset = 0, archived = false }: { q?: string; offset?: number; archived?: boolean }): Promise<WhatsappChatPage> {
     this.#row(owner, id);
@@ -178,9 +213,12 @@ export class WhatsappService {
     if (kept) return kept;
     const now = this.#deps.clock.nowMs();
     const recent = (this.#downloads.get(id) ?? []).filter((at) => now - at < 60 * 60_000);
-    if (recent.length >= DOWNLOADS_PER_HOUR) throw new JarvisError('RATE_LIMITED', `Ya se bajaron ${DOWNLOADS_PER_HOUR} ficheros en la última hora. Es un tope a propósito, para no llamar la atención de WhatsApp.`, { retryable: true });
+    if (recent.length >= DOWNLOADS_PER_HOUR) throw new JarvisError('RATE_LIMITED', `Ya se bajaron ${DOWNLOADS_PER_HOUR} ficheros en la última hora. Es un tope a propósito, para no llamar la atención de WhatsApp: prueba dentro de un rato.`, { retryable: true });
     this.#downloads.set(id, [...recent, now]);
-    const path = this.#gowa().download(id, jid, message).then((file) => file.path);
+    const gowa = this.#gowa();
+    // De uno en uno, aunque un agente pida varios a la vez.
+    const path = (this.#turns.get(id) ?? Promise.resolve()).then(() => gowa.download(id, jid, message)).then((file) => file.path);
+    this.#turns.set(id, path.catch(() => undefined));
     this.#files.set(key, path);
     // Un fallo no se recuerda: la siguiente vez se intenta de nuevo.
     path.catch(() => this.#files.delete(key));

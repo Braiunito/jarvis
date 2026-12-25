@@ -144,7 +144,7 @@ function shell(input: unknown, hint: string): Told {
   return looks ? told('read', 'Consultó', 'Consultando', target) : told('run', 'Ejecutó', 'Ejecutando', target);
 }
 
-/** Las de Jarvis. De WhatsApp no se dice qué chat: el agente sólo lo conoce por un número. */
+/** Las de Jarvis. De WhatsApp no se dice qué chat: el registro de un trabajo lo lee cualquiera de la consola. */
 const OURS: Record<JarvisTool, (data: Record<string, unknown>, hint: string) => Told> = {
   ver_medio: (data, hint) => told('read', 'Vio y escuchó', 'Viendo y escuchando', str(data['que']) || str(data['ruta']) || hint),
   whatsapp_leer: () => told('read', 'Leyó WhatsApp', 'Leyendo WhatsApp'),
