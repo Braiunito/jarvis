@@ -3,7 +3,7 @@
  *
  * El fichero puede estar en cualquier máquina de la flota, y un enlace a la red de casa no abre en un
  * teléfono que está fuera ni desde una página con certificado. Aquí se copia y se sirve por el mismo sitio
- * que la consola: con su certificado y sólo para quien ha entrado.
+ * que la consola: con su certificado y para quien pueda abrirla.
  *
  * Una carpeta por entrega, con el contenido y una ficha. No va en la base: ni la engorda ni entra en la copia.
  */

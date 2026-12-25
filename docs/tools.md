@@ -44,8 +44,8 @@ agentes que lanza cada CLI por dentro.
 ## Entregar un fichero
 
 `entregar` (`apps/core/src/files/`) copia el fichero desde la máquina donde esté y devuelve un enlace a `/api/files/…`, que el
-chat pinta como botón. Va por la misma dirección que la consola: con su certificado, desde cualquier sitio y sólo para quien
-ha entrado. Un enlace a la red de casa no abre fuera de ella, y el navegador del teléfono puede bloquear su descarga.
+chat pinta como botón. Va por la misma dirección que la consola, con su certificado, y lo baja quien pueda abrir la consola:
+con el modo sin contraseña puesto, también cualquiera en la red de casa. Un enlace a la red de casa no abre fuera de ella, y el navegador del teléfono puede bloquear su descarga.
 
 - **Es una copia**, de hasta 2 GB. Vive 30 días en `files/`, junto a la base, y entre todas ocupan 20 GB como mucho: si no
   caben, se van las más viejas. No entra en `bin/jarvis backup`. Se cambia de sitio con `JARVIS_FILES_ROOT`.

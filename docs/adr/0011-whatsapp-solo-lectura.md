@@ -94,7 +94,7 @@ Se siguen rechazando los servidores MCP de WhatsApp de terceros, por lo mismo: t
 
 Elegir los chats en cada mensaje falló en el uso de verdad: la persona nombraba una conversación, el agente contestaba que no
 le dejaban, y hacían falta varias vueltas para algo que ya había pedido. Diez ficheros por trabajo tampoco alcanzaban. El
-dueño de la cuenta pidió abrir la lectura y ampliar las bajadas. A Jarvis sólo entra gente con cuenta.
+dueño de la cuenta pidió abrir la lectura y ampliar las bajadas.
 
 **Sigue sin enviarse nada**: `law.ts` está intacta. Esto sustituye al permiso por mensaje y por chat de la enmienda anterior:
 
